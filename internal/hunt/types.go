@@ -244,6 +244,43 @@ func fingerprint(c Context, v Candidate) (string, string) {
 			m = t
 		}
 	}
-	b, _ := json.Marshal([]string{c.Repository, methodKey(m.Method), v.RootCause.Path, v.Anchor, "caller-controlled-input=>filesystem-scope", "file-confinement-1", v.MechanismKey})
+	anchor := v.Anchor
+	if code, err := citationText(m.Source, c); err == nil {
+		anchor = anchorStatement(code, v.Anchor)
+	}
+	b, _ := json.Marshal([]string{c.Repository, methodKey(m.Method), v.RootCause.Path, anchor, "caller-controlled-input=>filesystem-scope", "file-confinement-1", v.MechanismKey})
 	return hash(b), string(b)
+}
+
+// anchorStatement widens a model-chosen anchor to the complete source lines it
+// spans in the target method, with runs of whitespace collapsed. Two answers
+// that pick different substrings of the same statement (`new File(dir, name)`
+// and `File f = new File(dir, name);`) then share one candidate identity.
+// Validate has already required the anchor to occur exactly once in the
+// method. When the widened lines repeat elsewhere in the method, a 1-based
+// ordinal keeps the occurrences apart.
+func anchorStatement(method, anchor string) string {
+	i := strings.Index(method, anchor)
+	if i < 0 || strings.TrimSpace(anchor) == "" {
+		return anchor
+	}
+	lines := strings.Split(method, "\n")
+	first := strings.Count(method[:i], "\n")
+	last := first + strings.Count(anchor, "\n")
+	span := last - first + 1
+	key := func(k int) string { return strings.Join(strings.Fields(strings.Join(lines[k:k+span], " ")), " ") }
+	want := key(first)
+	total, ordinal := 0, 0
+	for k := 0; k+span <= len(lines); k++ {
+		if key(k) == want {
+			total++
+			if k == first {
+				ordinal = total
+			}
+		}
+	}
+	if total > 1 {
+		return fmt.Sprintf("%s#%d", want, ordinal)
+	}
+	return want
 }

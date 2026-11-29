@@ -90,6 +90,61 @@ func TestValidateGroundingAndAuthority(t *testing.T) {
 		t.Fatal("different mechanisms were collapsed")
 	}
 }
+func TestAnchorWordingSharesIdentity(t *testing.T) {
+	text := "    void process(String name) {\n      File file = new File(outputDir,  name);\n      copy(in, file);\n      log(name);\n      copy(in, file);\n    }"
+	citation := recon.Citation{Path: "src/Unpack.java", SHA: hash([]byte(text)), Start: 10, End: 15}
+	c := testContext()
+	c.Methods[0].Source = citation
+	c.Excerpts = []recon.Excerpt{{Citation: citation, Text: text}}
+	c.Identity = identity(c)
+	v := candidateFor(c, c.Methods[0], "one")
+	ids := map[string]string{}
+	for _, anchor := range []string{"new File(outputDir,  name)", "File file = new File(outputDir,  name);", "file = new"} {
+		v.Anchor = anchor
+		o := resultFor(c)
+		o.Candidates = []Candidate{v}
+		if err := o.Validate(c); err != nil {
+			t.Fatalf("%q: %v", anchor, err)
+		}
+		id, canonical := fingerprint(c, v)
+		if !strings.Contains(canonical, `"File file = new File(outputDir, name);"`) {
+			t.Fatalf("%q: anchor not widened to its normalized line: %s", anchor, canonical)
+		}
+		ids[id] = anchor
+	}
+	if len(ids) != 1 {
+		t.Fatalf("anchor wording split one root cause: %v", ids)
+	}
+	v.Anchor = "log(name);"
+	if other, _ := fingerprint(c, v); ids[other] != "" {
+		t.Fatal("different statements were collapsed")
+	}
+	// A two-line anchor widens to both complete lines.
+	v.Anchor = "name);\n      copy(in, file);\n      log"
+	if _, canonical := fingerprint(c, v); !strings.Contains(canonical, `"File file = new File(outputDir, name); copy(in, file); log(name);"`) {
+		t.Fatalf("multi-line anchor: %s", canonical)
+	}
+}
+func TestAnchorStatement(t *testing.T) {
+	cases := []struct{ method, anchor, want string }{
+		// Any substring of one statement widens to that statement, whitespace collapsed.
+		{"  File f = new File(dir,   name);\n  copy(f);", "new File(dir,", "File f = new File(dir, name);"},
+		{"  File f = new File(dir,   name);\n  copy(f);", "f = new File(dir,   name);", "File f = new File(dir, name);"},
+		// An anchor spanning lines widens to all of them.
+		{"  a();\n  b();\n  c();", "a();\n  b", "a(); b();"},
+		// Identical lines elsewhere in the method keep a 1-based ordinal; the
+		// anchor itself is unique only through the trailing space.
+		{"  write(out); \n  write(out);", "out); ", "write(out);#1"},
+		{"  write(out);\n  write(out); ", "out); ", "write(out);#2"},
+		// An anchor that is not found is kept as given.
+		{"  a();", "missing", "missing"},
+	}
+	for _, tc := range cases {
+		if got := anchorStatement(tc.method, tc.anchor); got != tc.want {
+			t.Errorf("anchorStatement(%q, %q) = %q, want %q", tc.method, tc.anchor, got, tc.want)
+		}
+	}
+}
 func TestNoCandidateRequiresEntrySourceReview(t *testing.T) {
 	c := testContext()
 	o := Output{Schema: ResultSchema, InputIdentity: c.Identity, Conclusion: "no_candidate", Reason: "Only the supplied source was examined", Gaps: c.Gaps, Checks: []Check{{Invariant: "confined writes", Method: "source-review", Observation: "No candidate in this bounded excerpt", Citations: []recon.Citation{c.Methods[0].Source}}}}
