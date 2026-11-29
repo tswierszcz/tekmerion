@@ -27,6 +27,13 @@ type discovery struct {
 	calls    int
 	bad      bool
 	paginate bool
+	// effect maps an entry index to the node count of its path to a
+	// filesystem-effect call; the fixture graph reaches no effect otherwise.
+	effect map[int]int
+	// source is the same for a declared lower-trust source call.
+	source map[int]int
+	// scope is the project's research_scope.
+	scope json.RawMessage
 }
 
 func (d *discovery) Query(_ context.Context, raw []byte) (*ariadne.Result, error) {
@@ -34,8 +41,13 @@ func (d *discovery) Query(_ context.Context, raw []byte) (*ariadne.Result, error
 	var request struct {
 		Operation string `json:"operation"`
 		Filters   struct {
-			Nodes []string `json:"node_ids"`
+			Nodes  []string `json:"node_ids"`
+			Prefix string   `json:"declared_class_prefix"`
 		} `json:"filters"`
+		Targets []struct {
+			ID       string `json:"id"`
+			MethodID string `json:"method_id"`
+		} `json:"targets"`
 		Cursor *string `json:"cursor"`
 	}
 	if err := jsonx.Decode(raw, &request, true); err != nil {
@@ -48,12 +60,57 @@ func (d *discovery) Query(_ context.Context, raw []byte) (*ariadne.Result, error
 			records = append(records, map[string]any{"record_type": "root", "node_id": fmt.Sprintf("node-%d", i)})
 		}
 	case "methods":
+		if len(request.Filters.Nodes) > 0 && (strings.HasPrefix(request.Filters.Nodes[0], "sink-") || strings.HasPrefix(request.Filters.Nodes[0], "src-")) {
+			for _, id := range request.Filters.Nodes {
+				records = append(records, map[string]any{"node_id": id, "node_kind": "method", "method": map[string]any{"method_id": "m-" + id}})
+			}
+			break
+		}
 		if len(request.Filters.Nodes) != len(d.entries) {
 			return nil, errors.New("method discovery was not restricted to entry nodes")
 		}
 		for i, e := range d.entries {
 			records = append(records, map[string]any{"node_id": fmt.Sprintf("node-%d", i), "node_kind": "method", "method": map[string]any{"class": e.Class, "name": e.Name, "descriptor": e.Descriptor, "class_sha256": e.ClassSHA256, "instance_id": "app"}})
 		}
+	case "calls":
+		prefix := request.Filters.Prefix
+		if prefix == "" {
+			break
+		}
+		// A read does not rank; only the effect call does.
+		if strings.HasPrefix("java.io.File", prefix) {
+			records = append(records, map[string]any{"declared_class": "java.io.File", "declared_name": "exists", "site": map[string]any{"caller_node_id": "reader"}})
+		}
+		if strings.HasPrefix("java.io.FileOutputStream", prefix) {
+			for i := range d.effect {
+				records = append(records, map[string]any{"declared_class": "java.io.FileOutputStream", "declared_name": "<init>", "site": map[string]any{"caller_node_id": fmt.Sprintf("sink-%d", i)}})
+			}
+		}
+		if strings.HasPrefix("java.util.zip.ZipEntry", prefix) {
+			records = append(records, map[string]any{"declared_class": "java.util.zip.ZipEntry", "declared_name": "getSize", "site": map[string]any{"caller_node_id": "sizer"}})
+			for i := range d.source {
+				records = append(records, map[string]any{"declared_class": "java.util.zip.ZipEntry", "declared_name": "getName", "site": map[string]any{"caller_node_id": fmt.Sprintf("src-%d", i)}})
+			}
+		}
+	case "reachability":
+		results := []any{}
+		for _, target := range request.Targets {
+			var i int
+			distance := d.effect
+			if _, err := fmt.Sscanf(target.ID, "sink-%d", &i); err != nil {
+				if _, err := fmt.Sscanf(target.ID, "src-%d", &i); err != nil {
+					return nil, errors.New("reachability target is not a resolved caller")
+				}
+				distance = d.source
+			}
+			if target.MethodID != "m-"+target.ID {
+				return nil, errors.New("reachability target is not a resolved caller")
+			}
+			path := make([]string, distance[i])
+			results = append(results, map[string]any{"target_id": target.ID, "search": map[string]any{"state": "found"}, "entries": []any{map[string]any{"root_node_id": fmt.Sprintf("node-%d", i), "path": map[string]any{"node_ids": path}}}})
+		}
+		response, _ := json.Marshal(map[string]any{"results": results})
+		return &ariadne.Result{RawRequest: raw, RawResponse: response, Outcome: ariadne.OutcomeResult, ValidationScope: "bundle", Provenance: ariadne.ProvenanceFixture}, nil
 	}
 	var cursor any
 	truncated := false
@@ -71,6 +128,10 @@ func (d *discovery) Query(_ context.Context, raw []byte) (*ariadne.Result, error
 }
 func fixture(t *testing.T) (string, *discovery) {
 	t.Helper()
+	return fixtureScope(t, nil)
+}
+func fixtureScope(t *testing.T, scope json.RawMessage) (string, *discovery) {
+	t.Helper()
 	work := t.TempDir()
 	if err := os.CopyFS(filepath.Join(work, "src/src"), os.DirFS("../../testdata/sourceindex/src")); err != nil {
 		t.Fatal(err)
@@ -85,7 +146,7 @@ func fixture(t *testing.T) (string, *discovery) {
 	if err := os.WriteFile(filepath.Join(work, "out/sample.jar"), jar, 0600); err != nil {
 		t.Fatal(err)
 	}
-	project := manifest.Project{SchemaVersion: manifest.ProjectSchema, Target: manifest.Target{Repository: "https://example.invalid/fixture", Revision: strings.Repeat("a", 40), SourceRoots: []sourceindex.Root{{Path: "src", Artifact: "sample.jar"}}}, Build: manifest.Recipe{Network: manifest.NetworkNone, Steps: []manifest.Step{{Name: "fixture", Argv: []string{"true"}}}, Outputs: manifest.Outputs{App: "sample.jar"}}, Scenario: manifest.Scenario{Roots: "api"}}
+	project := manifest.Project{SchemaVersion: manifest.ProjectSchema, Target: manifest.Target{Repository: "https://example.invalid/fixture", Revision: strings.Repeat("a", 40), SourceRoots: []sourceindex.Root{{Path: "src", Artifact: "sample.jar"}}}, Build: manifest.Recipe{Network: manifest.NetworkNone, Steps: []manifest.Step{{Name: "fixture", Argv: []string{"true"}}}, Outputs: manifest.Outputs{App: "sample.jar"}}, Scenario: manifest.Scenario{Roots: "api"}, ResearchScope: scope}
 	projectRaw, _ := json.Marshal(project)
 	ix, err := sourceindex.Build(filepath.Join(work, "src"), filepath.Join(work, "out"), project.Target.SourceRoots)
 	if err != nil {
@@ -172,7 +233,7 @@ func TestOfflineReconPreparedSourceToPersistentCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, snap, _, c := load(t, dir)
-	if snap.Run.Status != "completed" || len(snap.Coverage) != 2 || len(snap.Attempts) != 2 || len(c.Entries) != 2 || len(c.Excerpts) != 2 || q.calls != 3 {
+	if snap.Run.Status != "completed" || len(snap.Coverage) != 2 || len(snap.Attempts) != 2 || len(c.Entries) != 2 || len(c.Excerpts) != 2 || q.calls != 8 {
 		t.Fatalf("unexpected Recon state: %+v", snap)
 	}
 	for _, unit := range snap.Coverage {
@@ -345,7 +406,7 @@ func TestResumeCoverageAfterReconWithoutOriginalPreparation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.Run.Status != "completed" || len(after.Coverage) != 2 || q.calls != 3 || len(after.Attempts) != 2 {
+	if after.Run.Status != "completed" || len(after.Coverage) != 2 || q.calls != 8 || len(after.Attempts) != 2 {
 		t.Fatal("resume repeated discovery/Recon instead of saved projection")
 	}
 }
@@ -528,5 +589,109 @@ func TestThreatModelDeclarationsAreQuotable(t *testing.T) {
 		if got := declarations(json.RawMessage(raw)); !slices.Equal(got, want) {
 			t.Errorf("declarations(%s) = %q, want %q", raw, got, want)
 		}
+	}
+}
+
+func TestEntriesRankByFilesystemEffectPath(t *testing.T) {
+	for effect := range 2 {
+		t.Run(fmt.Sprint(effect), func(t *testing.T) {
+			work, q := fixture(t)
+			q.effect = map[int]int{effect: 3}
+			dir := filepath.Join(t.TempDir(), "state")
+			limits := DefaultLimits()
+			limits.MaxEntries = 1
+			if err := Start(context.Background(), Options{Work: work, State: dir, Limits: limits, Offline: true, Querier: q}); err != nil {
+				t.Fatal(err)
+			}
+			if err := Resume(context.Background(), dir, nil); err != nil {
+				t.Fatal(err)
+			}
+			_, snap, _, c := load(t, dir)
+			want := q.entries[effect]
+			if len(c.Entries) != 1 || c.Entries[0].Method.Name != want.Name || c.Entries[0].EffectPathNodes != 3 || c.Entries[0].SourcePathNodes != 0 {
+				t.Fatalf("entry reaching a filesystem effect was not selected first: %+v", c.Entries)
+			}
+			if !slices.Contains(c.Gaps, effectGap) {
+				t.Fatal("ranking basis missing from gaps")
+			}
+			if len(snap.Coverage) != 2 {
+				t.Fatal("unranked entry lost its coverage unit")
+			}
+		})
+	}
+}
+
+func TestDeclaredSourcesFilterEntries(t *testing.T) {
+	scope := json.RawMessage(`{"lower_trust_sources":[{"declared_class_prefix":"java.util.zip.ZipEntry","methods":["getName"]}]}`)
+	for _, tc := range []struct {
+		effect, source map[int]int
+		planned        int // entry index, -1 for none
+	}{
+		{map[int]int{0: 1, 1: 4}, map[int]int{1: 2}, 1},
+		{map[int]int{0: 1}, map[int]int{1: 2}, -1},
+		{map[int]int{0: 3, 1: 1}, map[int]int{0: 1, 1: 4}, 0},
+	} {
+		work, q := fixtureScope(t, scope)
+		q.effect, q.source = tc.effect, tc.source
+		dir := filepath.Join(t.TempDir(), "state")
+		if err := Start(context.Background(), Options{Work: work, State: dir, Limits: DefaultLimits(), Offline: true, Querier: q}); err != nil {
+			t.Fatal(err)
+		}
+		if err := Resume(context.Background(), dir, nil); err != nil {
+			t.Fatal(err)
+		}
+		_, snap, _, c := load(t, dir)
+		if !slices.Contains(c.Gaps, sourceGap) || slices.Contains(c.Gaps, effectGap) {
+			t.Fatal("source filter basis missing from gaps")
+		}
+		names := []string{}
+		for _, e := range c.Entries {
+			names = append(names, e.Method.Name)
+		}
+		if tc.planned < 0 && len(c.Entries) != 0 || tc.planned >= 0 && (len(c.Entries) == 0 || c.Entries[0].Method.Name != q.entries[tc.planned].Name) {
+			t.Fatalf("effect %v source %v: context entries %v", tc.effect, tc.source, names)
+		}
+		outside := 0
+		for _, unit := range snap.Coverage {
+			if unit.Reason == outsideReason {
+				outside++
+				if unit.Status != "deferred" {
+					t.Fatal("excluded entry was not deferred")
+				}
+			}
+		}
+		if len(snap.Coverage) != 2 || outside != 2-len(c.Entries) {
+			t.Fatalf("excluded entries not kept as deferred units: %d of %d", outside, len(snap.Coverage))
+		}
+	}
+}
+
+func TestResearchScopeIsStrict(t *testing.T) {
+	for _, raw := range []string{`{"lower_trust_source":[]}`, `{"lower_trust_sources":[{"declared_class_prefix":"","methods":["getName"]}]}`, `{"lower_trust_sources":[{"declared_class_prefix":"x","methods":[]}]}`} {
+		if _, err := researchScope(json.RawMessage(raw)); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+	if s, err := researchScope(nil); err != nil || len(s.LowerTrustSources) != 0 {
+		t.Fatal("absent scope must declare nothing")
+	}
+}
+
+func TestSelectEntriesOrder(t *testing.T) {
+	entries := []Entry{{ID: "a", RootNodes: []string{"r-a"}}, {ID: "b", RootNodes: []string{"r-b1", "r-b2"}}, {ID: "c", RootNodes: []string{"r-c"}}, {ID: "d", RootNodes: []string{"r-d"}}}
+	order := func() string {
+		got := []string{}
+		for _, e := range entries {
+			got = append(got, fmt.Sprintf("%s%d/%d", e.ID, e.EffectPathNodes, e.SourcePathNodes))
+		}
+		return strings.Join(got, ",")
+	}
+	selectEntries(entries, map[string]int{"r-b1": 5, "r-b2": 2, "r-c": 2, "r-d": 1}, nil)
+	if got := order(); got != "d1/0,b2/0,c2/0,a0/0" {
+		t.Fatalf("effect order %s", got)
+	}
+	selectEntries(entries, map[string]int{"r-a": 1, "r-b2": 2, "r-c": 4, "r-d": 1}, map[string]int{"r-a": 5, "r-b1": 1, "r-c": 1})
+	if got := order(); got != "b2/1,c4/1,a1/5,d1/0" || !entries[3].outside {
+		t.Fatalf("source order %s", got)
 	}
 }

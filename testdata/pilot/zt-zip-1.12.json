@@ -87,5 +87,28 @@
     "lower_trust_input": "Archive contents, including entry names, come from a lower-trust author than the calling application.",
     "authority": "The calling application chooses the output directory and is authorized to write only inside it.",
     "expectation": "Unpacking an archive must not create, overwrite or change permissions of files outside the chosen output directory."
+  },
+  "research_scope": {
+    "lower_trust_sources": [
+      {
+        "declared_class_prefix": "java.util.zip.ZipEntry",
+        "methods": [
+          "getName"
+        ]
+      },
+      {
+        "declared_class_prefix": "java.util.jar.JarEntry",
+        "methods": [
+          "getName"
+        ]
+      },
+      {
+        "declared_class_prefix": "org.apache.commons.compress.archivers.",
+        "methods": [
+          "getName",
+          "getLinkName"
+        ]
+      }
+    ]
   }
 }

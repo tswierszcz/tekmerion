@@ -1,0 +1,210 @@
+{
+  "schema_version": "tekmerion-project-1",
+  "target": {
+    "repository": "https://github.com/codehaus-plexus/plexus-archiver",
+    "revision": "b9f9a425865eb47fb3665b3144ee4ca11f402704",
+    "coordinates": "org.codehaus.plexus:plexus-archiver:3.5",
+    "paths": [
+      "pom.xml",
+      "src/main/java"
+    ],
+    "source_roots": [
+      {
+        "path": "src/main/java",
+        "artifact": "plexus-archiver.jar"
+      }
+    ]
+  },
+  "build": {
+    "network": "allowed",
+    "steps": [
+      {
+        "name": "dirs",
+        "argv": [
+          "mkdir",
+          "-p",
+          "${OUT}/deps",
+          "${WORK}/tmp/classes"
+        ]
+      },
+      {
+        "name": "plexus-container-default",
+        "argv": [
+          "mvn",
+          "-B",
+          "-q",
+          "-Dmaven.repo.local=${WORK}/home/m2",
+          "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy",
+          "-Dartifact=org.codehaus.plexus:plexus-container-default:1.0-alpha-30",
+          "-DoutputDirectory=${OUT}/deps"
+        ]
+      },
+      {
+        "name": "plexus-classworlds",
+        "argv": [
+          "mvn",
+          "-B",
+          "-q",
+          "-Dmaven.repo.local=${WORK}/home/m2",
+          "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy",
+          "-Dartifact=org.codehaus.plexus:plexus-classworlds:1.2-alpha-9",
+          "-DoutputDirectory=${OUT}/deps"
+        ]
+      },
+      {
+        "name": "plexus-utils",
+        "argv": [
+          "mvn",
+          "-B",
+          "-q",
+          "-Dmaven.repo.local=${WORK}/home/m2",
+          "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy",
+          "-Dartifact=org.codehaus.plexus:plexus-utils:3.0.24",
+          "-DoutputDirectory=${OUT}/deps"
+        ]
+      },
+      {
+        "name": "plexus-io",
+        "argv": [
+          "mvn",
+          "-B",
+          "-q",
+          "-Dmaven.repo.local=${WORK}/home/m2",
+          "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy",
+          "-Dartifact=org.codehaus.plexus:plexus-io:3.0.0",
+          "-DoutputDirectory=${OUT}/deps"
+        ]
+      },
+      {
+        "name": "commons-io",
+        "argv": [
+          "mvn",
+          "-B",
+          "-q",
+          "-Dmaven.repo.local=${WORK}/home/m2",
+          "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy",
+          "-Dartifact=commons-io:commons-io:2.5",
+          "-DoutputDirectory=${OUT}/deps"
+        ]
+      },
+      {
+        "name": "commons-compress",
+        "argv": [
+          "mvn",
+          "-B",
+          "-q",
+          "-Dmaven.repo.local=${WORK}/home/m2",
+          "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy",
+          "-Dartifact=org.apache.commons:commons-compress:1.14",
+          "-DoutputDirectory=${OUT}/deps"
+        ]
+      },
+      {
+        "name": "snappy",
+        "argv": [
+          "mvn",
+          "-B",
+          "-q",
+          "-Dmaven.repo.local=${WORK}/home/m2",
+          "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy",
+          "-Dartifact=org.iq80.snappy:snappy:0.4",
+          "-DoutputDirectory=${OUT}/deps"
+        ]
+      },
+      {
+        "name": "jsr305",
+        "argv": [
+          "mvn",
+          "-B",
+          "-q",
+          "-Dmaven.repo.local=${WORK}/home/m2",
+          "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy",
+          "-Dartifact=com.google.code.findbugs:jsr305:3.0.2",
+          "-DoutputDirectory=${OUT}/deps"
+        ]
+      },
+      {
+        "name": "xz",
+        "argv": [
+          "mvn",
+          "-B",
+          "-q",
+          "-Dmaven.repo.local=${WORK}/home/m2",
+          "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy",
+          "-Dartifact=org.tukaani:xz:1.6",
+          "-DoutputDirectory=${OUT}/deps"
+        ]
+      },
+      {
+        "name": "compile",
+        "argv": [
+          "sh",
+          "-c",
+          "find src/main/java -name '*.java' | LC_ALL=C sort > \"$$1/files.txt\" && cp=$$(ls \"$$2\"/*.jar | LC_ALL=C sort | paste -sd:) && java -m jdk.compiler/com.sun.tools.javac.Main -source 11 -target 11 -nowarn -Xlint:-options -encoding UTF-8 -cp \"$$cp\" -d \"$$1/classes\" @\"$$1/files.txt\"",
+          "compile",
+          "${WORK}/tmp",
+          "${OUT}/deps"
+        ]
+      },
+      {
+        "name": "jar",
+        "argv": [
+          "sh",
+          "-c",
+          "java -m jdk.jartool/sun.tools.jar.Main --create --date=\"$$(date -u -d @\"$$SOURCE_DATE_EPOCH\" +%Y-%m-%dT%H:%M:%SZ)\" --file \"$$1\" -C \"$$2\" .",
+          "jar",
+          "${OUT}/plexus-archiver.jar",
+          "${WORK}/tmp/classes"
+        ]
+      },
+      {
+        "name": "deps-list",
+        "argv": [
+          "sh",
+          "-c",
+          "printf 'org.codehaus.plexus:plexus-container-default:jar:1.0-alpha-30:provided\\norg.codehaus.plexus:plexus-classworlds:jar:1.2-alpha-9:provided\\norg.codehaus.plexus:plexus-utils:jar:3.0.24:compile\\norg.codehaus.plexus:plexus-io:jar:3.0.0:compile\\ncommons-io:commons-io:jar:2.5:compile\\norg.apache.commons:commons-compress:jar:1.14:compile\\norg.iq80.snappy:snappy:jar:0.4:compile\\ncom.google.code.findbugs:jsr305:jar:3.0.2:provided\\norg.tukaani:xz:jar:1.6:runtime\\n' > \"$$1\"",
+          "deps-list",
+          "${OUT}/deps.txt"
+        ]
+      }
+    ],
+    "outputs": {
+      "app": "plexus-archiver.jar",
+      "deps": "deps",
+      "deps_list": "deps.txt"
+    }
+  },
+  "scenario": {
+    "roots": "api",
+    "profile": "generic"
+  },
+  "threat_model": {
+    "principal": "An application calls the plexus-archiver public API to unpack or transform archives.",
+    "lower_trust_input": "Archive contents, including entry names, come from a lower-trust author than the calling application.",
+    "authority": "The calling application chooses the destination directory and is authorized to write only inside it.",
+    "expectation": "Unpacking an archive must not create, overwrite or change permissions of files outside the chosen destination directory."
+  },
+  "research_scope": {
+    "lower_trust_sources": [
+      {
+        "declared_class_prefix": "java.util.zip.ZipEntry",
+        "methods": [
+          "getName"
+        ]
+      },
+      {
+        "declared_class_prefix": "java.util.jar.JarEntry",
+        "methods": [
+          "getName"
+        ]
+      },
+      {
+        "declared_class_prefix": "org.apache.commons.compress.archivers.",
+        "methods": [
+          "getName",
+          "getLinkName"
+        ]
+      }
+    ]
+  }
+}

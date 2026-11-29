@@ -70,100 +70,47 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 	} else {
 		c.Gaps = append(c.Gaps, "user threat model is unspecified; no attacker authority is established")
 	}
+	a := querier{ctx: ctx, s: s, q: q, c: &c}
 	records := map[string][]json.RawMessage{}
-	for _, op := range []string{"entries", "methods", "calls"} {
-		var cursor *string
-		cursors := map[string]bool{}
-		for page := 0; page < limits.MaxPages; page++ {
-			body := map[string]any{"schema_version": ariadne.QuerySchema, "analysis_id": c.AnalysisID, "request_id": fmt.Sprintf("recon-%s-%d", op, page), "operation": op, "limits": map[string]int{"max_records": 128}, "cursor": cursor}
-			if op == "methods" {
-				rootIDs := []string{}
-				for _, raw := range records["entries"] {
-					var root struct {
-						NodeID string `json:"node_id"`
-					}
-					if err := jsonx.Decode(raw, &root, true); err != nil {
-						return nil, err
-					}
-					rootIDs = append(rootIDs, root.NodeID)
-				}
-				if len(rootIDs) == 0 {
-					break
-				}
-				body["filters"] = map[string]any{"node_ids": rootIDs}
-			}
-			request, _ := json.Marshal(body)
-			a, err := s.Put(ctx, request, "application/json")
-			if err != nil {
-				return nil, err
-			}
-			result, queryErr := q.Query(ctx, request)
-			evidence := QueryEvidence{Operation: op, RequestSHA: a.SHA}
-			if result != nil {
-				evidence.Outcome, evidence.Provenance, evidence.ValidationScope = result.Outcome, result.Provenance, result.ValidationScope
-				if result.RawResponse != nil {
-					a, err := s.Put(ctx, result.RawResponse, "application/json")
-					if err != nil {
-						return nil, err
-					}
-					evidence.ResponseSHA = a.SHA
-				}
-				if result.Dir != "" {
-					raw, err := prepare.ReadFile(result.Dir, "attempt.json", 1<<20)
-					if err != nil {
-						return nil, err
-					}
-					a, err := s.Put(ctx, raw, "application/json")
-					if err != nil {
-						return nil, err
-					}
-					evidence.InvocationSHA = a.SHA
-				}
-				if len(result.Stderr) > 0 {
-					if _, err := s.Put(ctx, result.Stderr, "text/plain"); err != nil {
-						return nil, err
-					}
-				}
-			}
-			if queryErr != nil {
-				evidence.Diagnostic = queryErr.Error()
-				c.Evidence = append(c.Evidence, evidence)
-				return nil, fmt.Errorf("unusable Ariadne %s evidence: %w", op, queryErr)
-			}
-			c.Evidence = append(c.Evidence, evidence)
-			if result == nil || result.Outcome != ariadne.OutcomeResult || result.ValidationScope != "bundle" {
-				return nil, fmt.Errorf("Recon needs bundle-validated %s evidence", op)
-			}
-			var response struct {
-				Records []json.RawMessage `json:"records"`
-				Page    struct {
-					Next      *string `json:"next_cursor"`
-					Truncated bool    `json:"truncated"`
-					Complete  bool    `json:"work_complete"`
-				} `json:"page"`
-			}
-			if err := jsonx.Decode(result.RawResponse, &response, true); err != nil {
-				return nil, err
-			}
-			records[op] = append(records[op], response.Records...)
-			if !response.Page.Complete {
-				c.Gaps = append(c.Gaps, op+" discovery stopped before work completed")
-			}
-			if response.Page.Next == nil {
-				if response.Page.Truncated {
-					c.Gaps = append(c.Gaps, op+" discovery truncated without a continuation")
-				}
-				break
-			}
-			if cursors[*response.Page.Next] {
-				return nil, fmt.Errorf("Ariadne pagination repeated a cursor")
-			}
-			cursors[*response.Page.Next] = true
-			cursor = response.Page.Next
-			if page+1 == limits.MaxPages {
-				c.Gaps = append(c.Gaps, op+" discovery deferred after page limit")
-			}
+	roots, err := a.discover("entries", "entries", nil, inventoryRecords, inventoryPages)
+	if err != nil {
+		return nil, err
+	}
+	records["entries"] = roots
+	rootIDs := []string{}
+	for _, raw := range roots {
+		var root struct {
+			NodeID string `json:"node_id"`
 		}
+		if err := jsonx.Decode(raw, &root, true); err != nil {
+			return nil, err
+		}
+		rootIDs = append(rootIDs, root.NodeID)
+	}
+	if len(rootIDs) > 0 {
+		if records["methods"], err = a.discover("methods", "methods", map[string]any{"node_ids": rootIDs}, inventoryRecords, inventoryPages); err != nil {
+			return nil, err
+		}
+	}
+	if records["calls"], err = a.discover("calls", "calls", nil, 128, limits.MaxPages); err != nil {
+		return nil, err
+	}
+	scope, err := researchScope(verified.Project.ResearchScope)
+	if err != nil {
+		return nil, err
+	}
+	effect, err := a.pathDistances("filesystem-effect", effectCalls)
+	if err != nil {
+		return nil, err
+	}
+	var sources map[string]int
+	if len(scope.LowerTrustSources) > 0 {
+		if sources, err = a.pathDistances("lower-trust-source", scope.LowerTrustSources); err != nil {
+			return nil, err
+		}
+		c.Gaps = append(c.Gaps, sourceGap)
+	} else {
+		c.Gaps = append(c.Gaps, effectGap)
 	}
 	nodes := map[string]node{}
 	for _, raw := range records["methods"] {
@@ -220,9 +167,13 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 		sort.Strings(entry.RootNodes)
 		entries = append(entries, *entry)
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
+	selectEntries(entries, effect, sources)
 	for i := range entries {
 		entry := entries[i]
+		if entry.outside {
+			entries[i].SelectionReason = outsideReason
+			continue
+		}
 		if len(c.Entries) >= limits.MaxEntries {
 			entries[i].SelectionReason = "entry context limit"
 			c.DeferredCount++
