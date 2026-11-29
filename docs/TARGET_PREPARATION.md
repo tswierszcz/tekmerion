@@ -21,7 +21,8 @@ Declared input, [internal/manifest](../internal/manifest/manifest.go). The contr
 | `build.env`, `build.steps` | Extra environment; steps as argv with `${SRC}`, `${OUT}`, `${WORK}` and `$$` |
 | `build.outputs` | `app`, `deps`, `deps_list` relative to `${OUT}`, as `research index` takes them |
 | `scenario` | Ariadne `roots`, `profile`, `scope` |
-| `threat_model`, `research_scope`, `budgets` | Carried verbatim for later phases |
+| `threat_model`, `budgets` | Carried verbatim for later phases |
+| `research_scope` | Optional; Recon reads `lower_trust_sources`, a list of `{declared_class_prefix, methods}` naming calls that return lower-trust data, to select API entries (see README, Recon). Unknown keys are rejected by Recon |
 
 Unknown fields are rejected.
 

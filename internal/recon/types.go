@@ -51,6 +51,14 @@ type Entry struct {
 	RootNodes       []string           `json:"root_node_ids"`
 	Source          *Citation          `json:"source"`
 	SelectionReason string             `json:"selection_reason,omitempty"`
+	// EffectPathNodes is the node count of the shortest static call path
+	// from this entry to a filesystem-effect call (1: the entry makes the
+	// call itself); 0 when none was found. It orders entries, nothing more.
+	EffectPathNodes int `json:"effect_path_nodes,omitempty"`
+	// SourcePathNodes is the same for a declared lower-trust source call.
+	SourcePathNodes int `json:"source_path_nodes,omitempty"`
+	// outside marks an entry the declared-source filter excludes.
+	outside bool
 }
 type QueryEvidence struct {
 	InvocationSHA   string `json:"invocation_sha256,omitempty"`
