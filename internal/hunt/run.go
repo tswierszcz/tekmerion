@@ -518,9 +518,11 @@ func callArity(text string, open int) int {
 	return -1
 }
 
-// Expansion is deliberately limited to the entry's class and classes nested in
-// the same top-level class and source file. Other classes require a future
-// logged context expansion, not invented code.
+// Expansion covers the entry's class and classes nested in the same top-level
+// class and source file, plus the methods on the Ariadne witness paths Recon
+// recorded for the entry (to a filesystem effect or a lower-trust source).
+// Witness methods take precedence over the textual tail of the pool. Every
+// method is read from the build-verified source index; nothing is queried.
 func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc recon.Context, architecture recon.Output, u state.CoverageSeed, p recon.UnitPayload) (Context, error) {
 	c := Context{Schema: ContextSchema, ParentContextSHA: p.ContextSHA, Unit: u, Entry: p.Entry, Repository: rc.Repository, AnalysisID: rc.AnalysisID, PreparedSHA: rc.PreparedSHA, PromptSHA: hash([]byte(prompt)), Methods: []Method{}, Excerpts: []recon.Excerpt{}, Declarations: rc.Declarations, Recon: architecture, Gaps: append([]string{}, architecture.Gaps...)}
 	c.Gaps = append(c.Gaps, "Hunt context expands at most 16 methods from the exact entry class and classes nested in the same top-level class and source file, ordered by method and nested-class constructor names referenced in source starting from the entry (a textual heuristic, not a verified call graph; every overload and every nested class with a matching method name is included by name); other classes and runtime behavior remain unexamined", "source review and graph reachability do not establish caller authority or a reproduced security effect")
@@ -570,10 +572,27 @@ func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc r
 		return strings.Join(lines[*e.LineStart-1:*e.LineEnd], "\n"), true
 	}
 	entries = orderByReferences(entries, p.Entry.Method.Class, p.Entry.Method.Name, p.Entry.Method.Descriptor, body)
+	witness, missing := witnessEntries(v, artifacts, p.Entry)
+	if len(witness) > 0 {
+		c.Gaps = append(c.Gaps, "Hunt context also includes methods on the Ariadne static call paths Recon recorded from this entry to a filesystem-effect or lower-trust source call (entry.witness_paths); a path shows a possible call chain, not that data flows along it or that it runs")
+	}
+	if len(missing) > 0 {
+		c.Gaps = append(c.Gaps, "witness path methods without build-verified application source are not shown: "+strings.Join(missing, ", "))
+	}
+	pool := []poolEntry{}
+	split := min(len(entries), 16-min(len(witness), 8))
+	for _, e := range entries[:split] {
+		pool = append(pool, poolEntry{e, p.Entry.InstanceID})
+	}
+	pool = append(pool, witness...)
+	for _, e := range entries[split:] {
+		pool = append(pool, poolEntry{e, p.Entry.InstanceID})
+	}
 	seenMethods := map[string]bool{}
-	for _, e := range entries {
+	for _, pe := range pool {
+		e := pe.Entry
 		if len(c.Methods) >= 16 {
-			c.Gaps = append(c.Gaps, "entry-class method limit reached")
+			c.Gaps = append(c.Gaps, "Hunt method limit reached")
 			break
 		}
 		if e.Binding != sourceindex.BindingBuildVerified || e.Path == nil || e.SourceSHA256 == nil || e.LineStart == nil || e.LineEnd == nil {
@@ -594,12 +613,12 @@ func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc r
 		}
 		end = min(end, start+79)
 		m := sourceindex.Method{Class: e.Class, Name: e.Name, Descriptor: e.Descriptor, ClassSHA256: e.ClassSHA256}
-		key, _ := json.Marshal([]string{p.Entry.InstanceID, methodKey(m), m.ClassSHA256})
+		key, _ := json.Marshal([]string{pe.instance, methodKey(m), m.ClassSHA256})
 		if seenMethods[hash(key)] {
 			continue
 		}
 		seenMethods[hash(key)] = true
-		method := Method{ID: hash(key), Method: m, InstanceID: p.Entry.InstanceID, Source: recon.Citation{Path: *e.Path, SHA: *e.SourceSHA256, Start: *e.LineStart, End: *e.LineEnd}}
+		method := Method{ID: hash(key), Method: m, InstanceID: pe.instance, Source: recon.Citation{Path: *e.Path, SHA: *e.SourceSHA256, Start: *e.LineStart, End: *e.LineEnd}}
 		excerpt := recon.Excerpt{Kind: "method", Citation: recon.Citation{Path: *e.Path, SHA: *e.SourceSHA256, Start: start, End: end}, Text: strings.Join(lines[start-1:end], "\n")}
 		c.Methods = append(c.Methods, method)
 		c.Excerpts = append(c.Excerpts, excerpt)
@@ -638,6 +657,42 @@ func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc r
 		return c, fmt.Errorf("Hunt context exceeds 64 KiB")
 	}
 	return c, nil
+}
+
+// poolEntry is a source index entry offered to the Hunt context with the
+// Ariadne instance it belongs to.
+type poolEntry struct {
+	sourceindex.Entry
+	instance string
+}
+
+// witnessEntries maps the methods on the entry's witness paths, in path
+// order and without the entry itself or repeats, to source index entries of
+// the entry's artifact with the same class bytes. Methods without such an
+// entry (library classes, unbound source) are returned by name in missing.
+func witnessEntries(v *prepare.Verified, artifacts map[string]string, entry recon.Entry) (found []poolEntry, missing []string) {
+	seen := map[string]bool{methodKey(entry.Method) + entry.Method.ClassSHA256: true}
+	for _, path := range entry.Witness {
+		for _, w := range path.Methods {
+			key := methodKey(w.Method) + w.Method.ClassSHA256
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			ok := false
+			for _, e := range v.Index.Entries {
+				if artifacts[e.Artifact] == entry.ArtifactSHA && e.Class == w.Method.Class && e.ClassSHA256 == w.Method.ClassSHA256 && e.Name == w.Method.Name && e.Descriptor == w.Method.Descriptor {
+					found = append(found, poolEntry{e, w.InstanceID})
+					ok = true
+					break
+				}
+			}
+			if !ok {
+				missing = append(missing, methodKey(w.Method))
+			}
+		}
+	}
+	return found, missing
 }
 
 func load(ctx context.Context, s *state.Store) (*state.Snapshot, Manifest, error) {

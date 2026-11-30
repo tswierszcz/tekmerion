@@ -37,7 +37,7 @@ At the same time, the repository is at an inflection point between a **mature in
    - Relying solely on `response_format: {"type": "json_object"}` (`internal/openrouter/client.go`) and ever-longer prose instructions will remain brittle across model upgrades or provider switches.
 
 2. **Single-File Textual Context Expansion in Hunt (`internal/hunt/run.go`)**
-   - `buildContext` currently restricts the method pool to the entry's exact class and nested classes compiled from the same source file (`Outer$Inner`, `Outer$1`), ordered by textual `name(args)` and arity heuristics (`orderByReferences`, `descriptorArity`, `callArity`), capped at 16 methods and 64 KiB.
+   - `buildContext` currently restricts the method pool to the entry's exact class and nested classes compiled from the same source file (`Outer$Inner`, `Outer$1`), ordered by textual `name(args)` and arity heuristics (`orderByReferences`, `descriptorArity`, `callArity`), capped at 16 methods and 64 KiB. Methods on the Ariadne witness paths Recon saved for the unit (`recon.Entry.Witness`) now join that pool from any class with build-verified source, ahead of the textual tail.
    - While this unblocked `zt-zip` (where `ZipUtil$Unpacker` lives in the same file), real-world JVM libraries frequently place path validation, normalization, or I/O helpers in separate classes (`PathValidator`, `FileHelper`, etc.). Without cross-class context expansion (such as bounded `callers`/`callees` queries via Ariadne or cross-file `sourceindex` resolution), Hunt will often hit `deferred` or `blocked` on larger targets.
 
 3. **Manual Stage Chaining and Checked-In Harness Requirement**

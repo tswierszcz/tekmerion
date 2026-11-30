@@ -66,8 +66,24 @@ func (d *discovery) Query(_ context.Context, raw []byte) (*ariadne.Result, error
 			}
 			break
 		}
-		if len(request.Filters.Nodes) != len(d.entries) {
-			return nil, errors.New("method discovery was not restricted to entry nodes")
+		witness := len(request.Filters.Nodes) != len(d.entries)
+		for _, id := range request.Filters.Nodes {
+			if !strings.HasPrefix(id, "node-") {
+				witness = true
+			}
+		}
+		if witness {
+			// Witness path resolution; source callers stay unresolved.
+			for _, id := range request.Filters.Nodes {
+				var i int
+				if _, err := fmt.Sscanf(id, "node-%d", &i); err == nil {
+					e := d.entries[i]
+					records = append(records, map[string]any{"node_id": id, "node_kind": "method", "method": map[string]any{"class": e.Class, "name": e.Name, "descriptor": e.Descriptor, "class_sha256": e.ClassSHA256, "instance_id": "app"}})
+				} else if !strings.HasPrefix(id, "src-") {
+					records = append(records, map[string]any{"node_id": id, "node_kind": "method", "method": map[string]any{"class": "x.Path", "name": strings.ReplaceAll(id, "-", "_"), "descriptor": "()V", "class_sha256": "sha", "instance_id": "app"}})
+				}
+			}
+			break
 		}
 		for i, e := range d.entries {
 			records = append(records, map[string]any{"node_id": fmt.Sprintf("node-%d", i), "node_kind": "method", "method": map[string]any{"class": e.Class, "name": e.Name, "descriptor": e.Descriptor, "class_sha256": e.ClassSHA256, "instance_id": "app"}})
@@ -106,7 +122,14 @@ func (d *discovery) Query(_ context.Context, raw []byte) (*ariadne.Result, error
 			if target.MethodID != "m-"+target.ID {
 				return nil, errors.New("reachability target is not a resolved caller")
 			}
-			path := make([]string, distance[i])
+			// root, intermediate methods, then the calling target.
+			path := []string{fmt.Sprintf("node-%d", i)}
+			for k := 1; k < distance[i]-1; k++ {
+				path = append(path, fmt.Sprintf("mid-%d-%d", i, k))
+			}
+			if distance[i] > 1 {
+				path = append(path, target.ID)
+			}
 			results = append(results, map[string]any{"target_id": target.ID, "search": map[string]any{"state": "found"}, "entries": []any{map[string]any{"root_node_id": fmt.Sprintf("node-%d", i), "path": map[string]any{"node_ids": path}}}})
 		}
 		response, _ := json.Marshal(map[string]any{"results": results})
@@ -663,6 +686,54 @@ func TestDeclaredSourcesFilterEntries(t *testing.T) {
 		if len(snap.Coverage) != 2 || outside != 2-len(c.Entries) {
 			t.Fatalf("excluded entries not kept as deferred units: %d of %d", outside, len(snap.Coverage))
 		}
+		for _, e := range c.Entries {
+			if e.Witness != nil {
+				t.Fatal("witness paths entered the Recon model context")
+			}
+		}
+		s, _, _, _ := load(t, dir)
+		for _, unit := range snap.Coverage {
+			raw, err := s.Get(context.Background(), unit.PayloadSHA)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var p UnitPayload
+			if err := jsonx.Decode(raw, &p, false); err != nil {
+				t.Fatal(err)
+			}
+			got := []string{}
+			for _, w := range p.Entry.Witness {
+				names := []string{}
+				for _, m := range w.Methods {
+					names = append(names, m.Method.Name)
+				}
+				got = append(got, fmt.Sprintf("%s:%s+%d", w.Kind, strings.Join(names, ">"), w.Unresolved))
+			}
+			want := ""
+			if unit.Status == "planned" {
+				i := slices.IndexFunc(q.entries, func(e sourceindex.Entry) bool { return e.Name == p.Entry.Method.Name })
+				path := func(kind string, n int, last string, unresolved int) string {
+					w := kind + ":" + q.entries[i].Name
+					for k := 1; k < n-1; k++ {
+						w += fmt.Sprintf(">mid_%d_%d", i, k)
+					}
+					if n > 1 && last != "" {
+						w += ">" + last
+					}
+					if n == 1 {
+						unresolved = 0
+					}
+					return fmt.Sprintf("%s+%d", w, unresolved)
+				}
+				want = path(WitnessSource, tc.source[i], "", 1) + "," + path(WitnessEffect, tc.effect[i], fmt.Sprintf("sink_%d", i), 0)
+			}
+			if strings.Join(got, ",") != want {
+				t.Fatalf("unit %s witness %v, want %s", unit.Status, got, want)
+			}
+		}
+		if tc.planned >= 0 && !slices.Contains(c.Gaps, "some witness path nodes have no method record; they are left out of unit witness paths") {
+			t.Fatal("unresolved witness nodes not reported")
+		}
 	}
 }
 
@@ -674,6 +745,26 @@ func TestResearchScopeIsStrict(t *testing.T) {
 	}
 	if s, err := researchScope(nil); err != nil || len(s.LowerTrustSources) != 0 {
 		t.Fatal("absent scope must declare nothing")
+	}
+}
+
+func TestWitnessPathsPreferEffectsThroughSource(t *testing.T) {
+	effect := map[string][][]string{
+		"r1": {{"r1", "bzip", "out"}, {"r1", "zip", "zipfile"}, {"r1", "zip", "ifIncluded", "extractFile"}, {"r1", "tar", "x"}},
+		"r2": {{"r2", "zip", "y", "z", "w"}, {"r2", "a"}},
+	}
+	sources := map[string][][]string{"r1": {{"r1", "zip"}, {"r1", "tar", "tar2", "entry"}}, "r2": {{"r2", "zip", "name", "get"}}}
+	src, eff := witnessPaths([]string{"r1", "r2"}, effect, sources)
+	if fmt.Sprint(src) != "[[r1 zip] [r1 tar tar2 entry]]" {
+		t.Fatalf("source witnesses %v", src)
+	}
+	// Paths through a method that reaches a source come first, then shorter.
+	if fmt.Sprint(eff) != "[[r1 tar x] [r1 zip zipfile] [r1 zip ifIncluded extractFile] [r1 bzip out]]" {
+		t.Fatalf("effect witnesses %v", eff)
+	}
+	_, eff = witnessPaths([]string{"r1"}, effect, nil)
+	if fmt.Sprint(eff) != "[[r1 bzip out] [r1 tar x] [r1 zip zipfile] [r1 zip ifIncluded extractFile]]" {
+		t.Fatalf("effect witnesses without sources %v", eff)
 	}
 }
 
