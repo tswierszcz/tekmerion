@@ -175,3 +175,41 @@ func TestPromptPinsClaimIDs(t *testing.T) {
 		t.Fatal("accepted an invented claim id")
 	}
 }
+
+// TestDeclaredClaims: a user_declared claim may rest on the declaration when
+// nothing contradicts it; the evidence id is refused for any other claim or
+// status, and a confirmed decision names the declared premises.
+func TestDeclaredClaims(t *testing.T) {
+	c := testContext()
+	c.Declarations = []string{"caller"}
+	c.Claims[0].Origin = "user_declared"
+	c.Identity = identity(c)
+	good := supportedOutput(c)
+	good.Claims[0].Citations, good.Claims[0].Evidence = nil, []string{DeclarationEvidence}
+	if err := good.Validate(c); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*Output){
+		"declaration on inferred claim": func(o *Output) { o.Claims[1].Evidence = []string{DeclarationEvidence} },
+		"declaration refutes": func(o *Output) {
+			o.Decision, o.Claims[0].Status = "refuted", "refuted"
+		},
+		"declared claim without evidence": func(o *Output) { o.Claims[0].Evidence = nil },
+	} {
+		o := clone(good)
+		change(&o)
+		if o.Validate(c) == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	d := Decision{Reproduction: "reproduced", Replay: "reproduced"}
+	decide(&d, good)
+	if d.Label != "confirmed" || len(d.Declared) != 1 || d.Declared[0] != "o1.principal" || !strings.Contains(d.Reason, "o1.principal rest on the user's declared threat model") {
+		t.Fatalf("declared premise not named: %+v", d)
+	}
+	d = Decision{Reproduction: "reproduced", Replay: "reproduced"}
+	decide(&d, supportedOutput(c))
+	if len(d.Declared) != 0 || strings.Contains(d.Reason, "declared threat model") {
+		t.Fatalf("cited support reported as declared: %+v", d)
+	}
+}
