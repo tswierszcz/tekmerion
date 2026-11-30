@@ -32,6 +32,7 @@ At the same time, the repository is at an inflection point between a **mature in
    - Recent `zt-zip` pilot commits illustrate recurring friction between LLM output quirks and strict schema rejection (`jsonx.Decode` rejecting any unknown field):
      - `hunt-4` (`6bb7523`) had to retry responses where reasoning models placed JSON in the `reasoning` channel with `content: null` and returned arrays instead of strings.
      - `hunt-5` (`f7e2cb0`) had to clarify that only six narrative fields are strings so the model would stop flattening `principal`, `resource`, and `controlled_input` objects.
+     - `hunt-6` requires each `conditions` fact to be a falsifiable claim about the code and routes unknowns to `counterarguments`: a condition phrased as an uncertainty ("whether X is unknown") is refuted once an experiment resolves it, which `tekmerion-decision-rules-2` then mislabels as a rejection (seen validating the plexus-archiver zip slip).
      - `validate-3` (`165e4ad`) had to pin `claim` IDs verbatim to `claims_to_assess`.
      - `675b281` had to keep Hunt waves moving after a reasoning model exhausted a 40k output cap inside `reasoning` (`finish_reason: length`).
    - Relying solely on `response_format: {"type": "json_object"}` (`internal/openrouter/client.go`) and ever-longer prose instructions will remain brittle across model upgrades or provider switches.

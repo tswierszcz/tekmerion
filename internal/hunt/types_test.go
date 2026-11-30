@@ -288,3 +288,22 @@ func TestPromptNarrativeFieldsAreStrings(t *testing.T) {
 		}
 	}
 }
+
+// TestPromptForbidsUnknownConditions: a condition must be a falsifiable claim
+// about the code, and uncertainties must go to counterarguments. A condition
+// phrased as "unknown" is refuted once evidence resolves it, which the
+// decision rules then mislabel as a rejection (plexus-archiver, 2026-11-30).
+func TestPromptForbidsUnknownConditions(t *testing.T) {
+	for _, want := range []string{
+		"Each condition is a falsifiable claim about the code or its behaviour that must hold for the mechanism",
+		"A condition must never state that something is unknown, unexamined, unavailable or not supplied",
+		"Unknown controls or authority stay explicit counterarguments, never conditions.",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt missing conditions rule: %q", want)
+		}
+	}
+	if strings.Contains(prompt, "counterarguments/conditions") {
+		t.Error("prompt still routes unknowns into conditions")
+	}
+}
