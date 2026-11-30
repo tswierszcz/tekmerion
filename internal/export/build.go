@@ -395,7 +395,11 @@ func (b *builder) coverage(r *Report) error {
 
 func (b *builder) finding(c state.Candidate) (Finding, error) {
 	ctx, hs := b.ctx, b.hunt.s
-	f := Finding{ID: c.ID, Canonical: c.Canonical, Origin: "discovery", Property: "file-confinement-1", Claims: []Claim{}, Occurrences: []Occurrence{}, Experiments: []Reproduction{}, Reviews: []Review{}, Unresolved: []string{}, Novelty: "undetermined"}
+	property, err := recon.SelectProperty(b.hm.Property)
+	if err != nil {
+		return Finding{}, err
+	}
+	f := Finding{ID: c.ID, Canonical: c.Canonical, Origin: "discovery", Property: property.Version, Claims: []Claim{}, Occurrences: []Occurrence{}, Experiments: []Reproduction{}, Reviews: []Review{}, Unresolved: []string{}, Novelty: "undetermined"}
 	f.Evidence = "evidence/findings/" + strings.TrimPrefix(c.ID, "sha256:")[:16]
 	statics := []string{}
 	n := 0

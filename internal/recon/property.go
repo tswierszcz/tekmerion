@@ -42,6 +42,21 @@ type catalogueDoc struct {
 // when id is empty. It rejects an unknown id and a property missing the fields
 // Recon and Hunt depend on, so a malformed catalogue fails loudly rather than
 // silently seeding nothing.
+// PropertyVersions lists the version string of every catalogue property, so
+// other packages (for example experiment specs) can check that a declared
+// property version is one the harness knows.
+func PropertyVersions() []string {
+	var doc catalogueDoc
+	if err := jsonx.Decode(catalogue, &doc, false); err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(doc.Properties))
+	for _, p := range doc.Properties {
+		out = append(out, p.Version)
+	}
+	return out
+}
+
 // SelectProperty exposes the catalogue property with this id (empty selects
 // the default) to other packages, so Hunt can read its unit noun, mechanism
 // vocabulary and identity tokens without re-embedding the catalogue.
