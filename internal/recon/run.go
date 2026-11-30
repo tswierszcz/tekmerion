@@ -196,13 +196,13 @@ func Start(ctx context.Context, options Options) error {
 // Baseline contains source/API metadata and explicit unknowns only. It is not
 // model inference or a claim that a trust boundary has been investigated.
 func Baseline(c Context) Output {
-	o := Output{InputIdentity: c.Identity, Schema: ResultSchema, Summary: "Deterministic source/API inventory. Principal authority, intended filesystem scope and control semantics require research; no hypotheses were supplied or generated.", Principals: []Fact{}, Resources: []Fact{}, Inputs: []Fact{}, Transformations: []Fact{}, Controls: []Fact{}, Assumptions: []Fact{}, Coverage: []Proposal{}, Gaps: append([]string{}, c.Gaps...)}
-	o.Gaps = append(o.Gaps, "offline baseline performs no semantic model analysis; file-confinement applicability remains unassessed")
+	o := Output{InputIdentity: c.Identity, Schema: ResultSchema, Summary: "Deterministic source/API inventory. Principal authority, intended scope and control semantics require research; no hypotheses were supplied or generated.", Principals: []Fact{}, Resources: []Fact{}, Inputs: []Fact{}, Transformations: []Fact{}, Controls: []Fact{}, Assumptions: []Fact{}, Coverage: []Proposal{}, Gaps: append([]string{}, c.Gaps...)}
+	o.Gaps = append(o.Gaps, "offline baseline performs no semantic model analysis; "+c.Property+" applicability remains unassessed")
 	for _, d := range c.Declarations {
 		o.Assumptions = append(o.Assumptions, Fact{Text: d, Origin: "user_declared", Citations: []Citation{}})
 	}
 	for _, entry := range c.Entries {
-		proposal := Proposal{EntryID: entry.ID, PropertyID: "file-confinement", Status: "planned", Reason: "candidate property selected for later investigation; no check performed", Citations: []Citation{}}
+		proposal := Proposal{EntryID: entry.ID, PropertyID: c.Property, Status: "planned", Reason: "candidate property selected for later investigation; no check performed", Citations: []Citation{}}
 		if entry.Source == nil {
 			proposal.Status = "blocked"
 			proposal.Reason = "exact source mapping unavailable"
@@ -363,12 +363,16 @@ type UnitPayload struct {
 	BoundaryBasis string   `json:"boundary_basis"`
 }
 
-func canonicalUnit(c Context, entry Entry) (string, string) {
-	refs := []string{c.Repository, methodKey(entry.Method), "caller-controlled-input=>filesystem-scope", entry.Subsystem, "file-confinement-1", "api-invocation", c.ScenarioSHA}
+func canonicalUnit(c Context, entry Entry, p Property) (string, string) {
+	refs := []string{c.Repository, methodKey(entry.Method), p.Boundary, entry.Subsystem, p.Version, "api-invocation", c.ScenarioSHA}
 	raw, _ := json.Marshal(refs)
 	return hash(raw), string(raw)
 }
 func project(ctx context.Context, s *state.Store, claim state.Claim, m Manifest, c Context, inventory []Entry, output Output) error {
+	property, err := selectProperty(c.Property)
+	if err != nil {
+		return err
+	}
 	proposals := map[string]Proposal{}
 	for _, p := range output.Coverage {
 		proposals[p.EntryID] = p
@@ -384,9 +388,9 @@ func project(ctx context.Context, s *state.Store, claim state.Claim, m Manifest,
 			if entry.Source == nil {
 				status = "blocked"
 			}
-			p = Proposal{EntryID: entry.ID, PropertyID: "file-confinement", Status: status, Reason: reason, Citations: []Citation{}}
+			p = Proposal{EntryID: entry.ID, PropertyID: property.ID, Status: status, Reason: reason, Citations: []Citation{}}
 		}
-		id, canonical := canonicalUnit(c, entry)
+		id, canonical := canonicalUnit(c, entry, property)
 		payload := UnitPayload{Entry: entry, Proposal: p, ContextSHA: m.ContextSHA, CatalogueSHA: m.CatalogueSHA, BoundaryBasis: "catalogue candidate boundary; not an observed authority failure"}
 		raw, _ := json.Marshal(payload)
 		a, err := s.Put(ctx, raw, "application/json")

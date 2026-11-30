@@ -577,23 +577,27 @@ func TestDocumentAndTestContextIsBoundedAndArchived(t *testing.T) {
 }
 
 func TestCoverageCanonicalIdentityKeepsSourceRevisionSeparate(t *testing.T) {
+	prop, err := selectProperty("")
+	if err != nil {
+		t.Fatal(err)
+	}
 	c := Context{Repository: "https://example.invalid/repo", ScenarioSHA: hash([]byte("api scenario")), SourceSHA: hash([]byte("original source"))}
 	entry := Entry{Method: sourceindex.Method{Class: "example.API", Name: "write", Descriptor: "(Ljava/lang/String;)V", ClassSHA256: hash([]byte("original class"))}, Subsystem: "example"}
-	first, refs := canonicalUnit(c, entry)
+	first, refs := canonicalUnit(c, entry, prop)
 	c.SourceSHA = hash([]byte("changed source"))
 	entry.Method.ClassSHA256 = hash([]byte("changed class"))
 	entry.SelectionReason = "different human display bookkeeping"
-	second, again := canonicalUnit(c, entry)
+	second, again := canonicalUnit(c, entry, prop)
 	if first != second || refs != again {
 		t.Fatal("coverage identity depends on source hashes or display data")
 	}
 	entry.Method.Descriptor = "([B)V"
-	overload, _ := canonicalUnit(c, entry)
+	overload, _ := canonicalUnit(c, entry, prop)
 	if overload == first {
 		t.Fatal("overloaded API canonical identity collision")
 	}
 	c.ScenarioSHA = hash([]byte("another scenario"))
-	other, _ := canonicalUnit(c, entry)
+	other, _ := canonicalUnit(c, entry, prop)
 	if other == overload {
 		t.Fatal("scenarios collapsed into one unit")
 	}
@@ -634,7 +638,7 @@ func TestEntriesRankByFilesystemEffectPath(t *testing.T) {
 			if len(c.Entries) != 1 || c.Entries[0].Method.Name != want.Name || c.Entries[0].EffectPathNodes != 3 || c.Entries[0].SourcePathNodes != 0 {
 				t.Fatalf("entry reaching a filesystem effect was not selected first: %+v", c.Entries)
 			}
-			if !slices.Contains(c.Gaps, effectGap) {
+			if !slices.Contains(c.Gaps, fcProp(t).effectGap()) {
 				t.Fatal("ranking basis missing from gaps")
 			}
 			if len(snap.Coverage) != 2 {
@@ -664,7 +668,7 @@ func TestDeclaredSourcesFilterEntries(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, snap, _, c := load(t, dir)
-		if !slices.Contains(c.Gaps, sourceGap) || slices.Contains(c.Gaps, effectGap) {
+		if !slices.Contains(c.Gaps, fcProp(t).sourceGap()) || slices.Contains(c.Gaps, fcProp(t).effectGap()) {
 			t.Fatal("source filter basis missing from gaps")
 		}
 		names := []string{}
@@ -676,7 +680,7 @@ func TestDeclaredSourcesFilterEntries(t *testing.T) {
 		}
 		outside := 0
 		for _, unit := range snap.Coverage {
-			if unit.Reason == outsideReason {
+			if unit.Reason == fcProp(t).outsideReason() {
 				outside++
 				if unit.Status != "deferred" {
 					t.Fatal("excluded entry was not deferred")
@@ -785,4 +789,14 @@ func TestSelectEntriesOrder(t *testing.T) {
 	if got := order(); got != "b2/1,c4/1,a1/5,d1/0" || !entries[3].outside {
 		t.Fatalf("source order %s", got)
 	}
+}
+
+// fcProp returns the file-confinement catalogue property for assertions.
+func fcProp(t *testing.T) Property {
+	t.Helper()
+	p, err := selectProperty("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }

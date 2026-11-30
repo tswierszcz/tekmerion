@@ -37,6 +37,7 @@ type Project struct {
 	Target        Target          `json:"target"`
 	Build         Recipe          `json:"build"`
 	Scenario      Scenario        `json:"scenario"`
+	Property      string          `json:"property,omitempty"`
 	ThreatModel   json.RawMessage `json:"threat_model,omitempty"`
 	ResearchScope json.RawMessage `json:"research_scope,omitempty"`
 	Budgets       json.RawMessage `json:"budgets,omitempty"`

@@ -1,0 +1,86 @@
+package recon
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+
+	"github.com/tswierszcz/tekmerion/internal/jsonx"
+)
+
+// DefaultProperty is investigated when a project names none, so existing
+// file-confinement manifests keep working unchanged.
+const DefaultProperty = "file-confinement"
+
+// Property is one catalogue entry: the invariant Recon seeds coverage for, the
+// JDK sink calls whose static reachability orders entries, the lower-trust
+// boundary, and the vocabulary and wording the property contributes to Hunt.
+// It is data, not a claim: selecting a property never asserts the target is
+// affected by it.
+type Property struct {
+	ID            string    `json:"id"`
+	Version       string    `json:"version"`
+	Boundary      string    `json:"boundary"`
+	Invariant     string    `json:"invariant"`
+	UnitNoun      string    `json:"unit_noun"`
+	EffectPhrase  string    `json:"effect_phrase"`
+	EffectNoun    string    `json:"effect_noun"`
+	MechanismKeys []string  `json:"mechanism_keys"`
+	EffectCalls   []CallSet `json:"effect_calls"`
+	Questions     []string  `json:"questions"`
+	Status        string    `json:"status"`
+}
+
+type catalogueDoc struct {
+	Schema             string          `json:"schema_version"`
+	Revision           string          `json:"revision"`
+	Properties         []Property      `json:"properties"`
+	InstructionSources json.RawMessage `json:"instruction_sources"`
+}
+
+// selectProperty returns the catalogue property with this id, or the default
+// when id is empty. It rejects an unknown id and a property missing the fields
+// Recon and Hunt depend on, so a malformed catalogue fails loudly rather than
+// silently seeding nothing.
+func selectProperty(id string) (Property, error) {
+	var doc catalogueDoc
+	if err := jsonx.Decode(catalogue, &doc, false); err != nil {
+		return Property{}, fmt.Errorf("property catalogue: %w", err)
+	}
+	if id == "" {
+		id = DefaultProperty
+	}
+	for _, p := range doc.Properties {
+		if p.ID != id {
+			continue
+		}
+		if p.Version == "" || p.Boundary == "" || p.Invariant == "" || p.UnitNoun == "" || p.EffectPhrase == "" || p.EffectNoun == "" || len(p.EffectCalls) == 0 || len(p.MechanismKeys) == 0 {
+			return Property{}, fmt.Errorf("catalogue property %q is missing required fields", id)
+		}
+		for _, set := range p.EffectCalls {
+			if set.DeclaredClassPrefix == "" || len(set.Methods) == 0 || slices.Contains(set.Methods, "") {
+				return Property{}, fmt.Errorf("catalogue property %q has an invalid effect call set", id)
+			}
+		}
+		if slices.Contains(p.MechanismKeys, "") || !slices.Contains(p.MechanismKeys, "other") {
+			return Property{}, fmt.Errorf("catalogue property %q needs non-empty mechanism keys including \"other\"", id)
+		}
+		return p, nil
+	}
+	return Property{}, fmt.Errorf("property %q is not in the catalogue", id)
+}
+
+// effectGap explains entry order when no lower-trust source is declared.
+func (p Property) effectGap() string {
+	return "API entries are ordered by the shortest static call path, found by Ariadne reachability from the indexed roots, to a method that " + p.EffectPhrase + "; entries without such a path follow in identity order. No lower-trust source call is declared in research_scope, so no entry is excluded. The order only chooses which entries enter the bounded context; it is not evidence of a defect, and a missing path is not evidence of safety"
+}
+
+// sourceGap explains selection when lower-trust sources are declared.
+func (p Property) sourceGap() string {
+	return "Only API entries from which Ariadne reachability finds both a static call path to a declared lower-trust source call (research_scope.lower_trust_sources) and one to a method that " + p.EffectPhrase + " enter the context, ordered by the sum of both shortest path lengths, then by identity. The two paths are found separately; they do not show that source data reaches the effect. Other entries remain deferred units; a missing path is not evidence of safety"
+}
+
+// outsideReason is the coverage reason of an entry the source filter excludes.
+func (p Property) outsideReason() string {
+	return "no static path from this entry to both a declared lower-trust source and a " + p.EffectNoun
+}

@@ -98,6 +98,7 @@ type QueryEvidence struct {
 type Context struct {
 	Identity      string            `json:"input_identity"`
 	Schema        string            `json:"schema_version"`
+	Property      string            `json:"property"`
 	Repository    string            `json:"repository"`
 	Revision      string            `json:"revision"`
 	PreparedSHA   string            `json:"prepared_manifest_sha256"`
@@ -210,7 +211,7 @@ func (o Output) Validate(context Context) error {
 	seen := map[string]bool{}
 	for _, p := range o.Coverage {
 		entry, ok := entries[p.EntryID]
-		if !ok || p.PropertyID != "file-confinement" || seen[p.EntryID] {
+		if !ok || p.PropertyID != context.Property || seen[p.EntryID] {
 			return fmt.Errorf("unknown or duplicate coverage selector/property")
 		}
 		seen[p.EntryID] = true
@@ -252,13 +253,13 @@ func (o Output) Validate(context Context) error {
 // presentation bytes, but includes all source/API content admitted to prompts.
 func contextIdentity(c Context) string {
 	semantic := struct {
-		Repository, Revision, Source, App, Analysis, Scenario, Catalogue, Prompt string
-		Entries                                                                  []Entry
-		Excerpts                                                                 []Excerpt
-		Calls                                                                    []json.RawMessage
-		Declarations, Gaps                                                       []string
-		Deferred                                                                 int
-	}{c.Repository, c.Revision, c.SourceSHA, c.AppSHA, c.AnalysisID, c.ScenarioSHA, c.CatalogueSHA, c.PromptSHA, c.Entries, c.Excerpts, c.Calls, c.Declarations, c.Gaps, c.DeferredCount}
+		Property, Repository, Revision, Source, App, Analysis, Scenario, Catalogue, Prompt string
+		Entries                                                                            []Entry
+		Excerpts                                                                           []Excerpt
+		Calls                                                                              []json.RawMessage
+		Declarations, Gaps                                                                 []string
+		Deferred                                                                           int
+	}{c.Property, c.Repository, c.Revision, c.SourceSHA, c.AppSHA, c.AnalysisID, c.ScenarioSHA, c.CatalogueSHA, c.PromptSHA, c.Entries, c.Excerpts, c.Calls, c.Declarations, c.Gaps, c.DeferredCount}
 	raw, _ := json.Marshal(semantic)
 	return hash(raw)
 }
