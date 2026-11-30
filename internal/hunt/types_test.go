@@ -16,7 +16,7 @@ func testContext() Context {
 	text := "    Files.write(target, body);"
 	citation := recon.Citation{Path: "src/Write.java", SHA: hash([]byte(text)), Start: 20, End: 20}
 	method := Method{ID: "write", Method: sourceindex.Method{Class: "fx.Write", Name: "write", Descriptor: "()V", ClassSHA256: hash([]byte("class"))}, InstanceID: "app", Source: citation}
-	c := Context{Schema: ContextSchema, Repository: "example", Unit: state.CoverageSeed{ID: hash([]byte("unit"))}, Entry: recon.Entry{ID: "entry", Source: &citation}, PromptSHA: hash([]byte(prompt)), Methods: []Method{method}, Excerpts: []recon.Excerpt{{Citation: citation, Text: text}}, Declarations: []string{"caller may choose a relative name"}, Gaps: []string{"runtime unexamined"}}
+	c := Context{Schema: ContextSchema, Property: "file-confinement", Repository: "example", Unit: state.CoverageSeed{ID: hash([]byte("unit"))}, Entry: recon.Entry{ID: "entry", Source: &citation}, PromptSHA: hash([]byte(promptFor(fcProperty()))), Methods: []Method{method}, Excerpts: []recon.Excerpt{{Citation: citation, Text: text}}, Declarations: []string{"caller may choose a relative name"}, Gaps: []string{"runtime unexamined"}}
 	c.Identity = identity(c)
 	return c
 }
@@ -79,13 +79,13 @@ func TestValidateGroundingAndAuthority(t *testing.T) {
 	c.Identity = identity(c)
 	v := good.Candidates[0]
 	v.EntryID = c.Entry.ID
-	id, _ := fingerprint(c, v)
-	original, _ := fingerprint(testContext(), good.Candidates[0])
+	id, _ := fingerprint(c, v, fcProperty())
+	original, _ := fingerprint(testContext(), good.Candidates[0], fcProperty())
 	if id != original {
 		t.Fatal("entry path changed root cause identity")
 	}
 	v.MechanismKey = "link-resolution"
-	different, _ := fingerprint(c, v)
+	different, _ := fingerprint(c, v, fcProperty())
 	if different == id {
 		t.Fatal("different mechanisms were collapsed")
 	}
@@ -106,7 +106,7 @@ func TestAnchorWordingSharesIdentity(t *testing.T) {
 		if err := o.Validate(c); err != nil {
 			t.Fatalf("%q: %v", anchor, err)
 		}
-		id, canonical := fingerprint(c, v)
+		id, canonical := fingerprint(c, v, fcProperty())
 		if !strings.Contains(canonical, `"File file = new File(outputDir, name);"`) {
 			t.Fatalf("%q: anchor not widened to its normalized line: %s", anchor, canonical)
 		}
@@ -116,12 +116,12 @@ func TestAnchorWordingSharesIdentity(t *testing.T) {
 		t.Fatalf("anchor wording split one root cause: %v", ids)
 	}
 	v.Anchor = "log(name);"
-	if other, _ := fingerprint(c, v); ids[other] != "" {
+	if other, _ := fingerprint(c, v, fcProperty()); ids[other] != "" {
 		t.Fatal("different statements were collapsed")
 	}
 	// A two-line anchor widens to both complete lines.
 	v.Anchor = "name);\n      copy(in, file);\n      log"
-	if _, canonical := fingerprint(c, v); !strings.Contains(canonical, `"File file = new File(outputDir, name); copy(in, file); log(name);"`) {
+	if _, canonical := fingerprint(c, v, fcProperty()); !strings.Contains(canonical, `"File file = new File(outputDir, name); copy(in, file); log(name);"`) {
 		t.Fatalf("multi-line anchor: %s", canonical)
 	}
 }
@@ -175,7 +175,7 @@ func TestPromptListsExactResultKeys(t *testing.T) {
 		"fact":      "Each fact has exactly text, origin (user_declared or model_inferred), citations.",
 		"citation":  "Each citation has exactly " + jsonKeys(t, recon.Citation{}) + " ",
 	} {
-		if !strings.Contains(prompt, want) {
+		if !strings.Contains(promptFor(fcProperty()), want) {
 			t.Errorf("prompt does not state the %s keys: %q", name, want)
 		}
 	}
@@ -273,7 +273,7 @@ func TestArityHelpers(t *testing.T) {
 // must name exactly the string fields and keep facts as objects.
 func TestPromptNarrativeFieldsAreStrings(t *testing.T) {
 	fields := "invariant, suspected_mechanism, prediction, experiment, existing_controls and counterarguments"
-	if !strings.Contains(prompt, "Only these six narrative fields are plain JSON strings: "+fields+" (never an array or object") || !strings.Contains(prompt, "principal, resource and controlled_input stay fact objects") {
+	if !strings.Contains(promptFor(fcProperty()), "Only these six narrative fields are plain JSON strings: "+fields+" (never an array or object") || !strings.Contains(promptFor(fcProperty()), "principal, resource and controlled_input stay fact objects") {
 		t.Fatal("prompt does not state that narrative candidate fields are strings")
 	}
 	types := map[string]bool{}
@@ -299,11 +299,20 @@ func TestPromptForbidsUnknownConditions(t *testing.T) {
 		"A condition must never state that something is unknown, unexamined, unavailable or not supplied",
 		"Unknown controls or authority stay explicit counterarguments, never conditions.",
 	} {
-		if !strings.Contains(prompt, want) {
+		if !strings.Contains(promptFor(fcProperty()), want) {
 			t.Errorf("prompt missing conditions rule: %q", want)
 		}
 	}
-	if strings.Contains(prompt, "counterarguments/conditions") {
+	if strings.Contains(promptFor(fcProperty()), "counterarguments/conditions") {
 		t.Error("prompt still routes unknowns into conditions")
 	}
+}
+
+// fcProperty is the file-confinement catalogue property for test assertions.
+func fcProperty() recon.Property {
+	p, err := recon.SelectProperty("")
+	if err != nil {
+		panic(err)
+	}
+	return p
 }
