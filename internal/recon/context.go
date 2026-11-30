@@ -59,8 +59,12 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 	if r.Analysis == nil || r.Analysis.Roots != "api" {
 		return nil, fmt.Errorf("Recon requires a prepared Ariadne bundle with api roots")
 	}
+	property, err := selectProperty(verified.Project.Property)
+	if err != nil {
+		return nil, err
+	}
 	scenario, _ := json.Marshal(verified.Project.Scenario)
-	c := Context{Schema: ContextSchema, Repository: r.Source.Repository, Revision: r.Source.Commit, PreparedSHA: hash(verified.RawManifest), SourceSHA: r.Source.TreeSHA256, AppSHA: r.Artifacts.App.SHA256, AnalysisID: r.Analysis.AnalysisID, ScenarioSHA: hash(scenario), CatalogueSHA: hash(catalogue), PromptSHA: hash([]byte(prompt)), Entries: []Entry{}, Excerpts: []Excerpt{}, Calls: []json.RawMessage{}, Declarations: []string{}, Evidence: []QueryEvidence{}, Gaps: []string{}}
+	c := Context{Schema: ContextSchema, Property: property.ID, Repository: r.Source.Repository, Revision: r.Source.Commit, PreparedSHA: hash(verified.RawManifest), SourceSHA: r.Source.TreeSHA256, AppSHA: r.Artifacts.App.SHA256, AnalysisID: r.Analysis.AnalysisID, ScenarioSHA: hash(scenario), CatalogueSHA: hash(catalogue), PromptSHA: hash([]byte(prompt)), Entries: []Entry{}, Excerpts: []Excerpt{}, Calls: []json.RawMessage{}, Declarations: []string{}, Evidence: []QueryEvidence{}, Gaps: []string{}}
 	c.Gaps = append(c.Gaps, verified.Gaps...)
 	if len(verified.Project.ThreatModel) > 4000 {
 		return nil, fmt.Errorf("declared threat model exceeds the Recon fact cap")
@@ -99,7 +103,7 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 	if err != nil {
 		return nil, err
 	}
-	effect, err := a.rootPaths(WitnessEffect, effectCalls)
+	effect, err := a.rootPaths(WitnessEffect, property.EffectCalls)
 	if err != nil {
 		return nil, err
 	}
@@ -108,9 +112,9 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 		if sources, err = a.rootPaths(WitnessSource, scope.LowerTrustSources); err != nil {
 			return nil, err
 		}
-		c.Gaps = append(c.Gaps, sourceGap)
+		c.Gaps = append(c.Gaps, property.sourceGap())
 	} else {
-		c.Gaps = append(c.Gaps, effectGap)
+		c.Gaps = append(c.Gaps, property.effectGap())
 	}
 	nodes := map[string]node{}
 	for _, raw := range records["methods"] {
@@ -171,7 +175,7 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 	for i := range entries {
 		entry := entries[i]
 		if entry.outside {
-			entries[i].SelectionReason = outsideReason
+			entries[i].SelectionReason = property.outsideReason()
 			continue
 		}
 		if len(c.Entries) >= limits.MaxEntries {

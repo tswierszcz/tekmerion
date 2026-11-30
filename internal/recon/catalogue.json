@@ -1,17 +1,141 @@
 {
-  "schema_version": "tekmerion-property-catalogue-1",
-  "revision": "file-confinement-1",
-  "properties": [{
-    "id": "file-confinement",
-    "boundary": "caller-controlled-input=>filesystem-scope",
-    "invariant": "Under the declared caller/configuration assumptions, file operations remain within the authorized filesystem scope.",
-    "questions": ["Which values and path components can the lower-trust caller supply?", "What path decoding, normalization or link resolution occurs before the filesystem effect?", "What checks constrain the final object used, including alternate API paths?", "Which authority and filesystem facts remain unknown?"],
-    "status": "candidate property; applicability requires source-grounded assessment"
-  }],
-  "instruction_sources": [{
-    "repository": "https://github.com/cloudflare/security-audit-skill",
-    "revision": "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8",
-    "blocks": ["skills/security-audit/RECONNAISSANCE.md#Agent 1b: Principals, authority, and controls", "skills/security-audit/RECONNAISSANCE.md#Agent 1c: Entry surfaces, copies, and sinks", "skills/security-audit/RECONNAISSANCE.md#Deterministic coverage ledger", "skills/security-audit/ATTACK-CLASSES.md#Resource and file handling"],
-    "adaptation": "Original Tekmerion wording: source-linked architecture questions and canonical coverage tuples, bounded to a JVM library. No upstream agent orchestration or finding labels are executed."
-  }]
+  "schema_version": "tekmerion-property-catalogue-2",
+  "revision": "properties-1",
+  "properties": [
+    {
+      "id": "file-confinement",
+      "version": "file-confinement-1",
+      "boundary": "caller-controlled-input=>filesystem-scope",
+      "invariant": "Under the declared caller/configuration assumptions, file operations remain within the authorized filesystem scope.",
+      "unit_noun": "file-confinement",
+      "effect_phrase": "creates, writes, renames or deletes a file or changes its permissions through java.io or java.nio.file",
+      "effect_noun": "filesystem effect",
+      "mechanism_keys": [
+        "missing-containment",
+        "path-prefix-check",
+        "path-check-before-transform",
+        "link-resolution",
+        "alternate-entry",
+        "other"
+      ],
+      "effect_calls": [
+        {
+          "declared_class_prefix": "java.io.File",
+          "methods": [
+            "createNewFile",
+            "delete",
+            "mkdir",
+            "mkdirs",
+            "renameTo",
+            "setExecutable",
+            "setLastModified",
+            "setReadOnly",
+            "setReadable",
+            "setWritable"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.io.FileOutputStream",
+          "methods": [
+            "<init>"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.io.FileWriter",
+          "methods": [
+            "<init>"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.io.RandomAccessFile",
+          "methods": [
+            "<init>"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.nio.file.Files",
+          "methods": [
+            "copy",
+            "createDirectories",
+            "createDirectory",
+            "createFile",
+            "createLink",
+            "createSymbolicLink",
+            "delete",
+            "deleteIfExists",
+            "move",
+            "newBufferedWriter",
+            "newByteChannel",
+            "newOutputStream",
+            "setAttribute",
+            "setLastModifiedTime",
+            "setOwner",
+            "setPosixFilePermissions",
+            "write",
+            "writeString"
+          ]
+        }
+      ],
+      "questions": [
+        "Which values and path components can the lower-trust caller supply?",
+        "What path decoding, normalization or link resolution occurs before the filesystem effect?",
+        "What checks constrain the final object used, including alternate API paths?",
+        "Which authority and filesystem facts remain unknown?"
+      ],
+      "status": "candidate property; applicability requires source-grounded assessment"
+    },
+    {
+      "id": "command-execution",
+      "version": "command-execution-1",
+      "boundary": "caller-controlled-input=>process-execution-scope",
+      "invariant": "Under the declared caller/configuration assumptions, no operating-system process or command is started from lower-trust input.",
+      "unit_noun": "command-execution",
+      "effect_phrase": "starts an operating-system process or command through java.lang.Runtime or java.lang.ProcessBuilder",
+      "effect_noun": "process-execution effect",
+      "mechanism_keys": [
+        "unsanitized-argument",
+        "shell-metacharacter",
+        "argument-injection",
+        "unvalidated-executable",
+        "alternate-entry",
+        "other"
+      ],
+      "effect_calls": [
+        {
+          "declared_class_prefix": "java.lang.Runtime",
+          "methods": [
+            "exec"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.lang.ProcessBuilder",
+          "methods": [
+            "<init>",
+            "start",
+            "command"
+          ]
+        }
+      ],
+      "questions": [
+        "Which values or arguments can the lower-trust caller supply?",
+        "What quoting, escaping or allow-listing is applied before the process starts?",
+        "Is the command run through a shell, and are arguments passed as one string or as a list?",
+        "Which authority and configuration facts remain unknown?"
+      ],
+      "status": "candidate property; applicability requires source-grounded assessment"
+    }
+  ],
+  "instruction_sources": [
+    {
+      "repository": "https://github.com/cloudflare/security-audit-skill",
+      "revision": "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8",
+      "blocks": [
+        "skills/security-audit/RECONNAISSANCE.md#Agent 1b: Principals, authority, and controls",
+        "skills/security-audit/RECONNAISSANCE.md#Agent 1c: Entry surfaces, copies, and sinks",
+        "skills/security-audit/RECONNAISSANCE.md#Deterministic coverage ledger",
+        "skills/security-audit/ATTACK-CLASSES.md#Resource and file handling"
+      ],
+      "adaptation": "Original Tekmerion wording: source-linked architecture questions and canonical coverage tuples, bounded to a JVM library. No upstream agent orchestration or finding labels are executed."
+    }
+  ]
 }

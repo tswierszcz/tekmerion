@@ -35,19 +35,6 @@ type CallSet struct {
 	Methods             []string `json:"methods"`
 }
 
-// effectCalls are the JDK operations through which a file-confinement
-// violation takes effect: creating, writing, renaming, deleting a file or
-// changing its permissions or times. A plain java.io.File constructor or a
-// read is not listed; it names or inspects a path without changing anything.
-// The list is property-level, not tied to any target library.
-var effectCalls = []CallSet{
-	{"java.io.File", []string{"createNewFile", "delete", "mkdir", "mkdirs", "renameTo", "setExecutable", "setLastModified", "setReadOnly", "setReadable", "setWritable"}},
-	{"java.io.FileOutputStream", []string{"<init>"}},
-	{"java.io.FileWriter", []string{"<init>"}},
-	{"java.io.RandomAccessFile", []string{"<init>"}},
-	{"java.nio.file.Files", []string{"copy", "createDirectories", "createDirectory", "createFile", "createLink", "createSymbolicLink", "delete", "deleteIfExists", "move", "newBufferedWriter", "newByteChannel", "newOutputStream", "setAttribute", "setLastModifiedTime", "setOwner", "setPosixFilePermissions", "write", "writeString"}},
-}
-
 // ResearchScope is the part of the project's research_scope Recon reads.
 // LowerTrustSources name the calls that return data from the lower-trust
 // author of the declared threat model, for example an archive entry's name.
@@ -71,15 +58,6 @@ func researchScope(raw json.RawMessage) (ResearchScope, error) {
 	}
 	return scope, nil
 }
-
-const (
-	// effectGap explains the order of entries when no source is declared.
-	effectGap = "API entries are ordered by the shortest static call path, found by Ariadne reachability from the indexed roots, to a method that creates, writes, renames or deletes a file or changes its permissions through java.io or java.nio.file; entries without such a path follow in identity order. No lower-trust source call is declared in research_scope, so no entry is excluded. The order only chooses which entries enter the bounded context; it is not evidence of a defect, and a missing path is not evidence of safety"
-	// sourceGap explains selection when lower-trust sources are declared.
-	sourceGap = "Only API entries from which Ariadne reachability finds both a static call path to a declared lower-trust source call (research_scope.lower_trust_sources) and one to a method that creates, writes, renames or deletes a file or changes its permissions through java.io or java.nio.file enter the context, ordered by the sum of both shortest path lengths, then by identity. The two paths are found separately; they do not show that source data reaches the effect. Other entries remain deferred units; a missing path is not evidence of safety"
-	// outsideReason is the coverage reason of an entry the source filter excludes.
-	outsideReason = "no static path from this entry to both a declared lower-trust source and a filesystem effect"
-)
 
 // querier runs bounded Ariadne queries and records each exchange as Recon
 // evidence.
