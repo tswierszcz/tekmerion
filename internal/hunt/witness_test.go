@@ -1,0 +1,101 @@
+package hunt
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/tswierszcz/tekmerion/internal/manifest"
+	"github.com/tswierszcz/tekmerion/internal/prepare"
+	"github.com/tswierszcz/tekmerion/internal/recon"
+	"github.com/tswierszcz/tekmerion/internal/sourceindex"
+	"github.com/tswierszcz/tekmerion/internal/state"
+)
+
+// TestWitnessMethodsJoinContext: methods on the Ariadne witness paths Recon
+// recorded enter the Hunt context from other classes, ahead of the textual
+// tail of the entry-class pool, while library methods without verified source
+// are reported as a gap.
+func TestWitnessMethodsJoinContext(t *testing.T) {
+	work := t.TempDir()
+	write := func(rel string, lines []string) (string, string) {
+		full := filepath.Join(work, "src", rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		raw := []byte(strings.Join(lines, "\n"))
+		if err := os.WriteFile(full, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return rel, hash(raw)
+	}
+	// Outer has the entry plus 20 sibling methods, more than the 16-method cap.
+	outer := []string{"package x;", "class Outer {", "  void extract() { }", "  void extractFile(String n) { new java.io.FileOutputStream(n); }"}
+	for i := range 20 {
+		outer = append(outer, fmt.Sprintf("  void m%d() { }", i))
+	}
+	outer = append(outer, "}")
+	outerPath, outerSHA := write("x/Outer.java", outer)
+	zipPath, zipSHA := write("y/Zip.java", []string{"package y;", "class Zip {", "  void execute() { include(entry.getName()); }", "  void include(String n) { }", "}"})
+	index := &sourceindex.Index{}
+	add := func(class, sha, name, desc, path, src string, line int) sourceindex.Method {
+		p, s, l := path, src, line
+		index.Entries = append(index.Entries, sourceindex.Entry{Artifact: "app.jar", Class: class, ClassSHA256: sha, Name: name, Descriptor: desc, Path: &p, LineStart: &l, LineEnd: &l, SourceSHA256: &s, Binding: sourceindex.BindingBuildVerified})
+		return sourceindex.Method{Class: class, Name: name, Descriptor: desc, ClassSHA256: sha}
+	}
+	entry := add("x.Outer", "sha-outer", "extract", "()V", outerPath, outerSHA, 3)
+	extractFile := add("x.Outer", "sha-outer", "extractFile", "(Ljava/lang/String;)V", outerPath, outerSHA, 4)
+	for i := range 20 {
+		add("x.Outer", "sha-outer", fmt.Sprintf("m%d", i), "()V", outerPath, outerSHA, 5+i)
+	}
+	execute := add("y.Zip", "sha-zip", "execute", "()V", zipPath, zipSHA, 3)
+	include := add("y.Zip", "sha-zip", "include", "(Ljava/lang/String;)V", zipPath, zipSHA, 4)
+	library := sourceindex.Method{Class: "lib.ZipFile", Name: "<init>", Descriptor: "()V", ClassSHA256: "sha-lib"}
+	v := &prepare.Verified{Work: work, Index: index, Run: &manifest.Run{Artifacts: manifest.Artifacts{App: manifest.File{Path: "app.jar", SHA256: "sha-app"}}}}
+	w := func(ms ...sourceindex.Method) []recon.WitnessMethod {
+		out := []recon.WitnessMethod{}
+		for _, m := range ms {
+			out = append(out, recon.WitnessMethod{Method: m, InstanceID: "app"})
+		}
+		return out
+	}
+	e := recon.Entry{ID: "e", Method: entry, InstanceID: "app", ArtifactSHA: "sha-app", Source: &recon.Citation{Path: outerPath, SHA: outerSHA, Start: 3, End: 3}, Witness: []recon.WitnessPath{
+		{Kind: recon.WitnessSource, Methods: w(entry, execute)},
+		{Kind: recon.WitnessEffect, Methods: w(entry, execute, library)},
+		{Kind: recon.WitnessEffect, Methods: w(entry, execute, include, extractFile)},
+	}}
+	s, err := state.Create(context.Background(), filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c, err := buildContext(context.Background(), s, v, recon.Context{}, recon.Output{Gaps: []string{}}, state.CoverageSeed{ID: "unit"}, recon.UnitPayload{Entry: e})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, m := range c.Methods {
+		names = append(names, m.Method.Class+"#"+m.Method.Name)
+	}
+	if len(c.Methods) != 16 || !slices.Contains(names, "y.Zip#execute") || !slices.Contains(names, "y.Zip#include") || !slices.Contains(names, "x.Outer#extractFile") || names[0] != "x.Outer#extract" {
+		t.Fatalf("witness methods missing from Hunt context: %v", names)
+	}
+	if !slices.Contains(c.Gaps, "witness path methods without build-verified application source are not shown: lib.ZipFile#<init>()V") || !slices.Contains(c.Gaps, "Hunt method limit reached") {
+		t.Fatalf("gaps %v", c.Gaps)
+	}
+	// Without witness paths the context stays within the entry class.
+	e.Witness = nil
+	c, err = buildContext(context.Background(), s, v, recon.Context{}, recon.Output{Gaps: []string{}}, state.CoverageSeed{ID: "unit"}, recon.UnitPayload{Entry: e})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range c.Methods {
+		if m.Method.Class != "x.Outer" {
+			t.Fatalf("method outside entry class without witness: %v", m.Method)
+		}
+	}
+}

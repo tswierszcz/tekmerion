@@ -57,9 +57,34 @@ type Entry struct {
 	EffectPathNodes int `json:"effect_path_nodes,omitempty"`
 	// SourcePathNodes is the same for a declared lower-trust source call.
 	SourcePathNodes int `json:"source_path_nodes,omitempty"`
+	// Witness holds the Ariadne call paths behind the selection, resolved to
+	// methods. Only units carry it (the Recon model context does not); Hunt
+	// uses it to admit the cross-class methods on those paths.
+	Witness []WitnessPath `json:"witness_paths,omitempty"`
 	// outside marks an entry the declared-source filter excludes.
 	outside bool
 }
+
+// WitnessPath is one static call path Ariadne reported from an entry's root,
+// ending in the method that makes a filesystem-effect or lower-trust source
+// call. Methods lists the path in order; a node without a method record is
+// left out and counted in Unresolved. A path is graph evidence only: it does
+// not show that data flows along it or that the call is reached at runtime.
+type WitnessPath struct {
+	Kind       string          `json:"kind"`
+	Methods    []WitnessMethod `json:"methods"`
+	Unresolved int             `json:"unresolved_nodes,omitempty"`
+}
+type WitnessMethod struct {
+	Method     sourceindex.Method `json:"method"`
+	InstanceID string             `json:"instance_id"`
+}
+
+const (
+	WitnessEffect = "filesystem-effect"
+	WitnessSource = "lower-trust-source"
+)
+
 type QueryEvidence struct {
 	InvocationSHA   string `json:"invocation_sha256,omitempty"`
 	Operation       string `json:"operation"`

@@ -99,13 +99,13 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 	if err != nil {
 		return nil, err
 	}
-	effect, err := a.pathDistances("filesystem-effect", effectCalls)
+	effect, err := a.rootPaths(WitnessEffect, effectCalls)
 	if err != nil {
 		return nil, err
 	}
-	var sources map[string]int
+	var sources map[string][][]string
 	if len(scope.LowerTrustSources) > 0 {
-		if sources, err = a.pathDistances("lower-trust-source", scope.LowerTrustSources); err != nil {
+		if sources, err = a.rootPaths(WitnessSource, scope.LowerTrustSources); err != nil {
 			return nil, err
 		}
 		c.Gaps = append(c.Gaps, sourceGap)
@@ -167,7 +167,7 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 		sort.Strings(entry.RootNodes)
 		entries = append(entries, *entry)
 	}
-	selectEntries(entries, effect, sources)
+	selectEntries(entries, distances(effect), distances(sources))
 	for i := range entries {
 		entry := entries[i]
 		if entry.outside {
@@ -216,6 +216,9 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 				return nil, err
 			}
 		}
+	}
+	if err := a.addWitnesses(entries, c.Entries, effect, sources); err != nil {
+		return nil, err
 	}
 	// Retain relevant bounded calls as graph facts, without implying a complete
 	// source-to-sink trace or claiming a security effect.
@@ -304,6 +307,77 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 		}
 	}
 	return &Inventory{Context: c, Entries: entries}, nil
+}
+
+// addWitnesses resolves the witness paths of each entry selected into the
+// model context and attaches them to its inventory entry, which becomes the
+// unit payload Hunt reads. The Recon model context is left unchanged.
+func (a querier) addWitnesses(inventory, selected []Entry, effect, sources map[string][][]string) error {
+	chosen := map[string]bool{}
+	for _, e := range selected {
+		chosen[e.ID] = true
+	}
+	type pick struct{ source, effect [][]string }
+	picks := map[int]pick{}
+	ids := map[string]bool{}
+	for i, e := range inventory {
+		if !chosen[e.ID] {
+			continue
+		}
+		s, f := witnessPaths(e.RootNodes, effect, sources)
+		picks[i] = pick{s, f}
+		for _, p := range append(s, f...) {
+			for _, id := range p {
+				ids[id] = true
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	nodeIDs := make([]string, 0, len(ids))
+	for id := range ids {
+		nodeIDs = append(nodeIDs, id)
+	}
+	sort.Strings(nodeIDs)
+	records, err := a.discover("methods", "witness-methods", map[string]any{"node_ids": nodeIDs}, inventoryRecords, inventoryPages)
+	if err != nil {
+		return err
+	}
+	methods := map[string]WitnessMethod{}
+	for _, raw := range records {
+		var n node
+		if err := jsonx.Decode(raw, &n, true); err != nil {
+			return err
+		}
+		if n.Method != nil && ids[n.ID] {
+			methods[n.ID] = WitnessMethod{Method: n.Method.Method, InstanceID: n.Method.InstanceID}
+		}
+	}
+	unresolved := false
+	resolve := func(kind string, paths [][]string) []WitnessPath {
+		out := []WitnessPath{}
+		for _, p := range paths {
+			w := WitnessPath{Kind: kind, Methods: []WitnessMethod{}}
+			for _, id := range p {
+				if m, ok := methods[id]; ok {
+					w.Methods = append(w.Methods, m)
+				} else {
+					w.Unresolved++
+				}
+			}
+			unresolved = unresolved || w.Unresolved > 0
+			out = append(out, w)
+		}
+		return out
+	}
+	for i, p := range picks {
+		inventory[i].Witness = append(resolve(WitnessSource, p.source), resolve(WitnessEffect, p.effect)...)
+	}
+	if unresolved {
+		a.c.Gaps = append(a.c.Gaps, "some witness path nodes have no method record; they are left out of unit witness paths")
+	}
+	return nil
 }
 
 // declarations splits a declared threat model into individually quotable

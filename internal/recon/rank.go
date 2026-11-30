@@ -187,10 +187,11 @@ func (a querier) discover(op, label string, filters map[string]any, records, pag
 	return out, nil
 }
 
-// pathDistances maps each API root node that statically reaches a call in
-// sets to the node count of its shortest witness path (1 when the root itself
-// makes the call). label names requests and gaps.
-func (a querier) pathDistances(label string, sets []CallSet) (map[string]int, error) {
+// rootPaths maps each API root node that statically reaches a call in sets to
+// the witness paths Ariadne reported from it, one per reached caller target;
+// each path lists node IDs from the root to the method making the call. label
+// names requests and gaps.
+func (a querier) rootPaths(label string, sets []CallSet) (map[string][][]string, error) {
 	callers := map[string]bool{}
 	for i, set := range sets {
 		records, err := a.discover("calls", fmt.Sprintf("%s-calls-%d", label, i), map[string]any{"declared_class_prefix": set.DeclaredClassPrefix}, inventoryRecords, inventoryPages)
@@ -213,10 +214,10 @@ func (a querier) pathDistances(label string, sets []CallSet) (map[string]int, er
 			}
 		}
 	}
-	distances := map[string]int{}
+	paths := map[string][][]string{}
 	if len(callers) == 0 {
 		a.c.Gaps = append(a.c.Gaps, "no "+label+" call was found in the bundle")
-		return distances, nil
+		return paths, nil
 	}
 	nodes := make([]string, 0, len(callers))
 	for id := range callers {
@@ -283,20 +284,91 @@ func (a querier) pathDistances(label string, sets []CallSet) (map[string]int, er
 				incomplete = true
 			}
 			for _, e := range result.Entries {
-				d := len(e.Path.Nodes)
-				if d == 0 || e.Root == "" {
+				if len(e.Path.Nodes) == 0 || e.Root == "" {
 					continue
 				}
-				if old, ok := distances[e.Root]; !ok || d < old {
-					distances[e.Root] = d
-				}
+				paths[e.Root] = append(paths[e.Root], e.Path.Nodes)
 			}
 		}
 	}
 	if incomplete {
 		a.c.Gaps = append(a.c.Gaps, label+" reachability was incomplete or truncated for some targets; some entries may be missing paths they have")
 	}
-	return distances, nil
+	return paths, nil
+}
+
+// distances maps each root to the node count of its shortest path (1 when
+// the root itself makes the call).
+func distances(paths map[string][][]string) map[string]int {
+	if paths == nil {
+		return nil
+	}
+	out := map[string]int{}
+	for root, list := range paths {
+		for _, p := range list {
+			if old, ok := out[root]; !ok || len(p) < old {
+				out[root] = len(p)
+			}
+		}
+	}
+	return out
+}
+
+// Witness path bounds per entry. Hunt admits at most 16 methods in total, so
+// a handful of short paths is all it can use.
+const (
+	witnessSourcePaths = 2
+	witnessEffectPaths = 4
+)
+
+// witnessPaths chooses the Ariadne paths that explain an entry's selection:
+// up to witnessSourcePaths shortest paths to a lower-trust source call, then
+// up to witnessEffectPaths paths to a filesystem-effect call, preferring
+// those that share the longest prefix with a chosen source path (the effect
+// is reached through a method that also reaches the source), then shorter,
+// then by node IDs. Paths come from all of the entry's root nodes.
+func witnessPaths(roots []string, effect, sources map[string][][]string) (source, eff [][]string) {
+	gather := func(m map[string][][]string) [][]string {
+		var out [][]string
+		for _, root := range roots {
+			out = append(out, m[root]...)
+		}
+		return out
+	}
+	lexical := func(a, b []string) int { return slices.Compare(a, b) }
+	source = gather(sources)
+	sort.SliceStable(source, func(i, j int) bool {
+		if len(source[i]) != len(source[j]) {
+			return len(source[i]) < len(source[j])
+		}
+		return lexical(source[i], source[j]) < 0
+	})
+	source = slices.CompactFunc(source, slices.Equal)
+	source = source[:min(len(source), witnessSourcePaths)]
+	shared := func(p []string) int {
+		best := 0
+		for _, s := range source {
+			n := 0
+			for n < len(p) && n < len(s) && p[n] == s[n] {
+				n++
+			}
+			best = max(best, n)
+		}
+		return best
+	}
+	eff = gather(effect)
+	sort.SliceStable(eff, func(i, j int) bool {
+		if si, sj := shared(eff[i]), shared(eff[j]); si != sj {
+			return si > sj
+		}
+		if len(eff[i]) != len(eff[j]) {
+			return len(eff[i]) < len(eff[j])
+		}
+		return lexical(eff[i], eff[j]) < 0
+	})
+	eff = slices.CompactFunc(eff, slices.Equal)
+	eff = eff[:min(len(eff), witnessEffectPaths)]
+	return source, eff
 }
 
 // selectEntries records each entry's shortest effect and source paths and
