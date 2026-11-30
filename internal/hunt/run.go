@@ -31,6 +31,7 @@ type Job struct {
 type Manifest struct {
 	Schema        string   `json:"schema_version"`
 	Mode          string   `json:"mode"`
+	Property      string   `json:"property"`
 	ParentSHA     string   `json:"parent_snapshot_sha256"`
 	ParentRunID   string   `json:"parent_run_id"`
 	PreparedSHA   string   `json:"prepared_manifest_sha256"`
@@ -156,6 +157,10 @@ func Start(ctx context.Context, o Options) error {
 	if err := decode(ctx, parent, rm.ContextSHA, &rc); err != nil {
 		return err
 	}
+	property, err := recon.SelectProperty(rc.Property)
+	if err != nil {
+		return err
+	}
 	var architecture recon.Output
 	found := false
 	for _, a := range snap.Attempts {
@@ -221,14 +226,14 @@ func Start(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	m := Manifest{Schema: RunSchema, Mode: "hunt-offline", ParentSHA: parentSHA, ParentRunID: snap.Run.ID, PreparedSHA: rm.PreparedSHA, PromptSHA: hash([]byte(prompt)), Work: o.Work, Binary: o.Binary, SeedsSHA: seedsSHA, Jobs: []Job{}, DeferredUnits: []string{}}
+	m := Manifest{Schema: RunSchema, Mode: "hunt-offline", ParentSHA: parentSHA, ParentRunID: snap.Run.ID, PreparedSHA: rm.PreparedSHA, PromptSHA: hash([]byte(promptFor(property))), Property: property.ID, Work: o.Work, Binary: o.Binary, SeedsSHA: seedsSHA, Jobs: []Job{}, DeferredUnits: []string{}}
 	if o.Replay != nil {
 		m.Mode = "hunt-replay"
 	}
 	if o.Model != nil {
 		m.Mode = "hunt-model"
 	}
-	if _, err := s.Put(ctx, []byte(prompt), "text/plain"); err != nil {
+	if _, err := s.Put(ctx, []byte(promptFor(property)), "text/plain"); err != nil {
 		return err
 	}
 	tasks := []state.TaskInput{{ID: "coverage", Stage: "coverage", InputSHA: seedsSHA}}
@@ -290,14 +295,14 @@ func Start(ctx context.Context, o Options) error {
 		} else {
 			config := o.Model
 			b, _ := json.Marshal(c)
-			if config.InputTokenBound < int64(len(prompt)+len(b)+256) {
+			if config.InputTokenBound < int64(len(promptFor(property))+len(b)+256) {
 				return fmt.Errorf("Hunt token ceiling must cover source context bytes plus framing")
 			}
 			prices, err := s.Put(ctx, o.Prices, "application/json")
 			if err != nil {
 				return err
 			}
-			t := gateway.Task{Schema: gateway.TaskSchema, Request: llm.Request{Role: "hunt", Model: config.Model, Provider: config.Provider, ExpectedModel: config.ExpectedModel, ExpectedProvider: config.ExpectedProvider, PromptRevision: PromptRevision, Messages: []llm.Message{{Role: "system", Content: prompt}, {Role: "user", Content: string(b)}}, InputTokenBound: config.InputTokenBound, MaxOutputTokens: config.MaxOutputTokens, ReasoningMaxTokens: config.ReasoningMaxTokens, ReasoningEffort: config.ReasoningEffort, JSONOutput: true}, PricingSHA: prices.SHA, MaxAttempts: config.MaxAttempts, TimeoutSeconds: config.TimeoutSeconds}
+			t := gateway.Task{Schema: gateway.TaskSchema, Request: llm.Request{Role: "hunt", Model: config.Model, Provider: config.Provider, ExpectedModel: config.ExpectedModel, ExpectedProvider: config.ExpectedProvider, PromptRevision: PromptRevision, Messages: []llm.Message{{Role: "system", Content: promptFor(property)}, {Role: "user", Content: string(b)}}, InputTokenBound: config.InputTokenBound, MaxOutputTokens: config.MaxOutputTokens, ReasoningMaxTokens: config.ReasoningMaxTokens, ReasoningEffort: config.ReasoningEffort, JSONOutput: true}, PricingSHA: prices.SHA, MaxAttempts: config.MaxAttempts, TimeoutSeconds: config.TimeoutSeconds}
 			raw, _ := json.Marshal(t)
 			if _, err := gateway.Parse(raw); err != nil {
 				return err
@@ -524,7 +529,11 @@ func callArity(text string, open int) int {
 // Witness methods take precedence over the textual tail of the pool. Every
 // method is read from the build-verified source index; nothing is queried.
 func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc recon.Context, architecture recon.Output, u state.CoverageSeed, p recon.UnitPayload) (Context, error) {
-	c := Context{Schema: ContextSchema, ParentContextSHA: p.ContextSHA, Unit: u, Entry: p.Entry, Repository: rc.Repository, AnalysisID: rc.AnalysisID, PreparedSHA: rc.PreparedSHA, PromptSHA: hash([]byte(prompt)), Methods: []Method{}, Excerpts: []recon.Excerpt{}, Declarations: rc.Declarations, Recon: architecture, Gaps: append([]string{}, architecture.Gaps...)}
+	property, err := recon.SelectProperty(rc.Property)
+	if err != nil {
+		return Context{}, err
+	}
+	c := Context{Schema: ContextSchema, Property: rc.Property, ParentContextSHA: p.ContextSHA, Unit: u, Entry: p.Entry, Repository: rc.Repository, AnalysisID: rc.AnalysisID, PreparedSHA: rc.PreparedSHA, PromptSHA: hash([]byte(promptFor(property))), Methods: []Method{}, Excerpts: []recon.Excerpt{}, Declarations: rc.Declarations, Recon: architecture, Gaps: append([]string{}, architecture.Gaps...)}
 	c.Gaps = append(c.Gaps, "Hunt context expands at most 16 methods from the exact entry class and classes nested in the same top-level class and source file, ordered by method and nested-class constructor names referenced in source starting from the entry (a textual heuristic, not a verified call graph; every overload and every nested class with a matching method name is included by name); other classes and runtime behavior remain unexamined", "source review and graph reachability do not establish caller authority or a reproduced security effect")
 	artifacts := map[string]string{v.Run.Artifacts.App.Path: v.Run.Artifacts.App.SHA256}
 	for _, a := range v.Run.Artifacts.Deps {
@@ -702,8 +711,12 @@ func load(ctx context.Context, s *state.Store) (*state.Snapshot, Manifest, error
 	}
 	var m Manifest
 	err = decode(ctx, s, snap.Run.ManifestSHA, &m)
-	if err == nil && (m.Schema != RunSchema || m.PromptSHA != hash([]byte(prompt))) {
-		err = fmt.Errorf("Hunt protocol changed or wrong run")
+	if err == nil {
+		if property, perr := recon.SelectProperty(m.Property); perr != nil {
+			err = perr
+		} else if m.Schema != RunSchema || m.PromptSHA != hash([]byte(promptFor(property))) {
+			err = fmt.Errorf("Hunt protocol changed or wrong run")
+		}
 	}
 	return snap, m, err
 }

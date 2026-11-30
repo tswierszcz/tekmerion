@@ -8,6 +8,7 @@ import (
 
 	"github.com/tswierszcz/tekmerion/internal/ariadne"
 	"github.com/tswierszcz/tekmerion/internal/prepare"
+	"github.com/tswierszcz/tekmerion/internal/recon"
 	"github.com/tswierszcz/tekmerion/internal/state"
 )
 
@@ -44,6 +45,10 @@ type Projection struct {
 }
 
 func triage(ctx context.Context, s *state.Store, claim state.Claim, m Manifest, job Job, c Context, o Output, q ariadne.Querier) error {
+	property, err := recon.SelectProperty(c.Property)
+	if err != nil {
+		return err
+	}
 	outputSHA, err := put(ctx, s, o)
 	if err != nil {
 		return err
@@ -62,7 +67,7 @@ func triage(ctx context.Context, s *state.Store, claim state.Claim, m Manifest, 
 			return err
 		}
 		for i, candidate := range o.Candidates {
-			id, canonical := fingerprint(c, candidate)
+			id, canonical := fingerprint(c, candidate, property)
 			occurrence := Occurrence{Schema: "tekmerion-hunt-occurrence-1", CandidateID: id, UnitID: c.Unit.ID, ContextSHA: job.ContextSHA, OutputSHA: outputSHA, Hypothesis: candidate, Defect: "candidate", Reproduction: "not_run", Novelty: "undetermined", Static: assessments[i]}
 			payloadSHA, err := put(ctx, s, occurrence)
 			if err != nil {

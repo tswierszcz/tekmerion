@@ -42,6 +42,11 @@ type catalogueDoc struct {
 // when id is empty. It rejects an unknown id and a property missing the fields
 // Recon and Hunt depend on, so a malformed catalogue fails loudly rather than
 // silently seeding nothing.
+// SelectProperty exposes the catalogue property with this id (empty selects
+// the default) to other packages, so Hunt can read its unit noun, mechanism
+// vocabulary and identity tokens without re-embedding the catalogue.
+func SelectProperty(id string) (Property, error) { return selectProperty(id) }
+
 func selectProperty(id string) (Property, error) {
 	var doc catalogueDoc
 	if err := jsonx.Decode(catalogue, &doc, false); err != nil {
