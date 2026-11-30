@@ -8,9 +8,11 @@ package experiment
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/tswierszcz/tekmerion/internal/jsonx"
+	"github.com/tswierszcz/tekmerion/internal/recon"
 	"github.com/tswierszcz/tekmerion/internal/sandbox"
 )
 
@@ -20,7 +22,6 @@ const (
 	HarnessSchema = "tekmerion-harness-result-1"
 	CaseSchema    = "tekmerion-experiment-case-1"
 	AssessSchema  = "tekmerion-reproduction-1"
-	Property      = "file-confinement-1"
 )
 
 // Spec declares one deterministic experiment. Every case runs the same
@@ -82,8 +83,8 @@ func ParseSpec(raw []byte) (Spec, error) {
 }
 
 func (s Spec) Validate() error {
-	if s.Schema != SpecSchema || s.Property != Property {
-		return fmt.Errorf("experiment spec must be %s for property %s", SpecSchema, Property)
+	if s.Schema != SpecSchema || !slices.Contains(recon.PropertyVersions(), s.Property) {
+		return fmt.Errorf("experiment spec must be %s and name a catalogue property version", SpecSchema)
 	}
 	if !harnessPattern.MatchString(s.HarnessName) || s.Harness == "" {
 		return fmt.Errorf("harness_name must be a Java source file name such as Harness.java, and harness its path")

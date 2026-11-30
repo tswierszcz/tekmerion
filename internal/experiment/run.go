@@ -22,6 +22,7 @@ import (
 	"github.com/tswierszcz/tekmerion/internal/jsonx"
 	"github.com/tswierszcz/tekmerion/internal/manifest"
 	"github.com/tswierszcz/tekmerion/internal/prepare"
+	"github.com/tswierszcz/tekmerion/internal/recon"
 	"github.com/tswierszcz/tekmerion/internal/sandbox"
 	"github.com/tswierszcz/tekmerion/internal/state"
 )
@@ -123,6 +124,13 @@ func Start(ctx context.Context, o Options) error {
 	}
 	if hm.Schema != hunt.RunSchema {
 		return fmt.Errorf("experiment parent must be a Hunt run")
+	}
+	runProperty, err := recon.SelectProperty(hm.Property)
+	if err != nil {
+		return err
+	}
+	if spec.Property != runProperty.Version {
+		return fmt.Errorf("experiment spec property %q does not match the Hunt run property %q", spec.Property, runProperty.Version)
 	}
 	m := Manifest{Schema: RunSchema, Mode: "checked-in-harness", ParentRunID: snap.Run.ID, PreparedSHA: hm.PreparedSHA, CandidateID: o.Candidate, OccurrenceSHAs: []string{}, HarnessName: spec.HarnessName, Cases: []CaseJob{}}
 	for _, c := range snap.Candidates {
