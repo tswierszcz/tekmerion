@@ -1,6 +1,7 @@
 package validate
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -15,6 +16,7 @@ type Decision struct {
 	VerifierReason  string   `json:"verifier_reason"`
 	Refuted         []string `json:"refuted_claims"`
 	Unresolved      []string `json:"unresolved_facts"`
+	Declared        []string `json:"declared_premises"`
 	Reproduction    string   `json:"reproduction"`
 	Replay          string   `json:"fresh_replay"`
 	Defect          string   `json:"defect"`
@@ -24,7 +26,7 @@ type Decision struct {
 	ExperimentRunID string   `json:"experiment_run_id"`
 }
 
-// decide applies tekmerion-decision-rules-1:
+// decide applies tekmerion-decision-rules-2:
 //
 //  1. A verifier refutation of any claim rejects the candidate, whatever the
 //     experiment showed: an observed effect does not restore a refuted premise
@@ -34,13 +36,21 @@ type Decision struct {
 //     replay.
 //  3. Everything else needs validation, with each missing fact named.
 //
+// Revision 2 lets a user_declared claim be supported by the declaration
+// itself (evidence "declaration") when nothing supplied contradicts it. The
+// claims that rest on a declaration are named in Declared and in the reason,
+// so a confirmed label states the threat model it is bounded by.
+//
 // Defect follows the label; novelty is never decided here.
 func decide(d *Decision, o Output) {
 	d.Rules, d.Verifier, d.VerifierReason, d.Novelty = Rules, o.Decision, o.Reason, "undetermined"
-	d.Refuted, d.Unresolved = []string{}, append([]string{}, o.Unresolved...)
+	d.Refuted, d.Unresolved, d.Declared = []string{}, append([]string{}, o.Unresolved...), []string{}
 	for _, a := range o.Claims {
 		if a.Status == "refuted" {
 			d.Refuted = append(d.Refuted, a.Claim)
+		}
+		if a.Status == "supported" && slices.Contains(a.Evidence, DeclarationEvidence) {
+			d.Declared = append(d.Declared, a.Claim)
 		}
 	}
 	switch {
@@ -53,6 +63,9 @@ func decide(d *Decision, o Output) {
 	case o.Decision == "supported" && d.Reproduction == "reproduced" && d.Replay == "reproduced":
 		d.Label, d.Defect = "confirmed", "confirmed"
 		d.Reason = "every claim was supported by the independent verifier and the effect was reproduced in the recorded experiment and in a fresh-worker replay"
+		if len(d.Declared) > 0 {
+			d.Reason += "; " + strings.Join(d.Declared, ", ") + " rest on the user's declared threat model, which the verifier found uncontradicted but source cannot prove"
+		}
 	default:
 		d.Label, d.Defect = "needs_validation", "candidate"
 		if d.Reproduction != "reproduced" {

@@ -506,10 +506,12 @@ func Resume(ctx context.Context, dir string, provider llm.Provider) error {
 // mechanism and effect.
 func ClaimsFor(i int, h hunt.Candidate) []Claim {
 	p := "o" + strconv.Itoa(i+1) + "."
-	fact := func(f recon.Fact) string { return f.Text + " (origin: " + f.Origin + ")" }
-	out := []Claim{{ID: p + "principal", Text: fact(h.Principal)}, {ID: p + "resource", Text: fact(h.Resource)}, {ID: p + "controlled_input", Text: fact(h.ControlledInput)}}
+	fact := func(id string, f recon.Fact) Claim {
+		return Claim{ID: p + id, Text: f.Text + " (origin: " + f.Origin + ")", Origin: f.Origin}
+	}
+	out := []Claim{fact("principal", h.Principal), fact("resource", h.Resource), fact("controlled_input", h.ControlledInput)}
 	for k, f := range h.Conditions {
-		out = append(out, Claim{ID: p + "condition-" + strconv.Itoa(k+1), Text: fact(f)})
+		out = append(out, fact("condition-"+strconv.Itoa(k+1), f))
 	}
 	return append(out, Claim{ID: p + "mechanism", Text: h.Invariant + " — " + h.Mechanism + " (" + h.MechanismKey + ")"}, Claim{ID: p + "effect", Text: h.Prediction})
 }
