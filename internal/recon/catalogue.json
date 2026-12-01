@@ -114,7 +114,7 @@
       "owasp": "A05",
       "oracle": "filesystem-escape",
       "evidence_class": "observable",
-      "sast_rules": ["java/command-line-injection"],
+      "sast_rules": ["java/command-line-injection", "java-command-line-injection"],
       "negative_space": [
         "Is there argument quoting or escaping before the process starts, or is a caller value spliced in unescaped?",
         "Are arguments passed as a list to ProcessBuilder, or assembled into one shell string where a metacharacter can break out?",
