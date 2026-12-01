@@ -1,0 +1,43 @@
+# Tekmerion-authored Semgrep rule for the file-confinement property (zip slip
+# / path traversal). It flags a filesystem write whose path is derived from an
+# archive-entry or caller-supplied name — the classic zip-slip shape — as a
+# candidate lead that feeds `tekmerion hunt -sast`, never a confirmed finding.
+# The rule id `java-path-traversal` is mapped to the file-confinement property
+# in internal/recon/catalogue.json; Tekmerion's SARIF ingest matches it whatever
+# config path Semgrep prepends.
+#
+# Run, for example:
+#   semgrep --config engine/semgrep/rules/file-confinement.yaml --sarif --quiet \
+#     --metrics off PREPARED/src > findings.sarif
+rules:
+  - id: java-path-traversal
+    languages: [java]
+    severity: ERROR
+    message: >-
+      A filesystem write uses a path built from an entry/caller-supplied name.
+      If the name can contain path separators or "..", this is a
+      file-confinement (zip slip / path traversal) sink to investigate
+      (CWE-22/23/59).
+    metadata:
+      property: file-confinement
+      cwe: ["CWE-22", "CWE-23", "CWE-59"]
+      references:
+        - https://cwe.mitre.org/data/definitions/22.html
+    mode: taint
+    pattern-sources:
+      - pattern: $X.getName()
+      - patterns:
+          - pattern-either:
+              - pattern: new File($DIR, $NAME)
+              - pattern: $U.resolveFile(...)
+              - pattern: FileUtils.resolveFile(...)
+              - pattern: $BASE.resolve(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: new FileOutputStream(...)
+              - pattern: new RandomAccessFile(...)
+              - pattern: Files.newOutputStream(...)
+              - pattern: Files.newByteChannel(...)
+              - pattern: Files.copy(...)
+              - pattern: Files.write(...)
