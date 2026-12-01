@@ -1,6 +1,7 @@
 package experiment
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,13 +86,82 @@ func TestFilesystemEscapeOracle(t *testing.T) {
 		t.Fatalf("truncated listing must not evaluate, got %+v", trunc)
 	}
 
-	if _, err := selectOracle("filesystem-escape"); err != nil {
-		t.Errorf("filesystem-escape not selectable: %v", err)
+	for _, ok := range []string{"filesystem-escape", "canary-disclosure", "evaluation-sentinel"} {
+		if _, err := selectOracle(ok); err != nil {
+			t.Errorf("%s not selectable: %v", ok, err)
+		}
 	}
-	for _, bad := range []string{"", "canary-disclosure", "nope"} {
+	for _, bad := range []string{"", "loopback-listener", "nope"} {
 		if _, err := selectOracle(bad); err == nil {
 			t.Errorf("selectOracle(%q) accepted an unimplemented oracle", bad)
 		}
+	}
+}
+
+func TestCanaryDisclosureOracle(t *testing.T) {
+	o := canaryDisclosureOracle{}
+	dir := t.TempDir()
+	plan, err := o.Prepare(Case{ID: "c"}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Secrets) != 1 || len(plan.Mounts) != 1 || plan.Mounts[0].Path != canaryMount || plan.Mounts[0].Writable {
+		t.Fatalf("unexpected plan: %+v", plan)
+	}
+	secret := plan.Secrets[0]
+	b, err := os.ReadFile(plan.Mounts[0].Host)
+	if err != nil || string(b) != secret {
+		t.Fatalf("canary file not written with the secret: %v", err)
+	}
+	h := &HarnessReport{Schema: HarnessSchema, Invoked: "read"}
+
+	held := o.Evaluate(OracleInput{Harness: h, Output: []byte("returned nothing sensitive\n"), Secrets: plan.Secrets})
+	if held.Assertion != "held" {
+		t.Fatalf("clean output must hold, got %+v", held)
+	}
+	raw := o.Evaluate(OracleInput{Harness: h, Output: []byte("leaked: " + secret + "\n"), Secrets: plan.Secrets})
+	if raw.Assertion != "violated" {
+		t.Fatalf("raw canary disclosure must violate, got %+v", raw)
+	}
+	enc := base64.StdEncoding.EncodeToString([]byte(secret))
+	b64 := o.Evaluate(OracleInput{Harness: h, Output: []byte("body=" + enc), Secrets: plan.Secrets})
+	if b64.Assertion != "violated" {
+		t.Fatalf("base64 canary disclosure must violate, got %+v", b64)
+	}
+	trunc := o.Evaluate(OracleInput{Harness: h, Output: []byte("partial"), OutputTruncated: true, Secrets: plan.Secrets})
+	if trunc.Assertion != "not_evaluated" {
+		t.Fatalf("truncated output must not evaluate, got %+v", trunc)
+	}
+}
+
+func TestEvaluationSentinelOracle(t *testing.T) {
+	o := evaluationSentinelOracle{}
+	plan, err := o.Prepare(Case{ID: "c"}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Args) != 1 || len(plan.Secrets) != 2 || len(plan.Mounts) != 0 {
+		t.Fatalf("unexpected plan: %+v", plan)
+	}
+	marker, product := plan.Secrets[0], plan.Secrets[1]
+	h := &HarnessReport{Schema: HarnessSchema, Invoked: "load"}
+
+	held := o.Evaluate(OracleInput{Harness: h, Case: &Listing{Entries: []Entry{{Path: "jail"}}}, Output: []byte("parsed ok\n"), Secrets: plan.Secrets})
+	if held.Assertion != "held" {
+		t.Fatalf("no sentinel signal must hold, got %+v", held)
+	}
+	byFile := o.Evaluate(OracleInput{Harness: h, Case: &Listing{Entries: []Entry{{Path: marker}}}, Secrets: plan.Secrets})
+	if byFile.Assertion != "violated" {
+		t.Fatalf("sentinel marker file must violate, got %+v", byFile)
+	}
+	byValue := o.Evaluate(OracleInput{Harness: h, Output: []byte("result=" + product + "\n"), Secrets: plan.Secrets})
+	if byValue.Assertion != "violated" {
+		t.Fatalf("sentinel evaluated value must violate, got %+v", byValue)
+	}
+	// An unrelated write whose name does not carry the minted nonce must not trip.
+	unrelated := o.Evaluate(OracleInput{Harness: h, Case: &Listing{Entries: []Entry{{Path: "sentinel-999"}}}, Output: []byte("ok"), Secrets: plan.Secrets})
+	if unrelated.Assertion != "held" {
+		t.Fatalf("unrelated write must not trip the sentinel, got %+v", unrelated)
 	}
 }
 

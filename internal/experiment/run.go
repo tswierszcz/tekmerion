@@ -490,14 +490,24 @@ func runCase(ctx context.Context, s *state.Store, dir string, m Manifest, spec S
 		}
 		cp[i] = "/target/" + filepath.ToSlash(p)
 	}
+	// The oracle plants its per-case evidence (O1 contributes nothing, so its
+	// argv and mounts are unchanged) and hands back mounts, extra harness
+	// arguments and the secrets Evaluate will search for.
+	plan, err := oracle.Prepare(c, scratch)
+	if err != nil {
+		return o, err
+	}
 	argv := []string{"java", "-XX:-UsePerfData", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xss1m", fmt.Sprintf("-Xmx%dm", spec.HeapMB), "-Djava.io.tmpdir=/tmp",
 		"-cp", strings.Join(cp, ":"), "/harness/" + m.HarnessName, "/case/jail"}
 	argv = append(argv, c.Args...)
-	r, err := sandbox.Run(ctx, sandbox.Spec{Argv: argv, Dir: "/case", Tmp: tmpDir, Limits: spec.Limits, Mounts: []sandbox.Mount{
+	argv = append(argv, plan.Args...)
+	mounts := []sandbox.Mount{
 		{Host: target, Path: "/target"},
 		{Host: harnessHost, Path: "/harness/" + m.HarnessName},
 		{Host: caseDir, Path: "/case", Writable: true},
-	}})
+	}
+	mounts = append(mounts, plan.Mounts...)
+	r, err := sandbox.Run(ctx, sandbox.Spec{Argv: argv, Dir: "/case", Tmp: tmpDir, Limits: spec.Limits, Mounts: mounts})
 	if err != nil {
 		return o, err
 	}
@@ -533,7 +543,7 @@ func runCase(ctx context.Context, s *state.Store, dir string, m Manifest, spec S
 	}
 	o.Listing, o.TmpListing = &listing, &tmp
 	o.Harness, err = harnessReport(r.Stdout)
-	v := oracle.Evaluate(OracleInput{Case: &listing, Tmp: &tmp, Harness: o.Harness})
+	v := oracle.Evaluate(OracleInput{Case: &listing, Tmp: &tmp, Harness: o.Harness, Output: r.Stdout, OutputTruncated: r.StdoutTruncated, Secrets: plan.Secrets})
 	o.Escapes, o.Assertion = v.Violations, v.Assertion
 	o.Outcome, o.Reason = classify(r, o.Harness, err, v)
 	return o, nil
