@@ -103,3 +103,21 @@ func TestClassificationFieldsOutOfCanonicalUnit(t *testing.T) {
 		t.Fatal("schema-3 classification fields leaked into the unit identity")
 	}
 }
+
+func TestNegativeSpacePresentAndValidated(t *testing.T) {
+	// Both shipped properties document their A06 negative-space angle.
+	for _, id := range []string{"file-confinement", "command-execution"} {
+		p, err := selectProperty(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.NegativeSpace) == 0 {
+			t.Errorf("property %q has no negative_space entries", id)
+		}
+		for _, q := range p.NegativeSpace {
+			if q == "" {
+				t.Errorf("property %q has an empty negative_space entry", id)
+			}
+		}
+	}
+}

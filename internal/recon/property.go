@@ -30,6 +30,14 @@ type Property struct {
 	Questions     []string  `json:"questions"`
 	Status        string    `json:"status"`
 
+	// NegativeSpace (OW-11) documents the "architectural negative space" angle
+	// for this property: controls that should exist on the path but may be
+	// absent (A06). Like Questions it is catalogue documentation of the
+	// investigation, not yet injected into the Recon model context; wiring it in
+	// (a recon-2 revision) and emitting its dark/dormant leads are a model-facing
+	// follow-up. It never on its own establishes a defect.
+	NegativeSpace []string `json:"negative_space,omitempty"`
+
 	// Catalogue schema 3 (OW-0) adds optional classification and future-increment
 	// fields. None of them enters canonicalUnit, so adding or changing them never
 	// alters an existing unit identity; they are labels and planning data, never a
@@ -169,6 +177,9 @@ func selectProperty(id string) (Property, error) {
 		}
 		if p.EvidenceClass != "" && p.EvidenceClass != "observable" && p.EvidenceClass != "static_only" {
 			return Property{}, fmt.Errorf("catalogue property %q has invalid evidence_class %q", id, p.EvidenceClass)
+		}
+		if slices.Contains(p.NegativeSpace, "") {
+			return Property{}, fmt.Errorf("catalogue property %q has an empty negative_space entry", id)
 		}
 		for _, e := range p.Exemplars {
 			if e.CVE == "" || e.Sink == "" || e.Mechanism == "" || e.Note == "" {
