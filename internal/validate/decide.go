@@ -21,25 +21,33 @@ type Decision struct {
 	Replay          string   `json:"fresh_replay"`
 	Defect          string   `json:"defect"`
 	Novelty         string   `json:"novelty"`
+	EvidenceClass   string   `json:"evidence_class,omitempty"`
 	OutputSHA       string   `json:"verifier_output_sha256"`
 	ReplaySHA       string   `json:"replay_sha256"`
 	ExperimentRunID string   `json:"experiment_run_id"`
 }
 
-// decide applies tekmerion-decision-rules-2:
+// decide applies tekmerion-decision-rules-3:
 //
 //  1. A verifier refutation of any claim rejects the candidate, whatever the
 //     experiment showed: an observed effect does not restore a refuted premise
 //     such as caller control.
-//  2. Confirmation needs every claim supported by the verifier, a reproduced
+//  2. A property whose evidence_class is static_only has no observable
+//     experiment oracle, so it can never be confirmed: a supported, reproduced
+//     candidate for such a property is capped at needs_validation, naming the
+//     missing observed effect. This rule only narrows a label, never widens it.
+//  3. Confirmation needs every claim supported by the verifier, a reproduced
 //     effect in the recorded experiment and the same result in a fresh-worker
-//     replay.
-//  3. Everything else needs validation, with each missing fact named.
+//     replay (and an observable evidence_class).
+//  4. Everything else needs validation, with each missing fact named.
 //
-// Revision 2 lets a user_declared claim be supported by the declaration
-// itself (evidence "declaration") when nothing supplied contradicts it. The
-// claims that rest on a declaration are named in Declared and in the reason,
-// so a confirmed label states the threat model it is bounded by.
+// A user_declared claim may be supported by the declaration itself (evidence
+// "declaration") when nothing supplied contradicts it. The claims that rest on
+// a declaration are named in Declared and in the reason, so a confirmed label
+// states the threat model it is bounded by.
+//
+// Revision 3 adds rule 2 (the static_only cap); EvidenceClass is set by the
+// caller from the property catalogue and defaults to observable when empty.
 //
 // Defect follows the label; novelty is never decided here.
 func decide(d *Decision, o Output) {
@@ -60,6 +68,10 @@ func decide(d *Decision, o Output) {
 		if d.Reproduction == "reproduced" {
 			d.Reason += "; the reproduced effect does not restore a refuted premise"
 		}
+	case o.Decision == "supported" && d.Reproduction == "reproduced" && d.Replay == "reproduced" && d.EvidenceClass == "static_only":
+		d.Label, d.Defect = "needs_validation", "candidate"
+		d.Unresolved = append(d.Unresolved, "property evidence_class is static_only: no observable experiment oracle, so a reproduced effect cannot confirm it")
+		d.Reason = "the independent verifier supported every claim, but the property has no observable oracle (evidence_class static_only); confirmation requires an observed security effect"
 	case o.Decision == "supported" && d.Reproduction == "reproduced" && d.Replay == "reproduced":
 		d.Label, d.Defect = "confirmed", "confirmed"
 		d.Reason = "every claim was supported by the independent verifier and the effect was reproduced in the recorded experiment and in a fresh-worker replay"

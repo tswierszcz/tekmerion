@@ -119,6 +119,23 @@ func TestDecisionRules(t *testing.T) {
 	if !strings.Contains(d.Reason, "does not restore a refuted premise") {
 		t.Error("rejection despite reproduction not explained")
 	}
+
+	// A static_only property cannot be confirmed even when supported and
+	// reproduced: it is capped at needs_validation with the missing effect named.
+	st := Decision{Reproduction: "reproduced", Replay: "reproduced", EvidenceClass: "static_only"}
+	decide(&st, sup)
+	if st.Label != "needs_validation" || st.Defect != "candidate" {
+		t.Fatalf("static_only not capped: %+v", st)
+	}
+	if !strings.Contains(strings.Join(st.Unresolved, " "), "static_only") {
+		t.Errorf("static_only cap did not name the missing observable oracle: %+v", st.Unresolved)
+	}
+	// An observable property with the same inputs still confirms.
+	ob := Decision{Reproduction: "reproduced", Replay: "reproduced", EvidenceClass: "observable"}
+	decide(&ob, sup)
+	if ob.Label != "confirmed" {
+		t.Fatalf("observable property should confirm: %+v", ob)
+	}
 }
 
 // jsonKeys lists the JSON member names of a struct type in declaration order.

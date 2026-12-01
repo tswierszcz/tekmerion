@@ -23,7 +23,7 @@ const (
 	ResultSchema   = "tekmerion-validate-result-1"
 	DecisionSchema = "tekmerion-decision-1"
 	PromptRevision = "validate-4"
-	Rules          = "tekmerion-decision-rules-2"
+	Rules          = "tekmerion-decision-rules-3"
 )
 
 //go:embed instructions.json
