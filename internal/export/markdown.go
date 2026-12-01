@@ -112,6 +112,19 @@ func Markdown(r *Report) string {
 	for _, run := range r.Runs {
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | `%s` | %s |\n", run.Kind, run.RunID, run.Status, run.Mode, run.SnapshotSHA, cell(run.Source))
 	}
+	if sr := r.SAST; sr != nil {
+		fmt.Fprintf(&b, "\n## SAST provenance\n\nSARIF `%s`; %d findings, %d mapped to this property; %d unit(s) selected. SAST supplies discovery leads only — a selected unit is still investigated by Hunt, experiment and independent validation.\n\n", sr.SARIFSHA, sr.Findings, sr.PropertyFindings, len(sr.Selected))
+		if len(sr.UnmappedRules) > 0 {
+			fmt.Fprintf(&b, "Unmapped rules (no catalogue property): %s.\n\n", cell(strings.Join(sr.UnmappedRules, ", ")))
+		}
+		if len(sr.Dormant) > 0 {
+			b.WriteString("Dormant sinks — mapped but not reachable from the public API in the Recon graph (a reported boundary, not evidence of safety; reopened when the graph changes):\n\n| Status | Rule | Path | Line |\n|---|---|---|---|\n")
+			for _, d := range sr.Dormant {
+				fmt.Fprintf(&b, "| %s | %s | %s | %d |\n", d.Status, cell(d.RuleID), cell(d.Path), d.Line)
+			}
+			b.WriteString("\n")
+		}
+	}
 	b.WriteString("\n## Gaps\n\n")
 	for _, g := range r.Gaps {
 		fmt.Fprintf(&b, "- %s\n", cell(g))
