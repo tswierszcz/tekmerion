@@ -1,0 +1,31 @@
+# Tekmerion-authored Semgrep rule for the command-execution property.
+# Flags a JDK process-execution sink; a match is a candidate lead that feeds
+# `tekmerion hunt -sast`, never a confirmed finding. The rule id
+# `java-command-line-injection` is mapped to the command-execution property in
+# internal/recon/catalogue.json; Tekmerion's SARIF ingest matches it regardless
+# of the config path Semgrep prepends to the id.
+#
+# Run, for example:
+#   semgrep --config engine/semgrep/rules/command-execution.yaml --sarif --quiet \
+#     --metrics off PREPARED/src > findings.sarif
+#   tekmerion hunt -sast findings.sarif -recon RECON -work PREPARED -ariadne BIN -state NEW -offline
+rules:
+  - id: java-command-line-injection
+    languages: [java]
+    severity: ERROR
+    message: >-
+      A process or OS command is started here. If any argument or the executable
+      is influenced by a lower-trust caller, this is a command-execution sink to
+      investigate (CWE-78/88).
+    metadata:
+      property: command-execution
+      cwe: ["CWE-78", "CWE-88"]
+      references:
+        - https://cwe.mitre.org/data/definitions/78.html
+    patterns:
+      - pattern-either:
+          - pattern: Runtime.getRuntime().exec(...)
+          - pattern: (Runtime $R).exec(...)
+          - pattern: new ProcessBuilder(...)
+          - pattern: (ProcessBuilder $P).command(...)
+          - pattern: (ProcessBuilder $P).start()

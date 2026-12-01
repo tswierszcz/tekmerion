@@ -107,3 +107,24 @@ func TestSamePathSuffix(t *testing.T) {
 		}
 	}
 }
+
+func TestMapRulesMatchesSemgrepNamespacedID(t *testing.T) {
+	// Semgrep prefixes the rule id with its config path; the bare id is in
+	// command-execution's sast_rules, so the namespaced id must still map.
+	findings := []Finding{
+		{Tool: "semgrep", RuleID: "engine.semgrep.rules.command-execution.java-command-line-injection", Sink: Loc{Path: "a/Commandline.java", Line: 10}},
+		{Tool: "semgrep", RuleID: "tmp.scratch.java-command-line-injection", Sink: Loc{Path: "b.java", Line: 1}},
+		{Tool: "codeql", RuleID: "java/command-line-injection", Sink: Loc{Path: "c.java", Line: 1}},
+		{Tool: "x", RuleID: "something.unrelated-rule", Sink: Loc{Path: "d.java", Line: 1}},
+	}
+	m, err := MapRules(findings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.ByProperty["command-execution"]) != 3 {
+		t.Fatalf("expected 3 command-execution findings (2 semgrep + 1 codeql), got %d", len(m.ByProperty["command-execution"]))
+	}
+	if !slices.Equal(m.UnmappedRules, []string{"something.unrelated-rule"}) {
+		t.Fatalf("unexpected unmapped: %v", m.UnmappedRules)
+	}
+}

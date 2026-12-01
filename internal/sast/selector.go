@@ -36,7 +36,7 @@ func MapRules(findings []Finding) (Mapping, error) {
 	m := Mapping{ByProperty: map[string][]Finding{}}
 	unmapped := map[string]bool{}
 	for _, f := range findings {
-		if prop, ok := ruleToProp[f.RuleID]; ok {
+		if prop, ok := matchProperty(f.RuleID, ruleToProp); ok {
 			m.ByProperty[prop] = append(m.ByProperty[prop], f)
 		} else {
 			unmapped[f.RuleID] = true
@@ -47,6 +47,26 @@ func MapRules(findings []Finding) (Mapping, error) {
 	}
 	sort.Strings(m.UnmappedRules)
 	return m, nil
+}
+
+// matchProperty resolves a finding's rule id to a property. It matches a
+// catalogue entry exactly, or as a dot-boundary suffix of the finding's id:
+// Semgrep namespaces a rule id with its config path (e.g.
+// "engine.semgrep.rules.command-execution.java-command-line-injection"), so a
+// catalogue entry of the bare rule id ("java-command-line-injection") still
+// maps it, however the operator invoked Semgrep. CodeQL-style ids (with "/")
+// carry no dotted prefix and only match exactly, so the suffix rule cannot
+// over-match across producers.
+func matchProperty(ruleID string, ruleToProp map[string]string) (string, bool) {
+	if p, ok := ruleToProp[ruleID]; ok {
+		return p, true
+	}
+	for entry, p := range ruleToProp {
+		if strings.HasSuffix(ruleID, "."+entry) {
+			return p, true
+		}
+	}
+	return "", false
 }
 
 type ambiguousRuleError struct{ rule, a, b string }
