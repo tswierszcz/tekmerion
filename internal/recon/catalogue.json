@@ -14,7 +14,7 @@
       "owasp": "A01",
       "oracle": "filesystem-escape",
       "evidence_class": "observable",
-      "sast_rules": ["java/zipslip", "java/path-injection", "raptor.java.path-traversal"],
+      "sast_rules": ["java/zipslip", "java/path-injection", "raptor.java.path-traversal", "java-path-traversal"],
       "negative_space": [
         "Is there a canonicalization-then-containment check (resolve, then verify the result stays under the authorized base) before the filesystem effect, or is it missing?",
         "Is symlink resolution handled before the effect, or can a link escape the base after the check?",
