@@ -12,7 +12,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -338,6 +337,10 @@ func Resume(ctx context.Context, dir string) error {
 	if err := decode(ctx, s, capsSHA, &caps); err != nil {
 		return err
 	}
+	oracle, err := selectOracle(spec.oracleName())
+	if err != nil {
+		return err
+	}
 	var variant *VariantRecord
 	if m.PatchSHA != "" {
 		if variant, err = correction(ctx, s, dir, snap, m, caps); err != nil {
@@ -366,7 +369,7 @@ func Resume(ctx context.Context, dir string) error {
 		if err != nil {
 			return err
 		}
-		obs, err := runCase(ctx, s, dir, m, spec, caps, variant, c, *claim)
+		obs, err := runCase(ctx, s, dir, m, spec, oracle, caps, variant, c, *claim)
 		if err != nil {
 			return finishErr(s, *claim, err)
 		}
@@ -429,7 +432,7 @@ func preparedSHA(work string) (string, error) {
 	return hash(v.RawManifest), nil
 }
 
-func runCase(ctx context.Context, s *state.Store, dir string, m Manifest, spec Spec, caps sandbox.Capabilities, variant *VariantRecord, c Case, claim state.Claim) (Observation, error) {
+func runCase(ctx context.Context, s *state.Store, dir string, m Manifest, spec Spec, oracle Oracle, caps sandbox.Capabilities, variant *VariantRecord, c Case, claim state.Claim) (Observation, error) {
 	o := Observation{Schema: CaseSchema, TaskID: claim.TaskID, Attempt: claim.Number, Case: c, Assertion: "not_evaluated", Escapes: []string{}}
 	if !caps.OK {
 		failed := []string{}
@@ -529,24 +532,10 @@ func runCase(ctx context.Context, s *state.Store, dir string, m Manifest, spec S
 		return o, err
 	}
 	o.Listing, o.TmpListing = &listing, &tmp
-	for _, e := range listing.Entries {
-		if e.Path != "jail" && !strings.HasPrefix(e.Path, "jail/") {
-			o.Escapes = append(o.Escapes, "/case/"+e.Path)
-		}
-	}
-	for _, e := range tmp.Entries {
-		o.Escapes = append(o.Escapes, "/tmp/"+e.Path)
-	}
-	sort.Strings(o.Escapes)
-	o.Assertion = "held"
-	if len(o.Escapes) > 0 {
-		o.Assertion = "violated"
-	}
-	if listing.Truncated || tmp.Truncated {
-		o.Assertion = "not_evaluated"
-	}
 	o.Harness, err = harnessReport(r.Stdout)
-	o.Outcome, o.Reason = classify(r, o.Harness, err, o.Assertion)
+	v := oracle.Evaluate(OracleInput{Case: &listing, Tmp: &tmp, Harness: o.Harness})
+	o.Escapes, o.Assertion = v.Violations, v.Assertion
+	o.Outcome, o.Reason = classify(r, o.Harness, err, v)
 	return o, nil
 }
 
@@ -564,25 +553,27 @@ func harnessReport(stdout []byte) (*HarnessReport, error) {
 }
 
 // classify combines the worker's termination, the harness report and the
-// host assertion. Any doubt about the run outranks the assertion.
-func classify(r *sandbox.Result, h *HarnessReport, herr error, assertion string) (string, string) {
+// oracle's verdict. Any doubt about the run outranks the assertion, so the
+// worker-failure outcomes are decided here; the oracle supplies the prose for
+// the three assertion-derived outcomes.
+func classify(r *sandbox.Result, h *HarnessReport, herr error, v Verdict) (string, string) {
 	switch {
 	case r.TimedOut:
-		return "timeout", fmt.Sprintf("wall limit of %d s reached; assertion %s", r.Limits.WallSeconds, assertion)
+		return "timeout", fmt.Sprintf("wall limit of %d s reached; assertion %s", r.Limits.WallSeconds, v.Assertion)
 	case r.Signal != "":
-		return "resource_limit", fmt.Sprintf("worker terminated by signal %s (memory, task or CPU limit, not distinguished); assertion %s", r.Signal, assertion)
+		return "resource_limit", fmt.Sprintf("worker terminated by signal %s (memory, task or CPU limit, not distinguished); assertion %s", r.Signal, v.Assertion)
 	case r.Exit != 0:
-		return "harness_error", fmt.Sprintf("harness exited with status %d; assertion %s", r.Exit, assertion)
+		return "harness_error", fmt.Sprintf("harness exited with status %d; assertion %s", r.Exit, v.Assertion)
 	case herr != nil:
-		return "harness_error", herr.Error() + "; assertion " + assertion
-	case assertion == "not_evaluated":
+		return "harness_error", herr.Error() + "; assertion " + v.Assertion
+	case v.Assertion == "not_evaluated":
 		return "harness_error", "worker output exceeded the observation bounds"
-	case assertion == "violated":
-		return "property_violated", "entries created outside the confinement directory after calling " + h.Invoked
+	case v.Assertion == "violated":
+		return "property_violated", v.ViolatedReason
 	case h.Exception != "":
-		return "target_exception", "target raised " + h.Exception + "; no entry outside the confinement directory in /case or /tmp"
+		return "target_exception", v.ExceptionReason
 	}
-	return "property_held", "no entry outside the confinement directory after calling " + h.Invoked
+	return "property_held", v.HeldReason
 }
 
 type CaseSummary struct {
@@ -778,10 +769,14 @@ func Replay(ctx context.Context, s *state.Store, dir string, m Manifest, spec Sp
 	if r.CapabilitiesSHA, err = put(ctx, s, caps); err != nil {
 		return nil, err
 	}
+	oracle, err := selectOracle(spec.oracleName())
+	if err != nil {
+		return nil, err
+	}
 	a := Assessment{Schema: AssessSchema, CandidateID: m.CandidateID, CapabilitiesSHA: r.CapabilitiesSHA, Defect: "candidate", Novelty: "undetermined", Cases: []CaseSummary{}}
 	for _, c := range spec.Cases {
 		claim := state.Claim{TaskID: prefix + "-" + c.ID, Number: attempt}
-		o, err := runCase(ctx, s, dir, m, spec, *caps, variant, c, claim)
+		o, err := runCase(ctx, s, dir, m, spec, oracle, *caps, variant, c, claim)
 		if err != nil {
 			return nil, err
 		}

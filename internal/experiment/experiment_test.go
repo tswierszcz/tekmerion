@@ -7,6 +7,8 @@ import (
 	"syscall"
 	"testing"
 
+	"slices"
+
 	"github.com/tswierszcz/tekmerion/internal/sandbox"
 )
 
@@ -34,6 +36,8 @@ func TestSpecValidation(t *testing.T) {
 		"no correction":       func(s *Spec) { s.Correction = nil },
 		"bad variant":         func(s *Spec) { s.Cases[2].Variant = "patched" },
 		"corrected candidate": func(s *Spec) { s.Cases[1].Variant = Corrected },
+		"oracle mismatch":     func(s *Spec) { s.Oracle = "canary-disclosure" },
+		"oracle unknown":      func(s *Spec) { s.Oracle = "no-such-oracle" },
 	} {
 		s := good
 		s.Cases = append([]Case{}, good.Cases...)
@@ -44,6 +48,50 @@ func TestSpecValidation(t *testing.T) {
 	}
 	if _, err := ParseSpec(append(raw[:len(raw)-2], []byte(`,"extra":1}`)...)); err == nil {
 		t.Error("unknown field accepted")
+	}
+	// The fixture names no oracle, so it defaults to its property's catalogue
+	// oracle; pinning the same oracle explicitly must also validate.
+	if good.oracleName() != "filesystem-escape" {
+		t.Fatalf("default oracle = %q, want filesystem-escape", good.oracleName())
+	}
+	s := good
+	s.Oracle = "filesystem-escape"
+	if err := s.Validate(); err != nil {
+		t.Errorf("explicit matching oracle rejected: %v", err)
+	}
+}
+
+func TestFilesystemEscapeOracle(t *testing.T) {
+	o := filesystemEscapeOracle{}
+	if o.Name() != "filesystem-escape" {
+		t.Fatalf("name = %q", o.Name())
+	}
+	h := &HarnessReport{Schema: HarnessSchema, Invoked: "api"}
+	jailOnly := &Listing{Entries: []Entry{{Path: "jail"}, {Path: "jail/a"}}}
+	empty := &Listing{Entries: []Entry{}}
+
+	held := o.Evaluate(OracleInput{Case: jailOnly, Tmp: empty, Harness: h})
+	if held.Assertion != "held" || len(held.Violations) != 0 {
+		t.Fatalf("expected held, got %+v", held)
+	}
+
+	esc := o.Evaluate(OracleInput{Case: &Listing{Entries: []Entry{{Path: "jail"}, {Path: "escaped"}}}, Tmp: &Listing{Entries: []Entry{{Path: "t"}}}, Harness: h})
+	if esc.Assertion != "violated" || !slices.Equal(esc.Violations, []string{"/case/escaped", "/tmp/t"}) {
+		t.Fatalf("expected violation, got %+v", esc)
+	}
+
+	trunc := o.Evaluate(OracleInput{Case: &Listing{Truncated: true}, Tmp: empty, Harness: h})
+	if trunc.Assertion != "not_evaluated" {
+		t.Fatalf("truncated listing must not evaluate, got %+v", trunc)
+	}
+
+	if _, err := selectOracle("filesystem-escape"); err != nil {
+		t.Errorf("filesystem-escape not selectable: %v", err)
+	}
+	for _, bad := range []string{"", "canary-disclosure", "nope"} {
+		if _, err := selectOracle(bad); err == nil {
+			t.Errorf("selectOracle(%q) accepted an unimplemented oracle", bad)
+		}
 	}
 }
 
@@ -122,11 +170,11 @@ func TestClassifyAndAssess(t *testing.T) {
 		{sandbox.Result{Exit: 1}, ok, "held", "harness_error"},
 		{*r, ok, "not_evaluated", "harness_error"},
 	} {
-		if got, _ := classify(&c.r, c.h, nil, c.a); got != c.want {
+		if got, _ := classify(&c.r, c.h, nil, Verdict{Assertion: c.a}); got != c.want {
 			t.Errorf("classify(%+v,%s) = %s, want %s", c.r, c.a, got, c.want)
 		}
 	}
-	if got, _ := classify(r, nil, os.ErrInvalid, "violated"); got != "harness_error" {
+	if got, _ := classify(r, nil, os.ErrInvalid, Verdict{Assertion: "violated"}); got != "harness_error" {
 		t.Error("unparsable harness report must not count as a violation")
 	}
 	if _, err := harnessReport([]byte("noise\n{\"schema_version\":\"tekmerion-harness-result-1\",\"invoked\":\"x\",\"exception\":\"\"}\n")); err != nil {

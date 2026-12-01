@@ -30,6 +30,7 @@ const (
 type Spec struct {
 	Schema      string         `json:"schema_version"`
 	Property    string         `json:"property"`
+	Oracle      string         `json:"oracle,omitempty"`
 	HarnessName string         `json:"harness_name"`
 	Harness     string         `json:"harness"`
 	HeapMB      int64          `json:"heap_mb"`
@@ -82,9 +83,33 @@ func ParseSpec(raw []byte) (Spec, error) {
 	return s, s.Validate()
 }
 
+// oracleName is the oracle the experiment evaluates for: the spec's explicit
+// oracle when set, otherwise the catalogue oracle of the spec's property. A
+// spec that omits the field keeps the property's default, so existing specs are
+// unchanged. Validate guarantees the name resolves to an implemented oracle.
+func (s Spec) oracleName() string {
+	if s.Oracle != "" {
+		return s.Oracle
+	}
+	if p, ok := recon.PropertyByVersion(s.Property); ok {
+		return p.Oracle
+	}
+	return ""
+}
+
 func (s Spec) Validate() error {
 	if s.Schema != SpecSchema || !slices.Contains(recon.PropertyVersions(), s.Property) {
 		return fmt.Errorf("experiment spec must be %s and name a catalogue property version", SpecSchema)
+	}
+	prop, ok := recon.PropertyByVersion(s.Property)
+	if !ok {
+		return fmt.Errorf("experiment property %q is not in the catalogue", s.Property)
+	}
+	if s.Oracle != "" && s.Oracle != prop.Oracle {
+		return fmt.Errorf("spec oracle %q does not match property %q oracle %q", s.Oracle, s.Property, prop.Oracle)
+	}
+	if _, err := selectOracle(s.oracleName()); err != nil {
+		return fmt.Errorf("experiment oracle: %w", err)
 	}
 	if !harnessPattern.MatchString(s.HarnessName) || s.Harness == "" {
 		return fmt.Errorf("harness_name must be a Java source file name such as Harness.java, and harness its path")
