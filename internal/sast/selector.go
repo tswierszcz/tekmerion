@@ -1,0 +1,131 @@
+package sast
+
+import (
+	"sort"
+	"strings"
+
+	"github.com/tswierszcz/tekmerion/internal/recon"
+)
+
+// Mapping buckets findings by the catalogue property their rule maps to, and
+// lists the rule ids that map to no property. Unmapped rules are a reported
+// gap, never a silent drop: the catalogue's `sast_rules` is a curated mapping
+// that grows one property family at a time.
+type Mapping struct {
+	ByProperty    map[string][]Finding // property id → findings whose rule maps to it
+	UnmappedRules []string             // sorted, de-duplicated rule ids with no mapping
+}
+
+// MapRules groups findings by the property each rule belongs to, reading the
+// catalogue's per-property `sast_rules`. A rule mapped by more than one
+// property is an error in the catalogue, surfaced here rather than guessed.
+func MapRules(findings []Finding) (Mapping, error) {
+	props, err := recon.AllProperties()
+	if err != nil {
+		return Mapping{}, err
+	}
+	ruleToProp := map[string]string{}
+	for _, p := range props {
+		for _, rule := range p.SASTRules {
+			if other, ok := ruleToProp[rule]; ok && other != p.ID {
+				return Mapping{}, &ambiguousRuleError{rule: rule, a: other, b: p.ID}
+			}
+			ruleToProp[rule] = p.ID
+		}
+	}
+	m := Mapping{ByProperty: map[string][]Finding{}}
+	unmapped := map[string]bool{}
+	for _, f := range findings {
+		if prop, ok := ruleToProp[f.RuleID]; ok {
+			m.ByProperty[prop] = append(m.ByProperty[prop], f)
+		} else {
+			unmapped[f.RuleID] = true
+		}
+	}
+	for rule := range unmapped {
+		m.UnmappedRules = append(m.UnmappedRules, rule)
+	}
+	sort.Strings(m.UnmappedRules)
+	return m, nil
+}
+
+type ambiguousRuleError struct{ rule, a, b string }
+
+func (e *ambiguousRuleError) Error() string {
+	return "sast rule " + e.rule + " maps to both " + e.a + " and " + e.b
+}
+
+// Span is one source range a Recon unit covers: a file path and an inclusive
+// 1-based line range. A unit's spans come from its entry method's source and
+// the methods on its saved Ariadne witness paths.
+type Span struct {
+	Path  string
+	Start int
+	End   int
+}
+
+// UnitSpan is a Recon unit and the source ranges its entry and witness paths
+// cover. The run builds these from a Recon state; the selector below is pure so
+// it can be tested without one.
+type UnitSpan struct {
+	UnitID string
+	Spans  []Span
+}
+
+// Selection is the result of matching findings to units: the units a finding's
+// sink falls inside (deduplicated, sorted) and the findings whose sink is
+// inside no unit. An unreached finding is not dropped — upstream records it as a
+// dormant unit, because a sink outside every public-API witness path is a
+// reported boundary of the Recon graph, not evidence of safety.
+type Selection struct {
+	Units     []string
+	Unreached []Finding
+}
+
+// SelectUnits picks, for each mapped finding, the Recon units whose entry or
+// witness-path source covers the finding's sink location. A finding that
+// matches no unit is returned in Unreached.
+func SelectUnits(findings []Finding, units []UnitSpan) Selection {
+	selected := map[string]bool{}
+	sel := Selection{}
+	for _, f := range findings {
+		hit := false
+		for _, u := range units {
+			for _, s := range u.Spans {
+				if s.Start <= f.Sink.Line && f.Sink.Line <= s.End && samePath(s.Path, f.Sink.Path) {
+					selected[u.UnitID] = true
+					hit = true
+				}
+			}
+		}
+		if !hit {
+			sel.Unreached = append(sel.Unreached, f)
+		}
+	}
+	for id := range selected {
+		sel.Units = append(sel.Units, id)
+	}
+	sort.Strings(sel.Units)
+	return sel
+}
+
+// samePath matches a SARIF uri against a Recon source path. They often differ
+// only by a leading directory prefix (a repository-relative uri versus a
+// prepared-tree-relative path), so equality or a path-component suffix match on
+// either side counts; an empty path never matches.
+func samePath(a, b string) bool {
+	a, b = strings.TrimPrefix(a, "./"), strings.TrimPrefix(b, "./")
+	if a == "" || b == "" {
+		return false
+	}
+	return a == b || suffixPath(a, b) || suffixPath(b, a)
+}
+
+// suffixPath reports whether long ends with short on a path-component boundary.
+func suffixPath(long, short string) bool {
+	if !strings.HasSuffix(long, short) {
+		return false
+	}
+	rest := long[:len(long)-len(short)]
+	return rest == "" || strings.HasSuffix(rest, "/")
+}

@@ -100,6 +100,47 @@ func PropertyVersions() []string {
 // vocabulary and identity tokens without re-embedding the catalogue.
 func SelectProperty(id string) (Property, error) { return selectProperty(id) }
 
+// AllProperties returns every validated catalogue property, so a consumer (for
+// example the SAST rule mapper) can read their ids, versions and sast_rules
+// without re-embedding the catalogue.
+func AllProperties() ([]Property, error) {
+	var doc catalogueDoc
+	if err := jsonx.Decode(catalogue, &doc, false); err != nil {
+		return nil, fmt.Errorf("property catalogue: %w", err)
+	}
+	out := make([]Property, 0, len(doc.Properties))
+	for _, raw := range doc.Properties {
+		p, err := selectProperty(raw.ID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// PropertyByVersion returns the catalogue property whose Version equals v, so a
+// package holding only a property version (for example an experiment spec) can
+// read that property's catalogue oracle and labels. It validates the property
+// through selectProperty, so a malformed entry is reported rather than returned.
+func PropertyByVersion(v string) (Property, bool) {
+	var doc catalogueDoc
+	if err := jsonx.Decode(catalogue, &doc, false); err != nil {
+		return Property{}, false
+	}
+	for _, raw := range doc.Properties {
+		if raw.Version != v {
+			continue
+		}
+		p, err := selectProperty(raw.ID)
+		if err != nil {
+			return Property{}, false
+		}
+		return p, true
+	}
+	return Property{}, false
+}
+
 func selectProperty(id string) (Property, error) {
 	var doc catalogueDoc
 	if err := jsonx.Decode(catalogue, &doc, false); err != nil {

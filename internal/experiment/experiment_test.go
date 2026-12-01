@@ -1,11 +1,14 @@
 package experiment
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+
+	"slices"
 
 	"github.com/tswierszcz/tekmerion/internal/sandbox"
 )
@@ -34,6 +37,8 @@ func TestSpecValidation(t *testing.T) {
 		"no correction":       func(s *Spec) { s.Correction = nil },
 		"bad variant":         func(s *Spec) { s.Cases[2].Variant = "patched" },
 		"corrected candidate": func(s *Spec) { s.Cases[1].Variant = Corrected },
+		"oracle mismatch":     func(s *Spec) { s.Oracle = "canary-disclosure" },
+		"oracle unknown":      func(s *Spec) { s.Oracle = "no-such-oracle" },
 	} {
 		s := good
 		s.Cases = append([]Case{}, good.Cases...)
@@ -44,6 +49,119 @@ func TestSpecValidation(t *testing.T) {
 	}
 	if _, err := ParseSpec(append(raw[:len(raw)-2], []byte(`,"extra":1}`)...)); err == nil {
 		t.Error("unknown field accepted")
+	}
+	// The fixture names no oracle, so it defaults to its property's catalogue
+	// oracle; pinning the same oracle explicitly must also validate.
+	if good.oracleName() != "filesystem-escape" {
+		t.Fatalf("default oracle = %q, want filesystem-escape", good.oracleName())
+	}
+	s := good
+	s.Oracle = "filesystem-escape"
+	if err := s.Validate(); err != nil {
+		t.Errorf("explicit matching oracle rejected: %v", err)
+	}
+}
+
+func TestFilesystemEscapeOracle(t *testing.T) {
+	o := filesystemEscapeOracle{}
+	if o.Name() != "filesystem-escape" {
+		t.Fatalf("name = %q", o.Name())
+	}
+	h := &HarnessReport{Schema: HarnessSchema, Invoked: "api"}
+	jailOnly := &Listing{Entries: []Entry{{Path: "jail"}, {Path: "jail/a"}}}
+	empty := &Listing{Entries: []Entry{}}
+
+	held := o.Evaluate(OracleInput{Case: jailOnly, Tmp: empty, Harness: h})
+	if held.Assertion != "held" || len(held.Violations) != 0 {
+		t.Fatalf("expected held, got %+v", held)
+	}
+
+	esc := o.Evaluate(OracleInput{Case: &Listing{Entries: []Entry{{Path: "jail"}, {Path: "escaped"}}}, Tmp: &Listing{Entries: []Entry{{Path: "t"}}}, Harness: h})
+	if esc.Assertion != "violated" || !slices.Equal(esc.Violations, []string{"/case/escaped", "/tmp/t"}) {
+		t.Fatalf("expected violation, got %+v", esc)
+	}
+
+	trunc := o.Evaluate(OracleInput{Case: &Listing{Truncated: true}, Tmp: empty, Harness: h})
+	if trunc.Assertion != "not_evaluated" {
+		t.Fatalf("truncated listing must not evaluate, got %+v", trunc)
+	}
+
+	for _, ok := range []string{"filesystem-escape", "canary-disclosure", "evaluation-sentinel"} {
+		if _, err := selectOracle(ok); err != nil {
+			t.Errorf("%s not selectable: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "loopback-listener", "nope"} {
+		if _, err := selectOracle(bad); err == nil {
+			t.Errorf("selectOracle(%q) accepted an unimplemented oracle", bad)
+		}
+	}
+}
+
+func TestCanaryDisclosureOracle(t *testing.T) {
+	o := canaryDisclosureOracle{}
+	dir := t.TempDir()
+	plan, err := o.Prepare(Case{ID: "c"}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Secrets) != 1 || len(plan.Mounts) != 1 || plan.Mounts[0].Path != canaryMount || plan.Mounts[0].Writable {
+		t.Fatalf("unexpected plan: %+v", plan)
+	}
+	secret := plan.Secrets[0]
+	b, err := os.ReadFile(plan.Mounts[0].Host)
+	if err != nil || string(b) != secret {
+		t.Fatalf("canary file not written with the secret: %v", err)
+	}
+	h := &HarnessReport{Schema: HarnessSchema, Invoked: "read"}
+
+	held := o.Evaluate(OracleInput{Harness: h, Output: []byte("returned nothing sensitive\n"), Secrets: plan.Secrets})
+	if held.Assertion != "held" {
+		t.Fatalf("clean output must hold, got %+v", held)
+	}
+	raw := o.Evaluate(OracleInput{Harness: h, Output: []byte("leaked: " + secret + "\n"), Secrets: plan.Secrets})
+	if raw.Assertion != "violated" {
+		t.Fatalf("raw canary disclosure must violate, got %+v", raw)
+	}
+	enc := base64.StdEncoding.EncodeToString([]byte(secret))
+	b64 := o.Evaluate(OracleInput{Harness: h, Output: []byte("body=" + enc), Secrets: plan.Secrets})
+	if b64.Assertion != "violated" {
+		t.Fatalf("base64 canary disclosure must violate, got %+v", b64)
+	}
+	trunc := o.Evaluate(OracleInput{Harness: h, Output: []byte("partial"), OutputTruncated: true, Secrets: plan.Secrets})
+	if trunc.Assertion != "not_evaluated" {
+		t.Fatalf("truncated output must not evaluate, got %+v", trunc)
+	}
+}
+
+func TestEvaluationSentinelOracle(t *testing.T) {
+	o := evaluationSentinelOracle{}
+	plan, err := o.Prepare(Case{ID: "c"}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Args) != 1 || len(plan.Secrets) != 2 || len(plan.Mounts) != 0 {
+		t.Fatalf("unexpected plan: %+v", plan)
+	}
+	marker, product := plan.Secrets[0], plan.Secrets[1]
+	h := &HarnessReport{Schema: HarnessSchema, Invoked: "load"}
+
+	held := o.Evaluate(OracleInput{Harness: h, Case: &Listing{Entries: []Entry{{Path: "jail"}}}, Output: []byte("parsed ok\n"), Secrets: plan.Secrets})
+	if held.Assertion != "held" {
+		t.Fatalf("no sentinel signal must hold, got %+v", held)
+	}
+	byFile := o.Evaluate(OracleInput{Harness: h, Case: &Listing{Entries: []Entry{{Path: marker}}}, Secrets: plan.Secrets})
+	if byFile.Assertion != "violated" {
+		t.Fatalf("sentinel marker file must violate, got %+v", byFile)
+	}
+	byValue := o.Evaluate(OracleInput{Harness: h, Output: []byte("result=" + product + "\n"), Secrets: plan.Secrets})
+	if byValue.Assertion != "violated" {
+		t.Fatalf("sentinel evaluated value must violate, got %+v", byValue)
+	}
+	// An unrelated write whose name does not carry the minted nonce must not trip.
+	unrelated := o.Evaluate(OracleInput{Harness: h, Case: &Listing{Entries: []Entry{{Path: "sentinel-999"}}}, Output: []byte("ok"), Secrets: plan.Secrets})
+	if unrelated.Assertion != "held" {
+		t.Fatalf("unrelated write must not trip the sentinel, got %+v", unrelated)
 	}
 }
 
@@ -122,11 +240,11 @@ func TestClassifyAndAssess(t *testing.T) {
 		{sandbox.Result{Exit: 1}, ok, "held", "harness_error"},
 		{*r, ok, "not_evaluated", "harness_error"},
 	} {
-		if got, _ := classify(&c.r, c.h, nil, c.a); got != c.want {
+		if got, _ := classify(&c.r, c.h, nil, Verdict{Assertion: c.a}); got != c.want {
 			t.Errorf("classify(%+v,%s) = %s, want %s", c.r, c.a, got, c.want)
 		}
 	}
-	if got, _ := classify(r, nil, os.ErrInvalid, "violated"); got != "harness_error" {
+	if got, _ := classify(r, nil, os.ErrInvalid, Verdict{Assertion: "violated"}); got != "harness_error" {
 		t.Error("unparsable harness report must not count as a violation")
 	}
 	if _, err := harnessReport([]byte("noise\n{\"schema_version\":\"tekmerion-harness-result-1\",\"invoked\":\"x\",\"exception\":\"\"}\n")); err != nil {

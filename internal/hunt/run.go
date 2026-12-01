@@ -19,6 +19,7 @@ import (
 	"github.com/tswierszcz/tekmerion/internal/prepare"
 	"github.com/tswierszcz/tekmerion/internal/pricing"
 	"github.com/tswierszcz/tekmerion/internal/recon"
+	"github.com/tswierszcz/tekmerion/internal/sast"
 	"github.com/tswierszcz/tekmerion/internal/sourceindex"
 	"github.com/tswierszcz/tekmerion/internal/state"
 )
@@ -29,19 +30,20 @@ type Job struct {
 	ContextSHA string `json:"context_sha256"`
 }
 type Manifest struct {
-	Schema        string   `json:"schema_version"`
-	Mode          string   `json:"mode"`
-	Property      string   `json:"property"`
-	ParentSHA     string   `json:"parent_snapshot_sha256"`
-	ParentRunID   string   `json:"parent_run_id"`
-	PreparedSHA   string   `json:"prepared_manifest_sha256"`
-	PromptSHA     string   `json:"prompt_sha256"`
-	Work          string   `json:"prepared_work"`
-	Binary        string   `json:"ariadne_binary"`
-	SeedsSHA      string   `json:"coverage_seeds_sha256"`
-	Jobs          []Job    `json:"jobs"`
-	DeferredUnits []string `json:"deferred_unit_ids"`
-	SelectedUnits []string `json:"selected_unit_ids,omitempty"`
+	Schema        string          `json:"schema_version"`
+	Mode          string          `json:"mode"`
+	Property      string          `json:"property"`
+	ParentSHA     string          `json:"parent_snapshot_sha256"`
+	ParentRunID   string          `json:"parent_run_id"`
+	PreparedSHA   string          `json:"prepared_manifest_sha256"`
+	PromptSHA     string          `json:"prompt_sha256"`
+	Work          string          `json:"prepared_work"`
+	Binary        string          `json:"ariadne_binary"`
+	SeedsSHA      string          `json:"coverage_seeds_sha256"`
+	Jobs          []Job           `json:"jobs"`
+	DeferredUnits []string        `json:"deferred_unit_ids"`
+	SelectedUnits []string        `json:"selected_unit_ids,omitempty"`
+	SAST          *SASTProvenance `json:"sast,omitempty"`
 }
 type Config recon.Config
 
@@ -60,6 +62,7 @@ type Options struct {
 	Model                      *Config
 	Prices                     []byte
 	Budget                     *state.BudgetConfig
+	SAST                       []byte // optional SARIF 2.1.0; selects planned units whose source a mapped sink hits
 }
 
 func put(ctx context.Context, s *state.Store, v any) (string, error) {
@@ -226,7 +229,42 @@ func Start(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	m := Manifest{Schema: RunSchema, Mode: "hunt-offline", ParentSHA: parentSHA, ParentRunID: snap.Run.ID, PreparedSHA: rm.PreparedSHA, PromptSHA: hash([]byte(promptFor(property))), Property: property.ID, Work: o.Work, Binary: o.Binary, SeedsSHA: seedsSHA, Jobs: []Job{}, DeferredUnits: []string{}}
+	var sastProv *SASTProvenance
+	if o.SAST != nil {
+		if len(o.Units) > 0 {
+			return fmt.Errorf("-sast and -unit are mutually exclusive")
+		}
+		ix, err := sourceindex.Load(filepath.Join(o.Work, "source-index.json"))
+		if err != nil {
+			return err
+		}
+		spans := []sast.UnitSpan{}
+		for _, u := range snap.Coverage {
+			if u.Status != "planned" {
+				continue
+			}
+			var unit recon.UnitPayload
+			if err := decode(ctx, s, u.PayloadSHA, &unit); err != nil {
+				return err
+			}
+			spans = append(spans, unitSpan(u.ID, unit.Entry, ix))
+		}
+		sarifSHA := hash(o.SAST)
+		if _, err := s.Put(ctx, o.SAST, "application/sarif+json"); err != nil {
+			return err
+		}
+		units, prov, err := selectSAST(o.SAST, sarifSHA, property, spans)
+		if err != nil {
+			return err
+		}
+		o.Units = units
+		sastProv = &prov
+	}
+	// restrict is true when a filter (-unit or -sast) is active, so an active
+	// but empty selection defers every unit instead of taking the first wave.
+	restrict := len(o.Units) > 0 || o.SAST != nil
+
+	m := Manifest{Schema: RunSchema, Mode: "hunt-offline", ParentSHA: parentSHA, ParentRunID: snap.Run.ID, PreparedSHA: rm.PreparedSHA, PromptSHA: hash([]byte(promptFor(property))), Property: property.ID, Work: o.Work, Binary: o.Binary, SeedsSHA: seedsSHA, Jobs: []Job{}, DeferredUnits: []string{}, SAST: sastProv}
 	if o.Replay != nil {
 		m.Mode = "hunt-replay"
 	}
@@ -261,7 +299,7 @@ func Start(ctx context.Context, o Options) error {
 		if u.Status != "planned" {
 			continue
 		}
-		if len(m.Jobs) >= o.MaxUnits || (len(wanted) > 0 && !wanted[u.ID]) {
+		if len(m.Jobs) >= o.MaxUnits || (restrict && !wanted[u.ID]) {
 			m.DeferredUnits = append(m.DeferredUnits, u.ID)
 			continue
 		}
