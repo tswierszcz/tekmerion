@@ -123,6 +123,8 @@ type Finding struct {
 	Replay       string         `json:"fresh_replay"`
 	Novelty      string         `json:"novelty"`
 	Property     string         `json:"property"`
+	CWE          []string       `json:"cwe,omitempty"`
+	OWASP        string         `json:"owasp,omitempty"`
 	Mechanism    string         `json:"mechanism"`
 	RootCause    string         `json:"root_cause"`
 	Anchor       string         `json:"root_cause_anchor"`

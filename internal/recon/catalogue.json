@@ -1,6 +1,6 @@
 {
-  "schema_version": "tekmerion-property-catalogue-2",
-  "revision": "properties-1",
+  "schema_version": "tekmerion-property-catalogue-3",
+  "revision": "properties-2",
   "properties": [
     {
       "id": "file-confinement",
@@ -10,6 +10,10 @@
       "unit_noun": "file-confinement",
       "effect_phrase": "creates, writes, renames or deletes a file or changes its permissions through java.io or java.nio.file",
       "effect_noun": "filesystem effect",
+      "cwe": ["22", "23", "59"],
+      "owasp": "A01",
+      "oracle": "filesystem-escape",
+      "evidence_class": "observable",
       "mechanism_keys": [
         "missing-containment",
         "path-prefix-check",
@@ -92,6 +96,10 @@
       "unit_noun": "command-execution",
       "effect_phrase": "starts an operating-system process or command through java.lang.Runtime or java.lang.ProcessBuilder",
       "effect_noun": "process-execution effect",
+      "cwe": ["78", "88"],
+      "owasp": "A05",
+      "oracle": "filesystem-escape",
+      "evidence_class": "observable",
       "mechanism_keys": [
         "unsanitized-argument",
         "shell-metacharacter",
