@@ -15,6 +15,11 @@
       "oracle": "filesystem-escape",
       "evidence_class": "observable",
       "sast_rules": ["java/zipslip", "java/path-injection", "raptor.java.path-traversal"],
+      "negative_space": [
+        "Is there a canonicalization-then-containment check (resolve, then verify the result stays under the authorized base) before the filesystem effect, or is it missing?",
+        "Is symlink resolution handled before the effect, or can a link escape the base after the check?",
+        "Is there one shared containment helper for every entry path, or do alternate API paths reach the effect without it?"
+      ],
       "exemplars": [
         {
           "cve": "CVE-2018-1002200",
@@ -110,6 +115,11 @@
       "oracle": "filesystem-escape",
       "evidence_class": "observable",
       "sast_rules": ["java/command-line-injection"],
+      "negative_space": [
+        "Is there argument quoting or escaping before the process starts, or is a caller value spliced in unescaped?",
+        "Are arguments passed as a list to ProcessBuilder, or assembled into one shell string where a metacharacter can break out?",
+        "Is the executable constrained to an allow-list, or can a caller value choose what runs?"
+      ],
       "exemplars": [
         {
           "cve": "CVE-2017-1000487",
