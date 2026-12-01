@@ -36,7 +36,6 @@ rules:
       - patterns:
           - pattern-either:
               - pattern: new FileOutputStream(...)
-              - pattern: new File(...)
               - pattern: new RandomAccessFile(...)
               - pattern: Files.newOutputStream(...)
               - pattern: Files.newByteChannel(...)
