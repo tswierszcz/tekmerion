@@ -3,7 +3,27 @@ package export
 import (
 	"fmt"
 	"strings"
+
+	"github.com/tswierszcz/tekmerion/internal/recon"
 )
+
+// classification renders a finding's CWE/OWASP labels as one prose fragment, or
+// "" when the property carries none. The OWASP id is expanded to id and title
+// from the pinned map; an unknown id degrades to the bare id.
+func classification(cwe []string, owasp string) string {
+	parts := []string{}
+	for _, c := range cwe {
+		parts = append(parts, "CWE-"+cell(c))
+	}
+	if owasp != "" {
+		if title, ok := recon.OWASPTitle(owasp); ok {
+			parts = append(parts, cell(owasp)+" "+cell(title))
+		} else {
+			parts = append(parts, cell(owasp))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
 
 func cell(s string) string {
 	return strings.NewReplacer("|", "\\|", "\n", " ", "\r", " ", "`", "'").Replace(s)
@@ -42,6 +62,9 @@ func Markdown(r *Report) string {
 	for _, f := range r.Findings {
 		fmt.Fprintf(&b, "## Finding %s — %s\n\n", short(f.ID), f.Label)
 		fmt.Fprintf(&b, "Candidate `%s`; origin %s; property %s.\n\n", f.ID, f.Origin, f.Property)
+		if cls := classification(f.CWE, f.OWASP); cls != "" {
+			fmt.Fprintf(&b, "Classification: %s.\n\n", cls)
+		}
 		fmt.Fprintf(&b, "Decision: **%s**. %s\n\n", f.Label, sentence(f.Reason))
 		fmt.Fprintf(&b, "Axes: defect **%s**; reproduction **%s**; fresh replay **%s**; novelty **%s**. Static: %s.\n\n", f.Defect, f.Reproduction, f.Replay, f.Novelty, cell(f.Static))
 		fmt.Fprintf(&b, "Root cause: `%s`, anchor `%s`. Mechanism: %s. Invariant: %s. Prediction: %s.\n\n", cell(f.RootCause), cell(f.Anchor), cell(f.Mechanism), cell(f.Invariant), cell(f.Prediction))

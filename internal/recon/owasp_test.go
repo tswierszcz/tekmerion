@@ -1,0 +1,105 @@
+package recon
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/tswierszcz/tekmerion/internal/jsonx"
+	"github.com/tswierszcz/tekmerion/internal/sourceindex"
+)
+
+// TestPropertyIdentityTokensFrozen guards the OW-0 promise that adding schema-3
+// classification fields never changes an existing unit identity. canonicalUnit
+// derives a unit id only from the property's Boundary and Version (plus
+// repository, method, subsystem and scenario); freezing those two tokens for
+// the shipped properties makes any accidental change to them fail here.
+func TestPropertyIdentityTokensFrozen(t *testing.T) {
+	for _, want := range []struct{ id, boundary, version string }{
+		{"file-confinement", "caller-controlled-input=>filesystem-scope", "file-confinement-1"},
+		{"command-execution", "caller-controlled-input=>process-execution-scope", "command-execution-1"},
+	} {
+		p, err := selectProperty(want.id)
+		if err != nil {
+			t.Fatalf("selectProperty(%q): %v", want.id, err)
+		}
+		if p.Boundary != want.boundary || p.Version != want.version {
+			t.Fatalf("%s identity tokens changed: boundary=%q version=%q", want.id, p.Boundary, p.Version)
+		}
+	}
+}
+
+// TestCatalogueClassificationConsistent checks every catalogue property's
+// schema-3 labels: a non-empty CWE list, an OWASP id that exists in the pinned
+// map, a known oracle and a valid evidence class. selectProperty already
+// enforces the oracle/evidence-class enums; this also ties the owasp id to the
+// pinned category list, which selectProperty does not load.
+func TestCatalogueClassificationConsistent(t *testing.T) {
+	var doc catalogueDoc
+	if err := jsonx.Decode(catalogue, &doc, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Properties) == 0 {
+		t.Fatal("catalogue has no properties")
+	}
+	for _, raw := range doc.Properties {
+		p, err := selectProperty(raw.ID)
+		if err != nil {
+			t.Fatalf("selectProperty(%q): %v", raw.ID, err)
+		}
+		if len(p.CWE) == 0 {
+			t.Errorf("property %q has no cwe", p.ID)
+		}
+		if _, ok := OWASPTitle(p.OWASP); !ok {
+			t.Errorf("property %q owasp id %q not in the pinned map", p.ID, p.OWASP)
+		}
+		if p.Oracle == "" {
+			t.Errorf("property %q names no oracle", p.ID)
+		}
+		if p.EvidenceClass == "" {
+			t.Errorf("property %q names no evidence_class", p.ID)
+		}
+	}
+}
+
+func TestOWASPCategoriesPinned(t *testing.T) {
+	cats, err := OWASPCategories()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cats) != 10 {
+		t.Fatalf("expected 10 OWASP categories, got %d", len(cats))
+	}
+	if title, ok := OWASPTitle("A05"); !ok || title != "Injection" {
+		t.Fatalf("A05 title = %q, ok=%v", title, ok)
+	}
+	if _, ok := OWASPTitle("A99"); ok {
+		t.Fatal("unknown OWASP id reported as known")
+	}
+	if _, ok := OWASPTitle(""); ok {
+		t.Fatal("empty OWASP id reported as known")
+	}
+}
+
+// TestClassificationFieldsOutOfCanonicalUnit changes every schema-3 label on a
+// property value and confirms the unit id is unchanged: identity must depend on
+// Boundary and Version alone, never on the new fields.
+func TestClassificationFieldsOutOfCanonicalUnit(t *testing.T) {
+	p, err := selectProperty("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Context{Repository: "https://example.invalid/repo", ScenarioSHA: hash([]byte("scenario"))}
+	entry := Entry{Method: sourceindex.Method{Class: "example.API", Name: "write", Descriptor: "(Ljava/lang/String;)V"}, Subsystem: "example"}
+	base, refs := canonicalUnit(c, entry, p)
+
+	p.CWE = []string{"999"}
+	p.OWASP = "A10"
+	p.Oracle = "canary-disclosure"
+	p.EvidenceClass = "static_only"
+	p.SASTRules = []string{"some/rule"}
+	p.Sanitizers = []CallSet{{DeclaredClassPrefix: "x", Methods: []string{"y"}}}
+	got, again := canonicalUnit(c, entry, p)
+	if got != base || !slices.Equal([]string{refs}, []string{again}) {
+		t.Fatal("schema-3 classification fields leaked into the unit identity")
+	}
+}

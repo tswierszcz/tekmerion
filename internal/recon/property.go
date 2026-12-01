@@ -29,6 +29,44 @@ type Property struct {
 	EffectCalls   []CallSet `json:"effect_calls"`
 	Questions     []string  `json:"questions"`
 	Status        string    `json:"status"`
+
+	// Catalogue schema 3 (OW-0) adds optional classification and future-increment
+	// fields. None of them enters canonicalUnit, so adding or changing them never
+	// alters an existing unit identity; they are labels and planning data, never a
+	// claim that the target is affected. Fields other than the classification
+	// labels are populated by later increments (sanitizers OW-3, sast_rules OW-2,
+	// exemplars OW-7, default_sources).
+	CWE            []string   `json:"cwe,omitempty"`
+	OWASP          string     `json:"owasp,omitempty"`
+	Oracle         string     `json:"oracle,omitempty"`
+	EvidenceClass  string     `json:"evidence_class,omitempty"`
+	Sanitizers     []CallSet  `json:"sanitizers,omitempty"`
+	SASTRules      []string   `json:"sast_rules,omitempty"`
+	DefaultSources []CallSet  `json:"default_sources,omitempty"`
+	Exemplars      []Exemplar `json:"exemplars,omitempty"`
+}
+
+// Exemplar is a bounded hypothesis → evidence → verdict chain from a public CVE,
+// consumed by Hunt (OW-7). It is documentation, not a selector or a claim.
+type Exemplar struct {
+	CVE       string `json:"cve"`
+	Sink      string `json:"sink"`
+	Mechanism string `json:"mechanism"`
+	Note      string `json:"note"`
+}
+
+// knownOracles are the oracle family names OW-0 pins. filesystem-escape is the
+// only one implemented so far; the rest are named so a catalogue typo is caught
+// now, while their experiment-side implementation lands in later increments.
+var knownOracles = []string{
+	"filesystem-escape",   // O1
+	"canary-disclosure",   // O2
+	"loopback-listener",   // O3
+	"evaluation-sentinel", // O4
+	"structural-parse",    // O5
+	"forgery-acceptance",  // O6
+	"bounded-measurement", // O7
+	"static-only",         // O8
 }
 
 type catalogueDoc struct {
@@ -84,6 +122,12 @@ func selectProperty(id string) (Property, error) {
 		}
 		if slices.Contains(p.MechanismKeys, "") || !slices.Contains(p.MechanismKeys, "other") {
 			return Property{}, fmt.Errorf("catalogue property %q needs non-empty mechanism keys including \"other\"", id)
+		}
+		if p.Oracle != "" && !slices.Contains(knownOracles, p.Oracle) {
+			return Property{}, fmt.Errorf("catalogue property %q names unknown oracle %q", id, p.Oracle)
+		}
+		if p.EvidenceClass != "" && p.EvidenceClass != "observable" && p.EvidenceClass != "static_only" {
+			return Property{}, fmt.Errorf("catalogue property %q has invalid evidence_class %q", id, p.EvidenceClass)
 		}
 		return p, nil
 	}

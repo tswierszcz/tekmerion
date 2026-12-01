@@ -399,7 +399,7 @@ func (b *builder) finding(c state.Candidate) (Finding, error) {
 	if err != nil {
 		return Finding{}, err
 	}
-	f := Finding{ID: c.ID, Canonical: c.Canonical, Origin: "discovery", Property: property.Version, Claims: []Claim{}, Occurrences: []Occurrence{}, Experiments: []Reproduction{}, Reviews: []Review{}, Unresolved: []string{}, Novelty: "undetermined"}
+	f := Finding{ID: c.ID, Canonical: c.Canonical, Origin: "discovery", Property: property.Version, CWE: property.CWE, OWASP: property.OWASP, Claims: []Claim{}, Occurrences: []Occurrence{}, Experiments: []Reproduction{}, Reviews: []Review{}, Unresolved: []string{}, Novelty: "undetermined"}
 	f.Evidence = "evidence/findings/" + strings.TrimPrefix(c.ID, "sha256:")[:16]
 	statics := []string{}
 	n := 0

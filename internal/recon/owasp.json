@@ -1,0 +1,18 @@
+{
+  "schema_version": "tekmerion-owasp-map-1",
+  "source": "OWASP Top 10:2025",
+  "revision": "owasp-top-10-2025",
+  "note": "Category ids and titles are reporting labels only. CWE ids are the primary key for a property; this map lets the export show a stable OWASP label beside them. Pinning the revision keeps the labels reproducible when the upstream list changes.",
+  "categories": [
+    {"id": "A01", "title": "Broken Access Control"},
+    {"id": "A02", "title": "Security Misconfiguration"},
+    {"id": "A03", "title": "Software Supply Chain Failures"},
+    {"id": "A04", "title": "Cryptographic Failures"},
+    {"id": "A05", "title": "Injection"},
+    {"id": "A06", "title": "Insecure Design"},
+    {"id": "A07", "title": "Authentication Failures"},
+    {"id": "A08", "title": "Software and Data Integrity Failures"},
+    {"id": "A09", "title": "Logging and Alerting Failures"},
+    {"id": "A10", "title": "Mishandling of Exceptional Conditions"}
+  ]
+}
