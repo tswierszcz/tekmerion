@@ -146,15 +146,37 @@ type Unit struct {
 }
 
 type Report struct {
-	Schema      string    `json:"schema_version"`
-	GeneratedAt string    `json:"generated_at"`
-	Provenance  string    `json:"provenance"`
-	Runs        []RunRef  `json:"runs"`
-	Target      Target    `json:"target"`
-	Summary     Summary   `json:"summary"`
-	Findings    []Finding `json:"findings"`
-	Coverage    []Unit    `json:"coverage"`
-	Costs       Costs     `json:"costs"`
-	Gaps        []string  `json:"gaps"`
-	Limits      []string  `json:"limits"`
+	Schema      string      `json:"schema_version"`
+	GeneratedAt string      `json:"generated_at"`
+	Provenance  string      `json:"provenance"`
+	Runs        []RunRef    `json:"runs"`
+	Target      Target      `json:"target"`
+	Summary     Summary     `json:"summary"`
+	Findings    []Finding   `json:"findings"`
+	Coverage    []Unit      `json:"coverage"`
+	Costs       Costs       `json:"costs"`
+	SAST        *SASTReport `json:"sast,omitempty"`
+	Gaps        []string    `json:"gaps"`
+	Limits      []string    `json:"limits"`
+}
+
+// SASTReport records how a SARIF file drove this run's unit selection and which
+// mapped sinks reached no public-API unit. A dormant sink is a reported
+// boundary of the Recon graph, not a confirmed finding and not evidence of
+// safety; it is reopened when the graph changes.
+type SASTReport struct {
+	SARIFSHA         string        `json:"sarif_sha256"`
+	Findings         int           `json:"findings"`
+	PropertyFindings int           `json:"property_findings"`
+	Selected         []string      `json:"selected_unit_ids"`
+	UnmappedRules    []string      `json:"unmapped_rules,omitempty"`
+	Dormant          []DormantSink `json:"dormant,omitempty"`
+}
+
+// DormantSink is a mapped SARIF sink that no planned unit's source covers.
+type DormantSink struct {
+	Status string `json:"status"` // always "dormant"
+	RuleID string `json:"rule_id"`
+	Path   string `json:"path"`
+	Line   int    `json:"line"`
 }

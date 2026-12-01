@@ -489,6 +489,9 @@ func Resume(ctx context.Context, dir string, provider llm.Provider) error {
 		return err
 	}
 	d := Decision{Schema: DecisionSchema, CandidateID: c.CandidateID, Reproduction: c.Experiment.Reproduction, Replay: rr.Assessment.Outcome, OutputSHA: outSHA, ReplaySHA: replaySHA, ExperimentRunID: m.ParentRunID}
+	if prop, ok := recon.PropertyByVersion(c.Experiment.Property); ok {
+		d.EvidenceClass = prop.EvidenceClass
+	}
 	decide(&d, o)
 	claim, err := s.Claim(ctx, snap.Run.ID, "decide", worker(), time.Minute)
 	if err != nil {

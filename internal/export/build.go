@@ -681,6 +681,19 @@ func (b *builder) summarize(r *Report) {
 	costs.Settled, costs.Outstanding = settled.String(), outstanding.String()
 	r.Costs = costs
 
+	if p := b.hm.SAST; p != nil {
+		sr := &SASTReport{SARIFSHA: p.SARIFSHA, Findings: p.Findings, PropertyFindings: p.PropertyHits, Selected: p.Selected, UnmappedRules: p.UnmappedRules}
+		for _, u := range p.Unreached {
+			sr.Dormant = append(sr.Dormant, DormantSink{Status: "dormant", RuleID: u.RuleID, Path: u.Path, Line: u.Line})
+		}
+		r.SAST = sr
+		if n := len(sr.Dormant); n > 0 {
+			r.Gaps = append(r.Gaps, fmt.Sprintf("%d SAST sink(s) mapped to this property reach no public-API unit (dormant: reported graph boundary, not evidence of safety)", n))
+		}
+		if n := len(sr.UnmappedRules); n > 0 {
+			r.Gaps = append(r.Gaps, fmt.Sprintf("%d SAST rule(s) map to no catalogue property", n))
+		}
+	}
 	if n := len(b.hm.DeferredUnits); n > 0 {
 		r.Gaps = append(r.Gaps, fmt.Sprintf("%d planned coverage units were outside this Hunt wave", n))
 	}
