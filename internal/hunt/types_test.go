@@ -316,3 +316,24 @@ func fcProperty() recon.Property {
 	}
 	return p
 }
+
+func TestExemplarSectionInPrompt(t *testing.T) {
+	p, err := recon.SelectProperty("command-execution")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := promptFor(p)
+	for _, want := range []string{"Illustrative chains", "CVE-2017-1000487", "never citable", "shell-metacharacter"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("hunt prompt missing %q", want)
+		}
+	}
+	// A property with no exemplars adds no section.
+	bare := recon.Property{UnitNoun: "thing", MechanismKeys: []string{"other"}}
+	if exemplarSection(bare) != "" {
+		t.Error("exemplar section rendered without exemplars")
+	}
+	if PromptRevision != "hunt-7" {
+		t.Errorf("prompt revision not bumped: %s", PromptRevision)
+	}
+}

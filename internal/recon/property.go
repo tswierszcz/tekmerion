@@ -170,6 +170,14 @@ func selectProperty(id string) (Property, error) {
 		if p.EvidenceClass != "" && p.EvidenceClass != "observable" && p.EvidenceClass != "static_only" {
 			return Property{}, fmt.Errorf("catalogue property %q has invalid evidence_class %q", id, p.EvidenceClass)
 		}
+		for _, e := range p.Exemplars {
+			if e.CVE == "" || e.Sink == "" || e.Mechanism == "" || e.Note == "" {
+				return Property{}, fmt.Errorf("catalogue property %q has an incomplete exemplar", id)
+			}
+			if !slices.Contains(p.MechanismKeys, e.Mechanism) {
+				return Property{}, fmt.Errorf("catalogue property %q exemplar names mechanism %q outside its mechanism keys", id, e.Mechanism)
+			}
+		}
 		return p, nil
 	}
 	return Property{}, fmt.Errorf("property %q is not in the catalogue", id)
