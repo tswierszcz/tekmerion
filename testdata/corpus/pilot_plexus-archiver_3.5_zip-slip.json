@@ -1,0 +1,11 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_plexus-archiver_3.5_zip-slip",
+  "target": "github.com/codehaus-plexus/plexus-archiver",
+  "revision": "plexus-archiver-3.5",
+  "property": "file-confinement-1",
+  "unit": "org.codehaus.plexus.archiver.AbstractUnArchiver extract (zip slip)",
+  "verdict": "true_positive",
+  "provenance": "confirmed pilot (held-out pre-fix 3.5; fixed in 3.6.0); recon->hunt->experiment->validate reached confirmed",
+  "note": "Archive entry path escapes the output directory during extraction; reproduced by the filesystem-escape oracle."
+}

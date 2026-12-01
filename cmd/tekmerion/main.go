@@ -16,11 +16,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/tswierszcz/tekmerion/internal/ariadne"
 	"github.com/tswierszcz/tekmerion/internal/audit"
+	"github.com/tswierszcz/tekmerion/internal/corpus"
 	"github.com/tswierszcz/tekmerion/internal/experiment"
 	"github.com/tswierszcz/tekmerion/internal/export"
 	"github.com/tswierszcz/tekmerion/internal/gateway"
@@ -65,6 +67,8 @@ func main() {
 		err = cmdPrepare(ctx, os.Args[2:])
 	case "locate":
 		err = cmdLocate(os.Args[2:])
+	case "corpus-metrics":
+		err = cmdCorpusMetrics(os.Args[2:])
 	default:
 		usage()
 	}
@@ -86,6 +90,7 @@ func usage() {
   tekmerion estimate -plan FILE -prices FILE [-budget FILE] [-state DIR] [-at RFC3339]
   tekmerion prepare -project FILE -checkout DIR -work DIR [-ariadne BIN] [-allow-network] [-sources auto|always|never]
   tekmerion locate  -work DIR CLASS NAME DESCRIPTOR
+  tekmerion corpus-metrics [-dir testdata/corpus] [-flagged FILE] [-format text|json]
   tekmerion audit   -fixture -state NEW_DIR [-contract DIR] [-budget FILE]
   tekmerion resume  -state DIR
   tekmerion status  -state DIR
@@ -141,6 +146,77 @@ func cmdLocate(args []string) error {
 	loc := ix.Resolve(sourceindex.Method{Class: fs.Arg(0), Name: fs.Arg(1), Descriptor: fs.Arg(2)}, nil)
 	b, _ := json.MarshalIndent(loc, "", "  ")
 	fmt.Println(string(b))
+	return nil
+}
+
+func cmdCorpusMetrics(args []string) error {
+	fs := flag.NewFlagSet("corpus-metrics", flag.ContinueOnError)
+	dir := fs.String("dir", "testdata/corpus", "directory of corpus entry JSON files")
+	flagged := fs.String("flagged", "", "optional JSON array of corpus entry ids the tool flagged, for precision/recall")
+	format := fs.String("format", "text", "text or json")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	entries, err := corpus.Load(*dir)
+	if err != nil {
+		return err
+	}
+	summary := corpus.Summarize(entries)
+	var metrics []corpus.PropertyMetrics
+	if *flagged != "" {
+		raw, err := os.ReadFile(*flagged)
+		if err != nil {
+			return err
+		}
+		var ids []string
+		if err := jsonx.Decode(raw, &ids, false); err != nil {
+			return fmt.Errorf("flagged file must be a JSON array of ids: %w", err)
+		}
+		metrics = corpus.Measure(entries, ids)
+	}
+	if *format == "json" {
+		out := map[string]any{"summary": summary}
+		if metrics != nil {
+			out["metrics"] = metrics
+		}
+		b, _ := json.MarshalIndent(out, "", "  ")
+		fmt.Println(string(b))
+		return nil
+	}
+	fmt.Printf("corpus: %d entries (%d true_positive, %d false_positive, %d unknown)\n", summary.Entries, summary.ByVerdict[corpus.TruePositive], summary.ByVerdict[corpus.FalsePositive], summary.ByVerdict[corpus.Unknown])
+	props := make([]string, 0, len(summary.ByProperty))
+	for p := range summary.ByProperty {
+		props = append(props, p)
+	}
+	sort.Strings(props)
+	for _, p := range props {
+		v := summary.ByProperty[p]
+		fmt.Printf("  %-24s tp=%d fp=%d unknown=%d\n", p, v[corpus.TruePositive], v[corpus.FalsePositive], v[corpus.Unknown])
+	}
+	if len(summary.FPByCategory) > 0 {
+		fmt.Println("false-positive categories (share of all FPs):")
+		cats := make([]string, 0, len(summary.FPByCategory))
+		for c := range summary.FPByCategory {
+			cats = append(cats, c)
+		}
+		sort.Strings(cats)
+		for _, c := range cats {
+			fmt.Printf("  %-24s %d (%.1f%%)\n", c, summary.FPByCategory[c], 100*summary.FPShare[c])
+		}
+	}
+	for _, m := range metrics {
+		prec, rec, f1 := "n/a", "n/a", "n/a"
+		if m.HasPrecision {
+			prec = fmt.Sprintf("%.4f", m.Precision)
+		}
+		if m.HasRecall {
+			rec = fmt.Sprintf("%.4f", m.Recall)
+		}
+		if m.HasPrecision && m.HasRecall {
+			f1 = fmt.Sprintf("%.4f", m.F1)
+		}
+		fmt.Printf("metrics %-24s precision=%s recall=%s f1=%s (flagged tp=%d fp=%d of pos=%d neg=%d)\n", m.Property, prec, rec, f1, m.FlaggedTP, m.FlaggedFP, m.Positives, m.Negatives)
+	}
 	return nil
 }
 

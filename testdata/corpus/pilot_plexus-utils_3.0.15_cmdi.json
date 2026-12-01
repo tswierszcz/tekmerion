@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_plexus-utils_3.0.15_cmdi",
+  "target": "github.com/codehaus-plexus/plexus-utils",
+  "revision": "plexus-utils-3.0.15",
+  "property": "command-execution-1",
+  "unit": "org.codehaus.plexus.util.cli.Commandline execute (quote handling)",
+  "verdict": "true_positive",
+  "cve": "CVE-2017-1000487",
+  "provenance": "confirmed pilot (held-out pre-fix 3.0.15; fixed in 3.0.16); recon16->hunt->experiment->validate reached confirmed (PR #34)",
+  "note": "Double-quote handling in Commandline splices a shell metacharacter into the executed command; reproduced by the filesystem-escape oracle via an injected marker write."
+}
