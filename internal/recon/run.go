@@ -12,6 +12,7 @@ import (
 	"github.com/tswierszcz/tekmerion/internal/gateway"
 	"github.com/tswierszcz/tekmerion/internal/jsonx"
 	"github.com/tswierszcz/tekmerion/internal/llm"
+	"github.com/tswierszcz/tekmerion/internal/llm/envelope"
 	"github.com/tswierszcz/tekmerion/internal/prepare"
 	"github.com/tswierszcz/tekmerion/internal/pricing"
 	"github.com/tswierszcz/tekmerion/internal/state"
@@ -161,7 +162,8 @@ func Start(ctx context.Context, options Options) error {
 		if err != nil {
 			return err
 		}
-		request := llm.Request{Role: "recon", Model: config.Model, Provider: config.Provider, ExpectedModel: config.ExpectedModel, ExpectedProvider: config.ExpectedProvider, PromptRevision: PromptRevision, Messages: []llm.Message{{Role: "system", Content: prompt}, {Role: "user", Content: string(contextRaw)}}, InputTokenBound: config.InputTokenBound, MaxOutputTokens: config.MaxOutputTokens, ReasoningMaxTokens: config.ReasoningMaxTokens, ReasoningEffort: config.ReasoningEffort, JSONOutput: true}
+		userContent := envelope.WrapVerbatim(envelope.Nonce(), "recon-context", string(contextRaw))
+		request := llm.Request{Role: "recon", Model: config.Model, Provider: config.Provider, ExpectedModel: config.ExpectedModel, ExpectedProvider: config.ExpectedProvider, PromptRevision: PromptRevision, Messages: []llm.Message{{Role: "system", Content: prompt}, {Role: "user", Content: userContent}}, InputTokenBound: config.InputTokenBound, MaxOutputTokens: config.MaxOutputTokens, ReasoningMaxTokens: config.ReasoningMaxTokens, ReasoningEffort: config.ReasoningEffort, JSONOutput: true}
 		task := gateway.Task{Schema: gateway.TaskSchema, Request: request, PricingSHA: priceSHA, MaxAttempts: config.MaxAttempts, TimeoutSeconds: config.TimeoutSeconds}
 		raw, err := json.Marshal(task)
 		if err != nil {

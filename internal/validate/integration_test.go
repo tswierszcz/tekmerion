@@ -3,6 +3,7 @@ package validate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/tswierszcz/tekmerion/internal/experiment"
 	"github.com/tswierszcz/tekmerion/internal/llm"
+	"github.com/tswierszcz/tekmerion/internal/llm/envelope"
 	"github.com/tswierszcz/tekmerion/internal/recon"
 	"github.com/tswierszcz/tekmerion/internal/sandbox"
 	"github.com/tswierszcz/tekmerion/internal/state"
@@ -23,7 +25,11 @@ type supportingModel struct{ calls int }
 func (p *supportingModel) Complete(_ context.Context, r llm.Request) (*llm.Result, error) {
 	p.calls++
 	var c Context
-	if err := json.Unmarshal([]byte(r.Messages[1].Content), &c); err != nil {
+	inner, ok := envelope.Unwrap(r.Messages[1].Content)
+	if !ok {
+		return nil, errors.New("validate user message is not enveloped")
+	}
+	if err := json.Unmarshal([]byte(inner), &c); err != nil {
 		return nil, err
 	}
 	raw, _ := json.Marshal(verdict(c, "supported"))

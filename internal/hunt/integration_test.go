@@ -15,6 +15,7 @@ import (
 	"github.com/tswierszcz/tekmerion/internal/ariadne"
 	"github.com/tswierszcz/tekmerion/internal/gateway"
 	"github.com/tswierszcz/tekmerion/internal/llm"
+	"github.com/tswierszcz/tekmerion/internal/llm/envelope"
 	"github.com/tswierszcz/tekmerion/internal/manifest"
 	"github.com/tswierszcz/tekmerion/internal/prepare"
 	"github.com/tswierszcz/tekmerion/internal/recon"
@@ -31,7 +32,11 @@ type localModel struct {
 func (p *localModel) Complete(_ context.Context, r llm.Request) (*llm.Result, error) {
 	p.calls++
 	var c Context
-	if err := json.Unmarshal([]byte(r.Messages[1].Content), &c); err != nil {
+	inner, ok := envelope.Unwrap(r.Messages[1].Content)
+	if !ok {
+		return nil, errors.New("hunt user message is not enveloped")
+	}
+	if err := json.Unmarshal([]byte(inner), &c); err != nil {
 		return nil, err
 	}
 	o := Output{Schema: ResultSchema, InputIdentity: c.Identity, Conclusion: "no_candidate", Reason: "Synthetic test review of supplied source; no security conclusion", Checks: []Check{{Invariant: "File confinement", Method: "source-review", Observation: "Synthetic source-review fixture; authority and runtime remain unexamined", Citations: []recon.Citation{*c.Entry.Source}}}, Candidates: []Candidate{}, Gaps: c.Gaps}

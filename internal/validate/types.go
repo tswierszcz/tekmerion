@@ -22,7 +22,7 @@ const (
 	ContextSchema  = "tekmerion-validate-context-1"
 	ResultSchema   = "tekmerion-validate-result-1"
 	DecisionSchema = "tekmerion-decision-1"
-	PromptRevision = "validate-4"
+	PromptRevision = "validate-5"
 	Rules          = "tekmerion-decision-rules-3"
 )
 
