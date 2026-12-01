@@ -51,7 +51,7 @@ type node struct {
 
 // Build queries frozen graph facts through the strict adapter and saves every
 // exchanged document. Only selected, hash-verified excerpts enter model context.
-func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ariadne.Querier, limits Limits) (*Inventory, error) {
+func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ariadne.Querier, limits Limits, callees bool) (*Inventory, error) {
 	if err := limits.Validate(); err != nil {
 		return nil, err
 	}
@@ -74,7 +74,7 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 	} else {
 		c.Gaps = append(c.Gaps, "user threat model is unspecified; no attacker authority is established")
 	}
-	a := querier{ctx: ctx, s: s, q: q, c: &c}
+	a := querier{ctx: ctx, s: s, q: q, c: &c, callees: callees}
 	records := map[string][]json.RawMessage{}
 	roots, err := a.discover("entries", "entries", nil, inventoryRecords, inventoryPages)
 	if err != nil {
@@ -321,7 +321,10 @@ func (a querier) addWitnesses(inventory, selected []Entry, effect, sources map[s
 	for _, e := range selected {
 		chosen[e.ID] = true
 	}
-	type pick struct{ source, effect [][]string }
+	type pick struct {
+		source, effect [][]string
+		callees        []string
+	}
 	picks := map[int]pick{}
 	ids := map[string]bool{}
 	for i, e := range inventory {
@@ -329,11 +332,30 @@ func (a querier) addWitnesses(inventory, selected []Entry, effect, sources map[s
 			continue
 		}
 		s, f := witnessPaths(e.RootNodes, effect, sources)
-		picks[i] = pick{s, f}
+		// Bounded callee closure from each root method brings cross-class
+		// argument-assembly and sanitizer helpers into the witness. Opt-in
+		// (-callees): it issues extra Ariadne queries, so the default Recon
+		// stays query-minimal and deterministic.
+		var callees []string
+		if a.callees {
+			seen := map[string]bool{}
+			for _, root := range e.RootNodes {
+				for _, id := range a.calleeClosure(root, calleeMaxDepth, calleeMaxNodes) {
+					if !seen[id] {
+						seen[id] = true
+						callees = append(callees, id)
+					}
+				}
+			}
+		}
+		picks[i] = pick{source: s, effect: f, callees: callees}
 		for _, p := range append(s, f...) {
 			for _, id := range p {
 				ids[id] = true
 			}
+		}
+		for _, id := range callees {
+			ids[id] = true
 		}
 	}
 	if len(ids) == 0 {
@@ -376,7 +398,24 @@ func (a querier) addWitnesses(inventory, selected []Entry, effect, sources map[s
 		return out
 	}
 	for i, p := range picks {
-		inventory[i].Witness = append(resolve(WitnessSource, p.source), resolve(WitnessEffect, p.effect)...)
+		w := append(resolve(WitnessSource, p.source), resolve(WitnessEffect, p.effect)...)
+		// The callee closure is one path of resolved cross-class methods.
+		cw := WitnessPath{Kind: WitnessCallee, Methods: []WitnessMethod{}}
+		for _, id := range p.callees {
+			if m, ok := methods[id]; ok {
+				cw.Methods = append(cw.Methods, m)
+			} else {
+				cw.Unresolved++
+			}
+		}
+		if len(cw.Methods) > 0 || cw.Unresolved > 0 {
+			unresolved = unresolved || cw.Unresolved > 0
+			w = append(w, cw)
+		}
+		inventory[i].Witness = w
+	}
+	if a.callees && len(picks) > 0 {
+		a.c.Gaps = append(a.c.Gaps, fmt.Sprintf("unit witness paths include a bounded callee closure from the entry (Ariadne callees, at most %d methods, %d hops): the cross-class helpers the entry calls, graph callees only, not evidence that data flows through them or that they run", calleeMaxNodes, calleeMaxDepth))
 	}
 	if unresolved {
 		a.c.Gaps = append(a.c.Gaps, "some witness path nodes have no method record; they are left out of unit witness paths")

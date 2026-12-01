@@ -25,6 +25,12 @@ const (
 	reachabilityBatch = 256
 	// reachabilityEntries bounds the entries reported per target.
 	reachabilityEntries = 1000
+	// calleeMaxDepth / calleeMaxNodes bound the per-entry callee closure that
+	// brings cross-class argument-assembly and sanitizer helpers into the
+	// witness. Two hops reach a sink's quoting/containment helper in a sibling
+	// class without pulling in the whole graph.
+	calleeMaxDepth = 2
+	calleeMaxNodes = 16
 )
 
 // CallSet names JDK or library calls by declared class prefix and method
@@ -62,10 +68,11 @@ func researchScope(raw json.RawMessage) (ResearchScope, error) {
 // querier runs bounded Ariadne queries and records each exchange as Recon
 // evidence.
 type querier struct {
-	ctx context.Context
-	s   *state.Store
-	q   ariadne.Querier
-	c   *Context
+	ctx     context.Context
+	s       *state.Store
+	q       ariadne.Querier
+	c       *Context
+	callees bool
 }
 
 // ask sends one request and returns the raw bundle-validated response.
@@ -163,6 +170,55 @@ func (a querier) discover(op, label string, filters map[string]any, records, pag
 		}
 	}
 	return out, nil
+}
+
+// calleeClosure returns a bounded breadth-first set of the node ids the given
+// root method statically calls (Ariadne `callees` edges), excluding the root.
+// It bounds both depth and total nodes so the closure stays small, and reaches
+// the cross-class helpers (argument assembly, quoting, containment) that sit one
+// or two calls beyond the entry. A query error is not fatal: it records a gap
+// and returns what was gathered, so a callees hiccup never fails Recon.
+func (a querier) calleeClosure(root string, maxDepth, maxNodes int) []string {
+	seen := map[string]bool{root: true}
+	out := []string{}
+	frontier := []string{root}
+	n := 0
+	for depth := 0; depth < maxDepth && len(frontier) > 0 && len(out) < maxNodes; depth++ {
+		next := []string{}
+		for _, node := range frontier {
+			if len(out) >= maxNodes {
+				break
+			}
+			n++
+			raw, err := a.ask(map[string]any{"request_id": fmt.Sprintf("recon-callees-%d", n), "operation": "callees", "node_id": node, "limits": map[string]int{"max_records": 64}, "cursor": nil})
+			if err != nil {
+				a.c.Gaps = append(a.c.Gaps, "callee-closure discovery stopped early: "+err.Error())
+				return out
+			}
+			var resp struct {
+				Records []struct {
+					To string `json:"to"`
+				} `json:"records"`
+			}
+			if err := jsonx.Decode(raw, &resp, true); err != nil {
+				a.c.Gaps = append(a.c.Gaps, "callee-closure response was unreadable")
+				return out
+			}
+			for _, e := range resp.Records {
+				if e.To == "" || seen[e.To] {
+					continue
+				}
+				seen[e.To] = true
+				out = append(out, e.To)
+				next = append(next, e.To)
+				if len(out) >= maxNodes {
+					break
+				}
+			}
+		}
+		frontier = next
+	}
+	return out
 }
 
 // rootPaths maps each API root node that statically reaches a call in sets to

@@ -83,6 +83,12 @@ type WitnessMethod struct {
 const (
 	WitnessEffect = "filesystem-effect"
 	WitnessSource = "lower-trust-source"
+	// WitnessCallee holds a bounded closure of the methods the entry statically
+	// calls (Ariadne callees, breadth-first to a small depth). It brings
+	// cross-class helpers that assemble or sanitize the arguments — the quoting,
+	// escaping or containment logic that often lives in a different class than
+	// the sink — into Hunt's context. It is graph callees, not data flow.
+	WitnessCallee = "callee-closure"
 )
 
 type QueryEvidence struct {

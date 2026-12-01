@@ -658,6 +658,7 @@ func cmdRecon(ctx context.Context, args []string) error {
 	binary := fs.String("ariadne", "", "Ariadne query binary")
 	dir := fs.String("state", "", "new Recon state directory")
 	offline := fs.Bool("offline", false, "deterministic inventory baseline; no model calls")
+	callees := fs.Bool("callees", false, "add a bounded Ariadne callee closure per entry to the unit witness (cross-class helpers); extra graph queries")
 	replay := fs.String("replay", "", "saved Recon response JSON to validate locally")
 	model := fs.String("model", "", "tekmerion-recon-model-1 config; explicitly sends source context")
 	prices := fs.String("prices", "", "normalized model pricing snapshot")
@@ -672,7 +673,7 @@ func cmdRecon(ctx context.Context, args []string) error {
 	if *work == "" || *binary == "" || *dir == "" || fs.NArg() != 0 {
 		return fmt.Errorf("recon requires -work, -ariadne and new -state directory")
 	}
-	options := recon.Options{Work: *work, State: *dir, Limits: limits, Offline: *offline, Querier: &ariadne.CLI{Binary: *binary, Bundle: filepath.Join(*work, "bundle"), Evidence: ariadne.Recorder{Root: filepath.Join(*dir, "ariadne-invocations")}}}
+	options := recon.Options{Work: *work, State: *dir, Limits: limits, Offline: *offline, CalleeContext: *callees, Querier: &ariadne.CLI{Binary: *binary, Bundle: filepath.Join(*work, "bundle"), Evidence: ariadne.Recorder{Root: filepath.Join(*dir, "ariadne-invocations")}}}
 	if *replay != "" {
 		raw, err := os.ReadFile(*replay)
 		if err != nil {

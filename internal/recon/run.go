@@ -43,14 +43,15 @@ type Config struct {
 	AllowSourceContext bool   `json:"allow_source_context"`
 }
 type Options struct {
-	Work, State string
-	Limits      Limits
-	Offline     bool
-	Replay      []byte
-	Model       *Config
-	Prices      []byte
-	Budget      *state.BudgetConfig
-	Querier     ariadne.Querier
+	Work, State   string
+	Limits        Limits
+	Offline       bool
+	CalleeContext bool
+	Replay        []byte
+	Model         *Config
+	Prices        []byte
+	Budget        *state.BudgetConfig
+	Querier       ariadne.Querier
 }
 
 // Start snapshots verified preparation, bounded discovery and model input. It
@@ -103,7 +104,7 @@ func Start(ctx context.Context, options Options) error {
 		return err
 	}
 	defer s.Close()
-	inventory, err := Build(ctx, s, v, options.Querier, options.Limits)
+	inventory, err := Build(ctx, s, v, options.Querier, options.Limits, options.CalleeContext)
 	if err != nil {
 		return err
 	}

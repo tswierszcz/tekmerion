@@ -49,6 +49,7 @@ func (d *discovery) Query(_ context.Context, raw []byte) (*ariadne.Result, error
 			ID       string `json:"id"`
 			MethodID string `json:"method_id"`
 		} `json:"targets"`
+		NodeID string  `json:"node_id"`
 		Cursor *string `json:"cursor"`
 	}
 	if err := jsonx.Decode(raw, &request, true); err != nil {
@@ -108,6 +109,14 @@ func (d *discovery) Query(_ context.Context, raw []byte) (*ariadne.Result, error
 			for i := range d.source {
 				records = append(records, map[string]any{"declared_class": "java.util.zip.ZipEntry", "declared_name": "getName", "site": map[string]any{"caller_node_id": fmt.Sprintf("src-%d", i)}})
 			}
+		}
+	case "callees":
+		// One hop: an entry node (node-N) calls two cross-class helpers; the
+		// helpers themselves call nothing, so the BFS closure is bounded.
+		if strings.HasPrefix(request.NodeID, "node-") {
+			records = append(records,
+				map[string]any{"record_type": "edge", "from": request.NodeID, "to": "callee-shell"},
+				map[string]any{"record_type": "edge", "from": request.NodeID, "to": "callee-quote"})
 		}
 	case "reachability":
 		results := []any{}
@@ -804,4 +813,61 @@ func fcProp(t *testing.T) Property {
 		t.Fatal(err)
 	}
 	return p
+}
+
+func TestCalleeContextGapWithFlag(t *testing.T) {
+	work, q := fixture(t)
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := Start(context.Background(), Options{Work: work, State: dir, Limits: DefaultLimits(), Offline: true, CalleeContext: true, Querier: q}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, c := load(t, dir)
+	gap := false
+	for _, g := range c.Gaps {
+		if strings.Contains(g, "callee closure") {
+			gap = true
+		}
+	}
+	if !gap {
+		t.Error("callee-closure gap not recorded when -callees is set")
+	}
+}
+
+func TestCalleeContextOffByDefault(t *testing.T) {
+	work, q := fixture(t)
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := Start(context.Background(), Options{Work: work, State: dir, Limits: DefaultLimits(), Offline: true, Querier: q}); err != nil {
+		t.Fatal(err)
+	}
+	_, snap, _, c := load(t, dir)
+	for _, g := range c.Gaps {
+		if strings.Contains(g, "callee closure") {
+			t.Fatal("callee-closure gap recorded without -callees")
+		}
+	}
+	for _, u := range snap.Coverage {
+		raw, err := s2get(t, dir, u.PayloadSHA)
+		if err != nil || raw == nil {
+			continue
+		}
+		var p UnitPayload
+		if jsonx.Decode(raw, &p, false) != nil {
+			continue
+		}
+		for _, w := range p.Entry.Witness {
+			if w.Kind == WitnessCallee {
+				t.Fatal("callee witness attached without -callees")
+			}
+		}
+	}
+}
+
+func s2get(t *testing.T, dir, sha string) ([]byte, error) {
+	t.Helper()
+	s, err := state.Open(context.Background(), dir)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	return s.Get(context.Background(), sha)
 }
