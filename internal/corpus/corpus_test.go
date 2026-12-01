@@ -11,15 +11,21 @@ func TestLoadSeedCorpus(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(entries) < 3 {
-		t.Fatalf("expected the three seed pilots, got %d", len(entries))
+		t.Fatalf("expected at least the three seed pilots, got %d", len(entries))
 	}
+	tp := 0
 	for _, e := range entries {
 		if err := e.Validate(); err != nil {
 			t.Errorf("seed entry %q invalid: %v", e.ID, err)
 		}
-		if e.Verdict != TruePositive {
-			t.Errorf("seed entry %q should be a confirmed true positive", e.ID)
+		if e.Verdict == TruePositive {
+			tp++
 		}
+	}
+	// The three confirmed held-out pilots are true positives; later entries add
+	// false positives and unknowns from the pilots' other SAST hits.
+	if tp < 3 {
+		t.Fatalf("expected at least 3 confirmed true positives, got %d", tp)
 	}
 }
 
