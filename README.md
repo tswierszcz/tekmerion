@@ -23,6 +23,8 @@ The [Ariadne integration contract](docs/ARIADNE_CONTRACT.md) documents the proto
 
 The [Recon → Hunt → Validate implementation plan](docs/RESEARCH_HARNESS_IMPLEMENTATION_PLAN.md) defines the next increments, adapting selected Cloudflare security-audit practices to Tekmerion and Ariadne.
 
+The [OWASP coverage plan](docs/OWASP_COVERAGE_PLAN.md) maps OWASP Top 10 classes to JVM property families, defines the pluggable experiment oracles each one needs, and adopts selected practices (SAST unit selection, a sanitizer cut, a labelled corpus, prompt-injection hardening) from the MIT-licensed RAPTOR project. It is plan only.
+
 The bounded model gateway uses [OpenRouter](https://openrouter.ai), with explicit models/providers for Recon, Hunt and Validate. Offline cost estimates, durable reservations and spending reconciliation are implemented. Prepared-source Recon, bounded Hunt and static triage are implemented below. Checked-in runtime experiments are implemented below. Independent validation and the final report export are implemented below. Generated harnesses, the real-library pilot, catalogue refresh and bounded calibration remain planned.
 
 Planned research inputs include a supplied JVM binary, pinned source and an optional CVE evidence package. Runs can confirm a known issue and search for distinct variants under separate budgets. Final exports are Markdown/JSON reports with linked evidence and reproducers; the [harness plan](docs/RESEARCH_HARNESS_IMPLEMENTATION_PLAN.md) defines the input and report contracts.
