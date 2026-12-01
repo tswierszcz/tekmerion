@@ -1,0 +1,11 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_plexus-archiver_3.5_ziparchiver-adddir",
+  "target": "github.com/codehaus-plexus/plexus-archiver",
+  "revision": "plexus-archiver-3.5",
+  "property": "file-confinement-1",
+  "unit": "org.codehaus.plexus.archiver.zip.AbstractZipArchiver addDirectory (new File(baseDir, dir))",
+  "verdict": "unknown",
+  "provenance": "semgrep file-confinement rule hit at AbstractZipArchiver.java:454; archiving-side path build, not adjudicated",
+  "note": "Builds a directory File from baseDir and a local directory name while assembling an archive; not the untrusted-entry unpack boundary. Recorded as unknown pending review."
+}

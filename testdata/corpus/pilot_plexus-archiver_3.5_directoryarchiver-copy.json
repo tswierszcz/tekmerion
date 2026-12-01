@@ -1,0 +1,11 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_plexus-archiver_3.5_directoryarchiver-copy",
+  "target": "github.com/codehaus-plexus/plexus-archiver",
+  "revision": "plexus-archiver-3.5",
+  "property": "file-confinement-1",
+  "unit": "org.codehaus.plexus.archiver.dir.DirectoryArchiver execute/copyFile (destDir + entry name)",
+  "verdict": "unknown",
+  "provenance": "semgrep file-confinement rule hit at DirectoryArchiver.java:94; a Recon-planned unit that the manual plexus-archiver pilot left needs_validation",
+  "note": "Writes/symlinks to destDir + a copy path; a genuine candidate, not adjudicated here. Recorded as unknown so it is excluded from precision/recall until reviewed."
+}

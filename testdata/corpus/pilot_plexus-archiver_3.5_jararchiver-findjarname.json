@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_plexus-archiver_3.5_jararchiver-findjarname",
+  "target": "github.com/codehaus-plexus/plexus-archiver",
+  "revision": "plexus-archiver-3.5",
+  "property": "file-confinement-1",
+  "unit": "org.codehaus.plexus.archiver.jar.JarArchiver findJarName (new File over-match)",
+  "verdict": "false_positive",
+  "fp_category": "no_security_effect",
+  "provenance": "semgrep file-confinement rule (java-path-traversal) hit at JarArchiver.java:708, hand-reviewed",
+  "note": "new File(fileName).getName() computes a jar name string; there is no filesystem write or escape here. The rule's new File(...) sink over-matched a non-write use, so it is not a file-confinement defect."
+}
