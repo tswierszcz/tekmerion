@@ -1,0 +1,34 @@
+Third-party detection rules — provenance and vendoring policy (OW-2)
+====================================================================
+
+Tekmerion's SAST unit selector (internal/sast) consumes SARIF produced by
+third-party static analysers and maps each finding's rule id to a catalogue
+property via `sast_rules` in internal/recon/catalogue.json. The mapping is a
+curated allow-list that grows one property family at a time.
+
+Rule ids currently mapped
+--------------------------
+CodeQL (github/codeql, MIT; standard query ids):
+  java/zipslip                 -> file-confinement
+  java/path-injection          -> file-confinement
+  java/command-line-injection  -> command-execution
+
+RAPTOR (github.com/gadievron/raptor, MIT; Semgrep rule ids):
+  raptor.java.path-traversal   -> file-confinement
+
+Vendoring policy
+----------------
+Only rule *files* that Tekmerion itself runs are vendored into this directory,
+and only once a pilot actually runs them. Each vendored file keeps its upstream
+header verbatim and is listed below with its source repository and commit.
+Mapping a rule id above does not require vendoring the rule file: the selector
+needs only the id. CodeQL's standard queries ship with the CodeQL CLI and are
+not copied here.
+
+Vendored files
+--------------
+(none yet)
+
+When a file is added, record it here as:
+  <path>  <upstream repo>@<commit>  <licence>
+and confirm the upstream licence header is retained in the file.

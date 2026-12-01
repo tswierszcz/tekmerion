@@ -14,6 +14,7 @@
       "owasp": "A01",
       "oracle": "filesystem-escape",
       "evidence_class": "observable",
+      "sast_rules": ["java/zipslip", "java/path-injection", "raptor.java.path-traversal"],
       "mechanism_keys": [
         "missing-containment",
         "path-prefix-check",
@@ -100,6 +101,7 @@
       "owasp": "A05",
       "oracle": "filesystem-escape",
       "evidence_class": "observable",
+      "sast_rules": ["java/command-line-injection"],
       "mechanism_keys": [
         "unsanitized-argument",
         "shell-metacharacter",
