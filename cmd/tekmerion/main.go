@@ -84,7 +84,7 @@ func usage() {
   tekmerion export -verify DIR
   tekmerion validate -experiment EXPERIMENT_STATE (-print-context | -state NEW_DIR (-offline | -replay FILE | -model FILE -prices FILE -budget FILE))
   tekmerion experiment -hunt HUNT_STATE -work DIR -spec FILE -candidate ID -state NEW_DIR
-  tekmerion hunt -recon RECON_STATE -work DIR -ariadne BIN -state NEW_DIR (-offline | -replay FILE | -model FILE -prices FILE -budget FILE)
+  tekmerion hunt -recon RECON_STATE -work DIR -ariadne BIN -state NEW_DIR [-sast SARIF | -unit ID ...] (-offline | -replay FILE | -model FILE -prices FILE -budget FILE)
   tekmerion recon -work DIR -ariadne BIN -state NEW_DIR (-offline | -replay FILE | -model FILE -prices FILE -budget FILE)
   tekmerion infer -request FILE -prices FILE -budget FILE -state NEW_DIR [-attempts N] [-timeout-seconds N]
   tekmerion estimate -plan FILE -prices FILE [-budget FILE] [-state DIR] [-at RFC3339]
@@ -692,6 +692,7 @@ func cmdHunt(ctx context.Context, args []string) error {
 	prices := fs.String("prices", "", "normalized model pricing snapshot")
 	budget := fs.String("budget", "", "explicit budget for this derived Hunt run")
 	maxUnits := fs.Int("max-units", 8, "maximum planned units in this wave (1..64)")
+	sarif := fs.String("sast", "", "SARIF 2.1.0 file; plans the units whose source a mapped sink hits (shape A)")
 	var units multiFlag
 	fs.Var(&units, "unit", "planned Recon unit ID to Hunt (repeatable); other planned units are deferred")
 	if err := fs.Parse(args); err != nil {
@@ -701,6 +702,13 @@ func cmdHunt(ctx context.Context, args []string) error {
 		return fmt.Errorf("hunt requires -recon, -work, -ariadne and new -state")
 	}
 	o := hunt.Options{Recon: *parent, Work: *work, State: *dir, Binary: *binary, MaxUnits: *maxUnits, Units: units, Offline: *offline}
+	if *sarif != "" {
+		raw, err := os.ReadFile(*sarif)
+		if err != nil {
+			return err
+		}
+		o.SAST = raw
+	}
 	if *replay != "" {
 		raw, err := os.ReadFile(*replay)
 		if err != nil {
