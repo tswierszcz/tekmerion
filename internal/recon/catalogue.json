@@ -15,6 +15,14 @@
       "oracle": "filesystem-escape",
       "evidence_class": "observable",
       "sast_rules": ["java/zipslip", "java/path-injection", "raptor.java.path-traversal"],
+      "exemplars": [
+        {
+          "cve": "CVE-2018-1002200",
+          "sink": "java.nio.file.Files / FileOutputStream during archive extraction",
+          "mechanism": "missing-containment",
+          "note": "An archive entry name containing ../ is resolved against the output directory with no containment check, so extraction writes outside it (zip slip)."
+        }
+      ],
       "mechanism_keys": [
         "missing-containment",
         "path-prefix-check",
@@ -102,6 +110,14 @@
       "oracle": "filesystem-escape",
       "evidence_class": "observable",
       "sast_rules": ["java/command-line-injection"],
+      "exemplars": [
+        {
+          "cve": "CVE-2017-1000487",
+          "sink": "java.lang.Runtime.exec via org.codehaus.plexus.util.cli.Commandline",
+          "mechanism": "shell-metacharacter",
+          "note": "Quote handling returns an argument verbatim when it both starts and ends with the shell quote char, so a crafted argument closes quoting and splices a shell metacharacter into the executed command."
+        }
+      ],
       "mechanism_keys": [
         "unsanitized-argument",
         "shell-metacharacter",
