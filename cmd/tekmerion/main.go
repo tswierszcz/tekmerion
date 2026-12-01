@@ -29,6 +29,7 @@ import (
 	"github.com/tswierszcz/tekmerion/internal/hunt"
 	"github.com/tswierszcz/tekmerion/internal/jsonx"
 	"github.com/tswierszcz/tekmerion/internal/llm"
+	"github.com/tswierszcz/tekmerion/internal/llm/scorecard"
 	"github.com/tswierszcz/tekmerion/internal/manifest"
 	"github.com/tswierszcz/tekmerion/internal/openrouter"
 	"github.com/tswierszcz/tekmerion/internal/prepare"
@@ -69,6 +70,8 @@ func main() {
 		err = cmdLocate(os.Args[2:])
 	case "corpus-metrics":
 		err = cmdCorpusMetrics(os.Args[2:])
+	case "scorecard":
+		err = cmdScorecard(os.Args[2:])
 	default:
 		usage()
 	}
@@ -91,6 +94,7 @@ func usage() {
   tekmerion prepare -project FILE -checkout DIR -work DIR [-ariadne BIN] [-allow-network] [-sources auto|always|never]
   tekmerion locate  -work DIR CLASS NAME DESCRIPTOR
   tekmerion corpus-metrics [-dir testdata/corpus] [-flagged FILE] [-format text|json]
+  tekmerion scorecard -file PATH [-format text|json]
   tekmerion audit   -fixture -state NEW_DIR [-contract DIR] [-budget FILE]
   tekmerion resume  -state DIR
   tekmerion status  -state DIR
@@ -146,6 +150,47 @@ func cmdLocate(args []string) error {
 	loc := ix.Resolve(sourceindex.Method{Class: fs.Arg(0), Name: fs.Arg(1), Descriptor: fs.Arg(2)}, nil)
 	b, _ := json.MarshalIndent(loc, "", "  ")
 	fmt.Println(string(b))
+	return nil
+}
+
+func cmdScorecard(args []string) error {
+	fs := flag.NewFlagSet("scorecard", flag.ContinueOnError)
+	file := fs.String("file", "", "scorecard JSON file (an absent file is an empty scorecard)")
+	format := fs.String("format", "text", "text or json")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *file == "" {
+		return fmt.Errorf("scorecard requires -file")
+	}
+	sc, err := scorecard.Load(*file)
+	if err != nil {
+		return err
+	}
+	p := scorecard.DefaultPolicy()
+	if *format == "json" {
+		b, _ := json.MarshalIndent(sc, "", "  ")
+		fmt.Println(string(b))
+		return nil
+	}
+	models := make([]string, 0, len(sc.Cells))
+	for m := range sc.Cells {
+		models = append(models, m)
+	}
+	sort.Strings(models)
+	fmt.Printf("scorecard %s (trust bar: miss-rate 95%% upper bound < %.0f%%, min %d obs)\n", *file, 100*p.MaxMissRate, p.MinSamples)
+	for _, m := range models {
+		for _, class := range sc.Classes(m) {
+			c := sc.Cell(m, class)
+			n := c.Correct + c.Incorrect
+			ub := scorecard.WilsonUpperBound(c.Incorrect, n, p.Z)
+			trust := "no"
+			if sc.Trusted(m, class, p) {
+				trust = "YES"
+			}
+			fmt.Printf("  %-20s %-32s correct=%d incorrect=%d miss<=%.3f trusted=%s\n", m, class, c.Correct, c.Incorrect, ub, trust)
+		}
+	}
 	return nil
 }
 

@@ -113,3 +113,28 @@ func itoa(i int) string {
 	}
 	return string(b[n:])
 }
+
+func TestChooseRouting(t *testing.T) {
+	s := New()
+	p := DefaultPolicy()
+	// No cheap model: always flagship.
+	if r := s.Choose("c", "opus", "", p, 0.05, "k"); r.Model != "opus" || r.Shadow {
+		t.Fatalf("no cheap route should be flagship: %+v", r)
+	}
+	// Cheap not yet trusted: flagship.
+	if r := s.Choose("c", "opus", "haiku", p, 0.05, "k"); r.Model != "opus" {
+		t.Fatalf("untrusted cheap should fall back to flagship: %+v", r)
+	}
+	// Earn trust for haiku on class c.
+	for !s.Trusted("haiku", "c", p) {
+		s.Observe("haiku", "c", true)
+	}
+	// With shadow rate 0, a trusted cheap model is always used.
+	if r := s.Choose("c", "opus", "haiku", p, 0, "k"); r.Model != "haiku" || r.Shadow {
+		t.Fatalf("trusted cheap with no shadow should be used: %+v", r)
+	}
+	// With shadow rate 1, every trusted call shadows on the flagship.
+	if r := s.Choose("c", "opus", "haiku", p, 1, "k"); r.Model != "opus" || !r.Shadow {
+		t.Fatalf("shadow rate 1 should run the flagship as a shadow: %+v", r)
+	}
+}

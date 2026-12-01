@@ -125,6 +125,31 @@ func Shadow(key string, rate float64) bool {
 	return float64(h.Sum64()>>11)/float64(1<<53) < rate
 }
 
+// Routing is the decision for one call: which model to send it to and whether
+// this is a shadow run (the cheaper model is trusted but the flagship runs
+// anyway to detect drift, so the caller should compare and record the outcome).
+type Routing struct {
+	Model  string
+	Shadow bool
+}
+
+// Choose picks the model for a decision class. It returns the flagship when no
+// cheap model is given or the cheap model has not earned trust for the class;
+// otherwise it returns the cheap model, except that a shadowRate fraction of
+// trusted calls still go to the flagship (Shadow=true) to catch drift.
+// shadowKey (for example model+class+request id) makes the shadow choice
+// deterministic and reproducible. This is the decision a multi-route gateway
+// consults; it changes nothing on its own.
+func (s *Scorecard) Choose(class, flagship, cheap string, p Policy, shadowRate float64, shadowKey string) Routing {
+	if cheap == "" || !s.Trusted(cheap, class, p) {
+		return Routing{Model: flagship, Shadow: false}
+	}
+	if Shadow(shadowKey, shadowRate) {
+		return Routing{Model: flagship, Shadow: true}
+	}
+	return Routing{Model: cheap, Shadow: false}
+}
+
 // Save writes the scorecard as indented JSON. Keys are emitted in sorted order
 // by json.Marshal for maps, so the file is stable across runs.
 func (s *Scorecard) Save(path string) error {
