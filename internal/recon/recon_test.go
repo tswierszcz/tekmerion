@@ -15,6 +15,7 @@ import (
 	"github.com/tswierszcz/tekmerion/internal/ariadne"
 	"github.com/tswierszcz/tekmerion/internal/jsonx"
 	"github.com/tswierszcz/tekmerion/internal/llm"
+	"github.com/tswierszcz/tekmerion/internal/llm/envelope"
 	"github.com/tswierszcz/tekmerion/internal/manifest"
 	"github.com/tswierszcz/tekmerion/internal/prepare"
 	"github.com/tswierszcz/tekmerion/internal/pricing"
@@ -442,7 +443,11 @@ type modelReplay struct {
 func (p *modelReplay) Complete(_ context.Context, request llm.Request) (*llm.Result, error) {
 	p.calls++
 	var c Context
-	if err := jsonx.Decode([]byte(request.Messages[1].Content), &c, false); err != nil {
+	inner, ok := envelope.Unwrap(request.Messages[1].Content)
+	if !ok {
+		return nil, errors.New("recon user message is not enveloped")
+	}
+	if err := jsonx.Decode([]byte(inner), &c, false); err != nil {
 		return nil, err
 	}
 	if request.Role != "recon" || request.PromptRevision != PromptRevision || !request.JSONOutput {

@@ -94,3 +94,22 @@ func TestSlotRejectsNonIdentifier(t *testing.T) {
 		t.Error("bad slot name accepted")
 	}
 }
+
+func TestWrapVerbatimPreservesBytesAndRoundTrips(t *testing.T) {
+	n := Nonce()
+	// Content with generics, markdown-ish text, control chars — all must survive
+	// verbatim so citations/anchors against the raw bytes still match.
+	content := "class A { List<String> xs; }\n// see ![x](http://e) and data:text/html;base64,AA\nString s = \"a<b\";"
+	out := WrapVerbatim(n, "recon-context", content)
+	got, ok := Unwrap(out)
+	if !ok {
+		t.Fatal("WrapVerbatim output did not unwrap")
+	}
+	if got != content {
+		t.Fatalf("content not preserved verbatim:\n want %q\n  got %q", content, got)
+	}
+	// Non-envelope input does not unwrap.
+	if _, ok := Unwrap("just text"); ok {
+		t.Fatal("plain text reported as an envelope")
+	}
+}

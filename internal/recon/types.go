@@ -16,7 +16,7 @@ import (
 const ContextSchema = "tekmerion-recon-context-1"
 const ResultSchema = "tekmerion-recon-result-1"
 const RunSchema = "tekmerion-recon-run-1"
-const PromptRevision = "recon-1"
+const PromptRevision = "recon-2"
 
 //go:embed catalogue.json
 var catalogue []byte

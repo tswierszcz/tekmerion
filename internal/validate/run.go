@@ -14,6 +14,7 @@ import (
 	"github.com/tswierszcz/tekmerion/internal/hunt"
 	"github.com/tswierszcz/tekmerion/internal/jsonx"
 	"github.com/tswierszcz/tekmerion/internal/llm"
+	"github.com/tswierszcz/tekmerion/internal/llm/envelope"
 	"github.com/tswierszcz/tekmerion/internal/pricing"
 	"github.com/tswierszcz/tekmerion/internal/recon"
 	"github.com/tswierszcz/tekmerion/internal/state"
@@ -283,7 +284,7 @@ func Start(ctx context.Context, o Options) error {
 		if err != nil {
 			return err
 		}
-		t := gateway.Task{Schema: gateway.TaskSchema, Request: llm.Request{Role: "validate", Model: cfg.Model, Provider: cfg.Provider, ExpectedModel: cfg.ExpectedModel, ExpectedProvider: cfg.ExpectedProvider, PromptRevision: PromptRevision, Messages: []llm.Message{{Role: "system", Content: prompt}, {Role: "user", Content: string(b)}}, InputTokenBound: cfg.InputTokenBound, MaxOutputTokens: cfg.MaxOutputTokens, ReasoningMaxTokens: cfg.ReasoningMaxTokens, ReasoningEffort: cfg.ReasoningEffort, JSONOutput: true}, PricingSHA: prices.SHA, MaxAttempts: cfg.MaxAttempts, TimeoutSeconds: cfg.TimeoutSeconds}
+		t := gateway.Task{Schema: gateway.TaskSchema, Request: llm.Request{Role: "validate", Model: cfg.Model, Provider: cfg.Provider, ExpectedModel: cfg.ExpectedModel, ExpectedProvider: cfg.ExpectedProvider, PromptRevision: PromptRevision, Messages: []llm.Message{{Role: "system", Content: prompt}, {Role: "user", Content: envelope.WrapVerbatim(envelope.Nonce(), "validate-context", string(b))}}, InputTokenBound: cfg.InputTokenBound, MaxOutputTokens: cfg.MaxOutputTokens, ReasoningMaxTokens: cfg.ReasoningMaxTokens, ReasoningEffort: cfg.ReasoningEffort, JSONOutput: true}, PricingSHA: prices.SHA, MaxAttempts: cfg.MaxAttempts, TimeoutSeconds: cfg.TimeoutSeconds}
 		raw, _ := json.Marshal(t)
 		if _, err := gateway.Parse(raw); err != nil {
 			return err
