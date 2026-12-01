@@ -1,0 +1,319 @@
+# OWASP coverage and RAPTOR-derived practices — implementation plan
+
+Status: plan only (2026-12-01). Nothing here is implemented unless an increment says so.
+
+Tekmerion is a defensive research harness: it confirms security defects in
+open-source JVM libraries with reproducible, source-grounded evidence so that
+maintainers can fix them. This plan widens the set of vulnerability classes the
+harness can confirm, and adopts a few methods from [RAPTOR](https://github.com/gadievron/raptor)
+(MIT; reviewed at `/opt/src/raptor`, commit `fa9345d9a`) that close gaps named in
+`docs/SOLUTION_AUDIT.md`.
+
+It keeps every evidence-first rule intact: separate defect / reachability /
+reproduction / novelty axes, citations inside supplied excerpts, host-evaluated
+assertions (never the harness's own report), and independent validation. It
+continues the [Recon → Hunt → Validate plan](RESEARCH_HARNESS_IMPLEMENTATION_PLAN.md)
+and the SAST-as-unit-selector direction. Increment ids use the prefix `OW-`.
+
+This document is a roadmap of harness infrastructure. It deliberately does not
+contain exploit payloads, gadget chains, or a catalogue of vulnerable releases
+to attack; concrete pilot targets are chosen one at a time inside each
+increment, from public advisories, and recorded there.
+
+## 1. Baseline
+
+On `main` (PRs #26–#34):
+
+- Property catalogue `tekmerion-property-catalogue-2` drives Recon, Hunt,
+  experiment and export. A new property is catalogue data plus a harness — no
+  prompt, context or decision-rule change was needed for the second type.
+- Confirmed end-to-end on held-out pre-fix releases: two `file-confinement`
+  pilots and one `command-execution` pilot (about USD 0.12 per chain).
+- One experiment oracle: host-side `Observe` of `/case` and `/tmp` after the
+  worker exits ("nothing exists outside the confinement directory").
+- Sandbox: loopback-only networking, read-only system and target, resource
+  limits verified by a capability probe.
+
+Gaps that limit OWASP breadth (see `docs/SOLUTION_AUDIT.md`):
+
+| Gap | Effect |
+|---|---|
+| One oracle (filesystem listing) | Classes whose effect is a disclosure, a request, an evaluated value or an accepted forgery cannot be observed. |
+| Hand-written harnesses | Each class costs a manual harness (generated harnesses are RH-T4, still open). |
+| Recon ranks only by reachability to an effect call | Weaker discovery than taint-aware SAST. |
+| No sanitizer model | Reachable-but-guarded sinks are still paid for in Hunt. |
+| No labelled corpus | No precision/recall per property; no evidence for which change helps. |
+| Prompts only *state* that source is untrusted | Target source reaches models without structural quarantine. |
+| Hunt context mostly single-class | Helper classes (validation, encoding) are missed. |
+
+## 2. Coverage unit
+
+A **property family** is the unit of OWASP coverage: one catalogue entry plus
+the pieces below. A family is *covered* only once every piece exists and one
+held-out pilot reached `confirmed`.
+
+| Piece | Where | Notes |
+|---|---|---|
+| Boundary, invariant, mechanism keys, questions | `catalogue.json` (exists) | Versioned, original wording. |
+| Effect (sink) call set | `effect_calls` (exists) | JDK and common-library APIs. |
+| Lower-trust source hints | project `research_scope` (exists) + optional catalogue defaults (OW-0) | e.g. archive-entry or attribute getters. |
+| Known-safe calls | `sanitizers` (OW-3) | Used by the sanitizer cut; never a proof of safety. |
+| SAST rule ids | `sast_rules` (OW-2) | CodeQL/Semgrep rule id → property. |
+| Oracle | `oracle` (OW-1) | One of the oracle families in §4. |
+| Harness template | `internal/experiment/templates/<oracle>` (OW-6) | Parameterized, not free-form code. |
+| Negative control | `testdata/controls/<property>/` (OW-4) | Safe variant; must stay `held` / not `confirmed`. |
+| CVE exemplars | `exemplars` (OW-7) | Hypothesis → evidence → verdict chains, original wording. |
+
+**Evidence classes.** A family whose effect cannot be observed in a bounded
+experiment may still be catalogued, but its candidates stay at most
+`needs_validation` with a `static_only` class. They are reported separately and
+never counted as confirmed coverage.
+
+## 3. OWASP map for JVM libraries
+
+Categories follow OWASP Top 10:2025 (OW-0 pins the exact revision). CWE ids are
+the key; the OWASP label is for reporting. "Library fit" is how often the class
+is a defect in a reusable library rather than in an application. The oracle
+column points at §4.
+
+| OWASP | Property id | CWE | Oracle | Library fit | Wave |
+|---|---|---|---|---|---|
+| A05 Injection | `command-execution` ✅ | 78, 88 | O1 | high | done |
+| A01 Access control | `file-confinement` ✅ (write path) | 22, 59 | O1 | high | done |
+| A01 Access control | `file-read-confinement` | 22, 73 | O2 | high | 1 |
+| A05 / A02 | `xml-external-entity` | 611, 776 | O2, O3, O7 | high | 1 |
+| A08 Integrity | `unsafe-deserialization` | 502 | O4, O1 | high | 1 |
+| A05 Injection | `expression-injection` | 917, 94, 1336 | O4 | high | 2 |
+| A01 (SSRF) | `outbound-request` | 918, 441 | O3 | high | 2 |
+| A10 Resource | `resource-exhaustion` | 400, 1333, 674, 770 | O7 | high | 2 |
+| A05 Injection | `query-injection` | 89, 90, 643, 943 | O5 | medium | 3 |
+| A05 Injection | `markup-injection` | 79, 116 | O5 | medium | 3 |
+| A09 Logging | `log-and-header-injection` | 117, 93, 113 | O5 | medium | 3 |
+| A04 Crypto | `trust-verification` | 295, 297, 347 | O6 | medium | 3 |
+| A07 Authentication | `credential-check` | 287, 290, 208 | O6 / static | low | 4 |
+| A04 Crypto | `crypto-misuse` | 327, 328, 330, 338 | O8 (static) | medium | 4 |
+| A01 | `open-redirect` | 601 | O5 (value oracle) | low | 4 |
+| A06 Insecure design | — | — | Recon "negative space" (OW-11) | — | 4 |
+| A03 Supply chain | — | — | out of scope (SCA) — see §8 | — | — |
+
+Waves are ordered by (library fit) × (oracle reuse) ÷ (new infrastructure).
+Wave 1 needs one new oracle (O2) plus the evaluation sentinel (O4); wave 2 adds
+the loopback listener (O3) and measurement (O7); wave 3 adds in-sandbox services
+and reference parsers (O5, O6).
+
+Pilot targets are selected per increment (OW-4) from public advisories with a
+fix commit, in the same held-out pre-fix / post-fix-as-correction pattern as the
+existing pilots. They are not listed here.
+
+## 4. Oracle families
+
+An oracle is trusted host code that decides `property_violated` / `property_held`
+from observations collected after the worker exits. Harness output only
+classifies exceptions, as today. Each oracle is generic over properties and is
+chosen by the catalogue `oracle` field.
+
+| Id | Oracle | Observation | Assertion | New infrastructure |
+|---|---|---|---|---|
+| O1 | Filesystem escape (exists) | `/case`, `/tmp` listing | nothing outside the confinement dir | none |
+| O2 | Canary disclosure | promoted target output; random per-case canary files mounted read-only outside the jail | canary content never appears in output (raw / Base64 / URL-encoded) | per-case canaries; host-side search |
+| O3 | Loopback listener | a host-supervised listener in the worker's net namespace logging connections | no connection whose destination is derived from case input | small listener in the same bwrap namespace; never routes off loopback |
+| O4 | Evaluation sentinel | marker produced by a sentinel on the harness classpath | sentinel not triggered; evaluated value absent | sentinel classes shipped with the template; nonce per case |
+| O5 | Structural parse | captured output (HTML, log text, headers, query result, returned URL) | reference parser finds no injected element / line / row / host | host-side reference parsers; in-sandbox H2/SQLite canary row |
+| O6 | Forgery acceptance | API verdict on a forged artifact (loopback TLS, token, signature) | forged artifact rejected | forged-artifact generators; reuses O3 |
+| O7 | Bounded measurement | wall/CPU/peak-memory per case at sizes n, 2n, 4n | growth within the declared bound; a limit kill alone is not a violation | repeated cases; scaling decision rules (ties into the Jazzer note) |
+| O8 | Static only | none | — | evidence class `static_only`, capped at `needs_validation` |
+
+Every oracle keeps today's three-case shape: a normal input that holds, a
+candidate input, and a corrected-variant control that holds. OW-1 adds
+oracle-level tests where a deliberately weak fixture violates the assertion and
+its negative control holds.
+
+## 5. Practices adopted from RAPTOR
+
+Only methods, rules and data shapes are adopted. RAPTOR's decision layer,
+binary/fuzzing/Frida/SCA stacks and architecture are not. Provenance rules are
+in §9.
+
+| # | Practice | RAPTOR location | Tekmerion use | Increment |
+|---|---|---|---|---|
+| R1 | Java CodeQL queries + Semgrep taint rules | `engine/codeql/queries/java`, `engine/semgrep/rules/*` | SARIF producers for the SAST selector | OW-2 |
+| R2 | Sanitizer catalogue + vertex cut | `core/dataflow/known_safe_calls.py` | remove known-safe nodes from the graph, re-ask reachability; no model call | OW-3 |
+| R3 | Labelled corpus, FP categories, metrics as PR exit criteria, pivot gate | `core/dataflow/corpus/`, `corpus_metrics.py` | per-property precision/recall; each change reports its delta | OW-4 |
+| R4 | GHSA fix-commit harvesting | `core/dataflow/ghsa_harvester.py` | advisories with fix commits → (pre-fix, post-fix) pairs for pilots and controls | OW-4 |
+| R5 | Negative controls | `engine/negative_controls/*` | one safe fixture per property; must stay `held` | OW-4 |
+| R6 | Prompt envelope (nonce, datamarking, slots, markup stripping) | `core/security/prompt_envelope.py` | quarantine untrusted blocks sent to models | OW-5 |
+| R7 | Mechanical disqualifiers / consistency checks | `docs/validation.md` C, D, F | test/example code, privilege tautology, required chaining, hedging, no-impact; verdict↔evidence contradiction checks | OW-8 |
+| R8 | `dormant` / `dark` statuses | `docs/audit.md` | `dormant`: real defect not reachable from public API (reopened on graph change); `dark`: no oracle/tool can check it | OW-8 |
+| R9 | Checker synthesis with dual control (KNighter) | `docs/audit.md` | from a confirmed finding, generate a rule that must match pre-fix and must not match the fix or the control; sweep → variant units | OW-9 |
+| R10 | CWE strategies with CVE exemplars | `core/llm/cwe_strategies/strategies/*.yml` | per-property exemplars in the Hunt prompt | OW-7 |
+| R11 | Model scorecard (Wilson bound, shadow rate) | `core/llm/scorecard` | route a decision class to a cheaper model only after a Wilson-95% miss-rate bound < 5% on corpus labels; keep a 5% shadow rate | OW-10 |
+| R12 | Multi-model consensus → lower status | `core/llm/semantic_entropy.py` | optional second verifier; disagreement without mechanical evidence → `needs_validation` | OW-10 |
+| R13 | "Architectural negative space" | `docs/audit.md` open discovery | Recon questions about controls that should exist but do not (A06) | OW-11 |
+
+## 6. Increments
+
+Each is one PR (or a short stack), keeps `go test -race ./...` green, adds
+offline tests. Paid model runs happen only in pilot steps under an explicit
+budget.
+
+### OW-0 — scope pinning and catalogue schema 3
+Pin the OWASP revision and CWE ids in `internal/recon/owasp.json` (labels only).
+Catalogue `tekmerion-property-catalogue-3` adds optional `cwe`, `owasp`,
+`oracle`, `sanitizers`, `sast_rules`, `exemplars`, `default_sources`,
+`evidence_class`. Existing versions and unit identities stay unchanged (new
+fields stay out of `canonicalUnit`). Export shows CWE/OWASP labels and an OWASP
+coverage table (covered / catalogued / static-only / out of scope).
+Acceptance: identity-stability test for both existing properties; plexus-utils
+export shows `CWE-78 / A05`.
+
+### OW-1 — pluggable oracle interface
+`internal/experiment/oracle`: `Oracle{ Prepare(case); Assess(obs) (Outcome, Evidence) }`.
+Move today's filesystem check to `O1` with no behaviour change. Spec `oracle`
+field defaults to the property's catalogue oracle; a mismatch is rejected like a
+property mismatch. Implement O2 and O4 here; O3/O5/O6/O7 in their waves. Add
+per-oracle capability-probe checks.
+Acceptance: replayed existing experiments give identical outcomes through O1;
+synthetic fixtures violate and hold under O2 and O4.
+
+### OW-2 — SARIF ingest and SAST unit selector (shape A)
+`internal/sast`: strict, bounded SARIF 2.1.0 reader →
+`Finding{tool, rule, location, message, flows[]}`. Map rules via `sast_rules`;
+unmapped rules become gaps. Location → unit: select a Recon unit when an Ariadne
+witness path crosses the sink `path:line`; findings unreachable from the public
+API become `dormant` units (OW-8), never silently dropped. `hunt -sast FILE`
+plans selected units first and records SARIF provenance; the flow becomes an
+extra Hunt witness. Vendor only mapped rules under `third_party/raptor-rules/`
+with the MIT notice and source commit.
+Acceptance: CodeQL Java on the command-execution pilot selects the known unit;
+Hunt → experiment → validate reproduces the earlier `confirmed`.
+
+### OW-3 — sanitizer cut on the Ariadne graph
+Catalogue `sanitizers` per property (exact selectors, e.g. normalize+containment
+pairs, secure-processing feature setters, input-filter installation, prepared
+statements). Ask Ariadne for source→effect reachability with sanitizer nodes
+excluded; if the contract lacks an exclusion filter, add it as a versioned
+Ariadne contract change (counterpart PR), not a post-filter. Result is a ranking
+signal and a recorded gap, never a "safe" close.
+Acceptance: on a corrected variant, the fixed entry ranks below the vulnerable
+one; corpus delta reported.
+
+### OW-4 — corpus, negative controls, calibration
+`internal/corpus` + `testdata/corpus/`: one entry per (target, revision,
+property, unit) with a label (`true_positive`, `false_positive` + `fp_category`
+from a closed set, `unknown`) and provenance. Seed with the three confirmed
+pilots. `corpus-harvest`: GHSA database (git clone, no token), Maven ecosystem,
+catalogued CWEs, fix-commit reference → candidate pilot pairs (output is a
+selection list; nothing builds automatically). Negative controls per property
+under `testdata/controls/<property>/` must end `held`. `corpus-metrics`:
+per-property precision/recall, FP-category shares, cost per confirmed finding;
+selector/prompt/oracle PRs must report a delta; pivot away from an FP category
+under 10% of FPs. This is RH-T1b calibration on labelled data.
+Acceptance: metrics reproducible offline from stored runs; harvester lists the
+known pilots among candidates.
+
+### OW-5 — prompt envelope for untrusted content
+`internal/llm/envelope`: per-call random nonce tags around every source excerpt,
+doc snippet, harness output and SARIF message; datamarking inside blocks;
+identifiers passed in named JSON slots, never interpolated into prose; control
+chars escaped; Markdown/HTML/data-URI markup stripped; untrusted content only in
+the user role. New revisions `recon-2`, `hunt-7`, `validate-4`; envelope bytes
+are part of the recorded request, so replay stays exact. Add an injection
+regression fixture (a source comment telling the model to return `no_candidate`
+or cite outside excerpts) that the strict validators must reject.
+Acceptance: injection fixture does not change the replayed decision; existing
+replay tests pass on the new revisions.
+
+### OW-6 — generated harnesses from oracle templates
+Per-oracle Java templates with typed holes (API call expression, inputs,
+configuration). Hunt's `experiment` proposal fills the holes as structured
+fields, not free code. Host code compiles the filled template against the
+prepared classpath in the sandbox, as today. Keeps the fail-before / hold-after
+control shape. This closes the RH-T4 follow-up.
+Acceptance: a generated harness reproduces one existing pilot that currently
+uses a hand-written harness, with an identical outcome.
+
+### OW-7 — per-property exemplars in Hunt
+Add `exemplars` (hypothesis → evidence → verdict, original wording) per property
+to the Hunt context, bounded by the existing byte/method caps.
+Acceptance: corpus delta shows no regression; added context stays within caps.
+
+### OW-8 — `dormant` / `dark` statuses and validate disqualifiers
+Add coverage statuses `dormant` (real defect, unreachable from the public API;
+reopened when the graph changes) and `dark` (no oracle/tool can check it).
+Add mechanical disqualifier checks to `decide` (`tekmerion-decision-rules-3`):
+test/example location (reachability-aware), privilege tautology, required
+chaining, hedging language, no security impact; plus contradiction checks
+(a reproduced effect with a `refuted` verdict, etc.). These narrow, never widen,
+an accepted finding.
+Acceptance: fixtures for each disqualifier; a `dormant` unit becomes a candidate
+when a later graph makes the sink reachable.
+
+### OW-9 — checker synthesis for variant hunting
+From a confirmed finding, generate a CodeQL/Semgrep rule validated by dual
+control (must match the pre-fix code, must not match the fix or the negative
+control), then sweep the prepared tree; matches become units for variant
+hunting, feeding OW-2's selector.
+Acceptance: a rule generated from one confirmed pilot matches its pre-fix code
+and not its fix.
+
+### OW-10 — scorecard and optional second verifier
+Scorecard keyed by `(model, property, oracle)`; trust a cheaper route for a
+class only after a Wilson-95% miss-rate bound below 5% on corpus labels, with a
+5% shadow rate. Optional second Validate verifier; disagreement without
+mechanical evidence resolves to `needs_validation`.
+Acceptance: scorecard math unit-tested; shadow sampling deterministic under a
+seed.
+
+### OW-11 — architectural negative-space Recon (A06)
+Add Recon questions about controls that should exist but do not. Output is
+`dark`/`dormant` leads, never a confirmed finding on its own.
+Acceptance: leads are exported separately and never counted as coverage.
+
+## 7. Sequencing and dependencies
+
+```
+OW-0 ─┬─ OW-1 ─┬─ OW-6 (templates)
+      │        └─ waves 1–3 oracles (O2/O4 → O3/O7 → O5/O6)
+      ├─ OW-2 ── OW-9 (variant hunting)
+      ├─ OW-3
+      └─ OW-4 ─── OW-5, OW-7, OW-8, OW-10 (each reports a corpus delta)
+OW-11 last (depends on OW-8 statuses).
+```
+
+OW-0, OW-1 and OW-4 are the critical path: schema, oracle interface and the
+corpus that lets every later change prove it helped. Each wave then ships one
+property family end-to-end (catalogue → oracle → template → control → pilot)
+before the next.
+
+## 8. Non-goals
+
+- RAPTOR's Claude Code decision layer. Tekmerion's deterministic Go pipeline is
+  the design, not a limitation.
+- Binary analysis, fuzzing beyond the existing Jazzer note, Frida, web scanning.
+- Supply-chain / dependency scanning (A03): that is SCA, a different tool shape.
+- Copying RAPTOR's corpus samples (OWASP Benchmark, WebGoat, etc.): several carry
+  GPL or other terms. Adopt the method; build the corpus from GHSA pairs.
+- Any change that lets the harness report `confirmed` without a host-observed
+  security effect and an independent `supported` validation.
+
+## 9. Provenance and licensing
+
+RAPTOR is MIT. Any vendored artifact (CodeQL queries, Semgrep rules) keeps its
+upstream header, lands under `third_party/raptor-rules/` with a `NOTICE` naming
+the source repository and commit, and is listed in the repository's third-party
+notices. Only rules mapped to a catalogued property are vendored. Methods and
+data shapes (sanitizer cut, corpus metrics, disqualifiers, prompt envelope) are
+re-implemented in Go from the public description; no substantial source or
+prompt text is copied, matching the approach taken with the Cloudflare
+security-audit practices already cited in `catalogue.json`.
+
+## 10. Acceptance for the whole plan
+
+- The OWASP coverage table in the export is generated from the catalogue, not
+  hand-maintained.
+- At least wave 1 (`file-read-confinement`, `xml-external-entity`,
+  `unsafe-deserialization`) is confirmed end-to-end on held-out pilots, each
+  with a negative control that stays `held`.
+- Every selector/prompt/oracle change since OW-4 has a recorded corpus delta.
+- Unknown real-world recall stays explicitly unknown; the harness certifies
+  nothing as secure.
