@@ -1,4 +1,4 @@
-package experiment
+package harness
 
 import (
 	"fmt"
@@ -88,10 +88,10 @@ var (
 	fieldPattern  = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)*#[A-Za-z_$][A-Za-z0-9_$]*$`)
 )
 
-// validateStructure checks the template's vocabulary and shapes without the
+// ValidateStructure checks the template's vocabulary and shapes without the
 // index: inputs, method and class name syntax, value token exclusivity. Index
 // resolution happens in render.
-func (t Template) validateStructure() error {
+func (t Template) ValidateStructure() error {
 	switch t.Input {
 	case "string", "archive-file", "archive-bytes":
 	default:

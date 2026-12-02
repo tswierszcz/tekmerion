@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tswierszcz/tekmerion/internal/harness"
 	"github.com/tswierszcz/tekmerion/internal/hunt"
 	"github.com/tswierszcz/tekmerion/internal/jsonx"
 	"github.com/tswierszcz/tekmerion/internal/manifest"
@@ -90,19 +91,19 @@ func Start(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	var harness []byte
-	if spec.Template != nil {
-		spec.HarnessName = generatedHarnessName + ".java" // rendered after the index is verified
+	var harnessSrc []byte
+	if spec.Template != nil || spec.HarnessFrom == "candidate" {
+		spec.HarnessName = harness.GeneratedHarnessName + ".java" // rendered after the index is verified
 	} else {
 		harnessPath := spec.Harness
 		if !filepath.IsAbs(harnessPath) {
 			harnessPath = filepath.Join(filepath.Dir(o.Spec), harnessPath)
 		}
-		harness, err = os.ReadFile(harnessPath)
+		harnessSrc, err = os.ReadFile(harnessPath)
 		if err != nil {
 			return err
 		}
-		if len(harness) > 256<<10 || !utf8.Valid(harness) {
+		if len(harnessSrc) > 256<<10 || !utf8.Valid(harnessSrc) {
 			return fmt.Errorf("harness must be UTF-8 Java source of at most 256 KiB")
 		}
 	}
@@ -158,12 +159,26 @@ func Start(ctx context.Context, o Options) error {
 	if hash(v.RawManifest) != hm.PreparedSHA {
 		return fmt.Errorf("prepared target differs from the Hunt run's preparation")
 	}
-	if spec.Template != nil {
-		source, invoked, rerr := spec.Template.Render(v.Index)
+	tmpl := spec.Template
+	if spec.HarnessFrom == "candidate" {
+		if len(m.OccurrenceSHAs) == 0 {
+			return fmt.Errorf("harness_from candidate: the candidate has no recorded occurrence")
+		}
+		var occ hunt.Occurrence
+		if err := decode(ctx, parent, m.OccurrenceSHAs[0], &occ); err != nil {
+			return fmt.Errorf("harness_from candidate: %w", err)
+		}
+		if occ.Hypothesis.Harness == nil {
+			return fmt.Errorf("harness_from candidate: the Hunt candidate proposed no harness")
+		}
+		tmpl = occ.Hypothesis.Harness
+	}
+	if tmpl != nil {
+		source, invoked, rerr := tmpl.Render(v.Index)
 		if rerr != nil {
 			return fmt.Errorf("harness template: %w", rerr)
 		}
-		harness = []byte(source)
+		harnessSrc = []byte(source)
 		m.GeneratedInvoked = invoked
 	}
 	m.Classpath = append([]string{}, v.Run.Artifacts.Classpath...)
@@ -197,7 +212,7 @@ func Start(ctx context.Context, o Options) error {
 		return err
 	}
 	m.SpecSHA = a.SHA
-	if a, err = s.Put(ctx, harness, "text/x-java"); err != nil {
+	if a, err = s.Put(ctx, harnessSrc, "text/x-java"); err != nil {
 		return err
 	}
 	m.HarnessSHA = a.SHA
@@ -576,8 +591,8 @@ func harnessReport(stdout []byte) (*HarnessReport, error) {
 	if err := jsonx.Decode(last, &h, false); err != nil {
 		return nil, fmt.Errorf("harness report: %w", err)
 	}
-	if h.Schema != HarnessSchema || h.Invoked == "" {
-		return nil, fmt.Errorf("harness report must be %s and name the invoked API", HarnessSchema)
+	if h.Schema != harness.HarnessSchema || h.Invoked == "" {
+		return nil, fmt.Errorf("harness report must be %s and name the invoked API", harness.HarnessSchema)
 	}
 	return &h, nil
 }

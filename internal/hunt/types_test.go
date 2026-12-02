@@ -3,6 +3,7 @@ package hunt
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/tswierszcz/tekmerion/internal/harness"
 	"reflect"
 	"strings"
 	"testing"
@@ -169,14 +170,24 @@ func jsonKeys(t *testing.T, v any) string {
 }
 func TestPromptListsExactResultKeys(t *testing.T) {
 	for name, want := range map[string]string{
-		"output":    "top-level keys are exactly " + jsonKeys(t, Output{}) + " and nothing else",
-		"check":     "Each check has exactly " + jsonKeys(t, Check{}) + ".",
-		"candidate": "Each candidate has exactly " + jsonKeys(t, Candidate{}) + ".",
+		"output": "top-level keys are exactly " + jsonKeys(t, Output{}) + " and nothing else",
+		"check":  "Each check has exactly " + jsonKeys(t, Check{}) + ".",
+		// harness is an optional candidate field (OW-6b) described separately,
+		// so the required-key sentence lists the keys before it.
+		"candidate": "Each candidate has exactly " + strings.TrimSuffix(jsonKeys(t, Candidate{}), ", harness") + ".",
 		"fact":      "Each fact has exactly text, origin (user_declared or model_inferred), citations.",
 		"citation":  "Each citation has exactly excerpt, line_start and line_end:",
 	} {
 		if !strings.Contains(promptFor(fcProperty()), want) {
 			t.Errorf("prompt does not state the %s keys: %q", name, want)
+		}
+	}
+	if k := jsonKeys(t, Candidate{}); !strings.HasSuffix(k, ", harness") {
+		t.Errorf("optional harness field moved in Candidate: %q", k)
+	}
+	for _, want := range []string{"A candidate may also include harness", "harness has exactly input, setup and call", `{"ref":"dest"}`} {
+		if !strings.Contains(promptFor(fcProperty()), want) {
+			t.Errorf("prompt lacks harness description %q", want)
 		}
 	}
 	if got := jsonKeys(t, recon.Fact{}); got != "text, origin, citations" {
@@ -336,7 +347,7 @@ func TestExemplarSectionInPrompt(t *testing.T) {
 	if exemplarSection(bare) != "" {
 		t.Error("exemplar section rendered without exemplars")
 	}
-	if PromptRevision != "hunt-9" {
+	if PromptRevision != "hunt-10" {
 		t.Errorf("prompt revision: %s", PromptRevision)
 	}
 }
@@ -379,5 +390,37 @@ func TestCitationsByExcerptID(t *testing.T) {
 	stray.Candidates[0].Principal.Citations = []recon.Citation{{Path: "Other.java", SHA: "sha256:x", Start: 1, End: 2}}
 	if _, err := MarshalWire(stray, c); err == nil {
 		t.Error("MarshalWire accepted a citation outside every excerpt")
+	}
+}
+
+// TestCandidateHarnessProposal: a candidate may carry an optional harness
+// template; Hunt checks its structure and rejects a malformed one.
+func TestCandidateHarnessProposal(t *testing.T) {
+	c := testContext()
+	good := resultFor(c)
+	good.Candidates[0].Harness = &harness.Template{
+		Input: "archive-file",
+		Setup: harness.Setup{Class: "fx.research.Extractor"},
+		Call:  harness.Call{Method: "extract"},
+	}
+	if err := good.Validate(c); err != nil {
+		t.Fatalf("valid harness proposal rejected: %v", err)
+	}
+	bad := resultFor(c)
+	bad.Candidates[0].Harness = &harness.Template{Input: "nonsense", Setup: harness.Setup{Class: "fx.research.Extractor"}, Call: harness.Call{Method: "extract"}}
+	if err := bad.Validate(c); err == nil {
+		t.Fatal("malformed harness proposal accepted")
+	}
+	// It round-trips through the wire form and the strict decoder.
+	raw, err := MarshalWire(good, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := ParseOutput(raw, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Candidates[0].Harness == nil || o.Candidates[0].Harness.Setup.Class != "fx.research.Extractor" {
+		t.Fatalf("harness proposal lost in round-trip: %+v", o.Candidates[0].Harness)
 	}
 }
