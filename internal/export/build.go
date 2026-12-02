@@ -17,6 +17,7 @@ import (
 	"github.com/tswierszcz/tekmerion/internal/hunt"
 	"github.com/tswierszcz/tekmerion/internal/jsonx"
 	"github.com/tswierszcz/tekmerion/internal/recon"
+	"github.com/tswierszcz/tekmerion/internal/sourceindex"
 	"github.com/tswierszcz/tekmerion/internal/state"
 	"github.com/tswierszcz/tekmerion/internal/validate"
 )
@@ -362,14 +363,86 @@ func (b *builder) build(o Options) (*Report, error) {
 		if err != nil {
 			return nil, err
 		}
+		r.Findings = append(r.Findings, f)
+	}
+	if err := b.callSites(r); err != nil {
+		return nil, err
+	}
+	for _, f := range r.Findings {
 		raw, _ := json.MarshalIndent(f, "", "  ")
 		if err := b.write(f.Evidence+"/finding.json", append(raw, '\n')); err != nil {
 			return nil, err
 		}
-		r.Findings = append(r.Findings, f)
 	}
 	b.summarize(r)
 	return r, nil
+}
+
+// callSites marks a finding as the call site of another when, in one of its
+// own Hunt contexts, its anchor reaches the other's target method through
+// calls (hunt.CallSiteOf) and both describe the same kind of defect. A pair
+// that reaches each other stays unmarked, and the mark always points at a
+// finding that is not itself a call site.
+func (b *builder) callSites(r *Report) error {
+	type view struct {
+		anchor   string
+		target   sourceindex.Method
+		contexts []hunt.Context
+	}
+	views := map[string]*view{}
+	for _, row := range b.hunt.snap.Occurrences {
+		var o hunt.Occurrence
+		if err := decode(b.ctx, b.hunt.s, row.PayloadSHA, &o); err != nil {
+			return err
+		}
+		var hc hunt.Context
+		if err := decode(b.ctx, b.hunt.s, o.ContextSHA, &hc); err != nil {
+			return err
+		}
+		v := views[row.CandidateID]
+		if v == nil {
+			v = &view{anchor: o.Hypothesis.Anchor}
+			for _, m := range hc.Methods {
+				if m.ID == o.Hypothesis.TargetID {
+					v.target = m.Method
+				}
+			}
+			views[row.CandidateID] = v
+		}
+		v.contexts = append(v.contexts, hc)
+	}
+	reaches := func(a, t *Finding) bool {
+		va, vt := views[a.ID], views[t.ID]
+		if va == nil || vt == nil || a.ID == t.ID || !hunt.SameDefectClass(a.Canonical, t.Canonical) {
+			return false
+		}
+		for _, c := range va.contexts {
+			if hunt.CallSiteOf(c, va.anchor, vt.target) {
+				return true
+			}
+		}
+		return false
+	}
+	parent := map[string]string{}
+	for i := range r.Findings {
+		for j := range r.Findings {
+			a, t := &r.Findings[i], &r.Findings[j]
+			if parent[a.ID] == "" && reaches(a, t) && !reaches(t, a) {
+				parent[a.ID] = t.ID
+			}
+		}
+	}
+	for i := range r.Findings {
+		id, seen := r.Findings[i].ID, map[string]bool{}
+		for parent[id] != "" && !seen[id] {
+			seen[id] = true
+			id = parent[id]
+		}
+		if id != r.Findings[i].ID && parent[id] == "" {
+			r.Findings[i].CallSiteOf = id
+		}
+	}
+	return nil
 }
 
 func (b *builder) coverage(r *Report) error {
@@ -637,7 +710,13 @@ func (b *builder) review(v review) (Review, error) {
 }
 
 func (b *builder) summarize(r *Report) {
-	sm := Summary{Candidates: len(r.Findings), Labels: map[string]int{"confirmed": 0, "needs_validation": 0, "rejected": 0}, Coverage: map[string]int{}, CoverageUnits: len(r.Coverage)}
+	defects := 0
+	for _, f := range r.Findings {
+		if f.CallSiteOf == "" {
+			defects++
+		}
+	}
+	sm := Summary{Candidates: len(r.Findings), Defects: defects, Labels: map[string]int{"confirmed": 0, "needs_validation": 0, "rejected": 0}, Coverage: map[string]int{}, CoverageUnits: len(r.Coverage)}
 	for _, f := range r.Findings {
 		sm.Labels[f.Label]++
 		if len(f.Reviews) == 0 {

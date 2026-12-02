@@ -48,6 +48,7 @@ type Costs struct {
 
 type Summary struct {
 	Candidates     int            `json:"candidates"`
+	Defects        int            `json:"defects"` // candidates that are not a call site of another`
 	Labels         map[string]int `json:"labels"`
 	Unvalidated    int            `json:"unvalidated"`
 	Unexperimented int            `json:"unexperimented"`
@@ -136,6 +137,10 @@ type Finding struct {
 	Reviews      []Review       `json:"reviews"`
 	Unresolved   []string       `json:"unresolved_facts"`
 	Evidence     string         `json:"evidence_dir"`
+	// CallSiteOf names the candidate whose defect this one reaches through
+	// calls from its anchor (hunt.CallSiteOf): the same defect reported at a
+	// call site. Empty for a defect's own finding.
+	CallSiteOf string `json:"call_site_of,omitempty"`
 }
 
 type Unit struct {
