@@ -56,12 +56,18 @@ func Markdown(r *Report) string {
 	s := r.Summary
 	b.WriteString("## Summary\n\n")
 	fmt.Fprintf(&b, "Candidates: **%d** — confirmed **%d**, needs validation **%d**, rejected **%d**. Without an experiment: %d; without independent validation: %d.\n\n", s.Candidates, s.Labels["confirmed"], s.Labels["needs_validation"], s.Labels["rejected"], s.Unexperimented, s.Unvalidated)
+	if s.Defects != s.Candidates {
+		fmt.Fprintf(&b, "Distinct defects: **%d**; the other %d candidates are call sites of one of them (same defect class, reached by calls from the anchor; a textual heuristic that groups findings without merging their evidence).\n\n", s.Defects, s.Candidates-s.Defects)
+	}
 	fmt.Fprintf(&b, "Coverage units: %d (%s).\n\n", s.CoverageUnits, counts(s.Coverage))
 	fmt.Fprintf(&b, "LLM spend: **%s USD** settled, %s USD outstanding, %d requests. Completion: %s.\n\n", r.Costs.Settled, r.Costs.Outstanding, r.Costs.Requests, cell(s.Completion))
 
 	for _, f := range r.Findings {
 		fmt.Fprintf(&b, "## Finding %s — %s\n\n", short(f.ID), f.Label)
 		fmt.Fprintf(&b, "Candidate `%s`; origin %s; property %s.\n\n", f.ID, f.Origin, f.Property)
+		if f.CallSiteOf != "" {
+			fmt.Fprintf(&b, "Call site of finding %s: its anchor reaches that finding's target method through calls, so it reports the same defect where it is invoked.\n\n", short(f.CallSiteOf))
+		}
 		if cls := classification(f.CWE, f.OWASP); cls != "" {
 			fmt.Fprintf(&b, "Classification: %s.\n\n", cls)
 		}
