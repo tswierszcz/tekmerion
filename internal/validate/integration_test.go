@@ -32,7 +32,7 @@ func (p *supportingModel) Complete(_ context.Context, r llm.Request) (*llm.Resul
 	if err := json.Unmarshal([]byte(inner), &c); err != nil {
 		return nil, err
 	}
-	raw, _ := json.Marshal(verdict(c, "supported"))
+	raw := wireJSON(verdict(c, "supported"), c)
 	zero := state.Money(0)
 	tokens := int64(100)
 	return &llm.Result{HTTPStatus: 200, RawResponse: raw, ID: fmt.Sprintf("local-validate-%d", p.calls), Model: r.Model, Provider: r.Provider, Content: string(raw), Cost: &zero, Tokens: &tokens}, nil
@@ -142,7 +142,7 @@ func TestRealValidationLabels(t *testing.T) {
 	}
 
 	// A recorded refutation rejects despite the reproduced effect.
-	raw, _ := json.Marshal(verdict(c, "refuted"))
+	raw := wireJSON(verdict(c, "refuted"), c)
 	rejected := filepath.Join(root, "rejected")
 	if err := Start(ctx, Options{Experiment: exp, State: rejected, Replay: raw}); err != nil {
 		t.Fatal(err)
@@ -169,7 +169,7 @@ func TestRealValidationLabels(t *testing.T) {
 	// A stale replay (wrong identity) is refused before any run is created.
 	stale := verdict(c, "supported")
 	stale.InputIdentity = "sha256:stale"
-	raw, _ = json.Marshal(stale)
+	raw = wireJSON(stale, c)
 	if err := Start(ctx, Options{Experiment: exp, State: filepath.Join(root, "stale"), Replay: raw}); err == nil {
 		t.Fatal("stale verifier output accepted")
 	}

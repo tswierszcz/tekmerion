@@ -134,6 +134,7 @@ func BuildContext(ctx context.Context, dir string) (Context, *state.Snapshot, er
 			key := fmt.Sprintf("%s|%s|%d|%d", e.Path, e.SHA, e.Start, e.End)
 			if !excerpts[key] {
 				excerpts[key] = true
+				e.ID = fmt.Sprintf("e%d", len(c.Excerpts)+1) // the verifier cites by this id
 				c.Excerpts = append(c.Excerpts, e)
 			}
 		}

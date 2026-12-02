@@ -15,7 +15,7 @@ func testContext() Context {
 		Claims:     []Claim{{ID: "o1.principal", Text: "caller"}, {ID: "o1.effect", Text: "file outside"}},
 		Static:     []Static{},
 		Experiment: ExperimentEvidence{Reproduction: "reproduced", Cases: []CaseEvidence{{ID: "traversal"}}},
-		Excerpts:   []recon.Excerpt{{Kind: "method", Citation: recon.Citation{Path: q.Path, SHA: q.SHA, Start: 5, End: 25}, Text: "..."}},
+		Excerpts:   []recon.Excerpt{{ID: "e1", Kind: "method", Citation: recon.Citation{Path: q.Path, SHA: q.SHA, Start: 5, End: 25}, Text: "..."}},
 		Gaps:       []string{"bounded"}, Declarations: []string{}}
 	c.Identity = identity(c)
 	return c
@@ -72,7 +72,7 @@ func TestOutputValidation(t *testing.T) {
 			t.Errorf("%s accepted", name)
 		}
 	}
-	raw, _ := json.Marshal(good)
+	raw := wireJSON(good, c)
 	extra := strings.Replace(string(raw), `"decision":`, `"severity":"high","decision":`, 1)
 	if _, err := ParseOutput([]byte(extra), c); err == nil {
 		t.Error("extra severity field accepted")
@@ -152,7 +152,7 @@ func TestPromptListsExactResultKeys(t *testing.T) {
 	for name, want := range map[string]string{
 		"output":   "top-level keys are exactly " + jsonKeys(t, Output{}) + " and nothing else",
 		"control":  "Each control has exactly " + jsonKeys(t, Control{}) + ".",
-		"citation": "Each citation has exactly " + jsonKeys(t, recon.Citation{}) + " ",
+		"citation": "Each citation has exactly excerpt, line_start and line_end:",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt does not state the %s keys: %q", name, want)
@@ -168,7 +168,7 @@ func TestPromptListsExactResultKeys(t *testing.T) {
 }
 func TestEchoedVerifierInputFieldsRejected(t *testing.T) {
 	c := testContext()
-	raw, _ := json.Marshal(supportedOutput(c))
+	raw := wireJSON(supportedOutput(c), c)
 	if _, err := ParseOutput(raw, c); err != nil {
 		t.Fatal(err)
 	}
@@ -263,5 +263,36 @@ func TestCitedRanges(t *testing.T) {
 	}
 	if err := cited(q(128, 144), c); err == nil || !strings.Contains(err.Error(), "line 136 was not supplied") {
 		t.Errorf("gap not explained: %v", err)
+	}
+}
+
+// TestCitationsByExcerptID: the verifier cites an excerpt by id and lines;
+// ParseOutput resolves path and hash from the context and rejects an unknown
+// id or a range outside that one excerpt.
+func TestCitationsByExcerptID(t *testing.T) {
+	c := testContext()
+	o, err := ParseOutput(wireJSON(supportedOutput(c), c), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := o.Claims[0].Citations[0]
+	if q.Path != c.Excerpts[0].Path || q.SHA != c.Excerpts[0].SHA {
+		t.Fatalf("citation not resolved from excerpt: %+v", q)
+	}
+	good := string(wireJSON(supportedOutput(c), c))
+	for name, bad := range map[string]string{
+		"unknown id":  strings.Replace(good, `"excerpt":"e1"`, `"excerpt":"e9"`, 1),
+		"copied path": strings.Replace(good, `"excerpt":"e1"`, `"path":"A.java"`, 1),
+	} {
+		if bad == good {
+			t.Fatalf("%s: mutation did not apply", name)
+		}
+		if _, err := ParseOutput([]byte(bad), c); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	// Excerpt e1 spans lines 5-25.
+	if _, err := (wireOutput{Claims: []wireAssessment{{Claim: "x", Citations: []wireCitation{{Excerpt: "e1", Start: 1, End: 30}}}}}).resolve(c); err == nil || !strings.Contains(err.Error(), "outside excerpt range") {
+		t.Errorf("range past the excerpt not explained: %v", err)
 	}
 }
