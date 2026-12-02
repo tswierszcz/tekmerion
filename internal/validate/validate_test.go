@@ -230,3 +230,38 @@ func TestDeclaredClaims(t *testing.T) {
 		t.Fatalf("cited support reported as declared: %+v", d)
 	}
 }
+
+// TestCitedRanges uses the excerpt layout from the plexus-archiver pilot,
+// where the verifier spanned adjacent excerpts across unsupplied lines.
+func TestCitedRanges(t *testing.T) {
+	ex := func(a, b int) recon.Excerpt {
+		return recon.Excerpt{Kind: "method", Citation: recon.Citation{Path: "A.java", SHA: "sha256:a", Start: a, End: b}}
+	}
+	c := Context{Excerpts: []recon.Excerpt{ex(128, 135), ex(137, 144), ex(162, 175), ex(175, 179), ex(180, 220)}}
+	q := func(a, b int) recon.Citation {
+		return recon.Citation{Path: "A.java", SHA: "sha256:a", Start: a, End: b}
+	}
+	for _, tc := range []struct {
+		cite recon.Citation
+		ok   bool
+	}{
+		{q(128, 135), true},  // one excerpt
+		{q(130, 133), true},  // inside one excerpt
+		{q(162, 220), true},  // overlapping and touching excerpts, every line supplied
+		{q(128, 144), false}, // line 136 was never supplied
+		{q(137, 179), false}, // lines 145-161 were never supplied
+		{q(220, 221), false}, // runs past the last excerpt
+		{recon.Citation{Path: "A.java", SHA: "sha256:b", Start: 128, End: 130}, false}, // other file bytes
+		{recon.Citation{Path: "A.java", SHA: "a", Start: 128, End: 130}, false},        // sha256: prefix dropped
+	} {
+		if err := cited(tc.cite, c); (err == nil) != tc.ok {
+			t.Errorf("cited(%d-%d %s) = %v, want ok=%v", tc.cite.Start, tc.cite.End, tc.cite.SHA, err, tc.ok)
+		}
+	}
+	if err := cited(recon.Citation{Path: "A.java", SHA: "a", Start: 128, End: 130}, c); err == nil || !strings.Contains(err.Error(), "sha256: prefix") {
+		t.Errorf("dropped prefix not explained: %v", err)
+	}
+	if err := cited(q(128, 144), c); err == nil || !strings.Contains(err.Error(), "line 136 was not supplied") {
+		t.Errorf("gap not explained: %v", err)
+	}
+}
