@@ -494,7 +494,7 @@ func Resume(ctx context.Context, dir string, provider llm.Provider) error {
 	if prop, ok := recon.PropertyByVersion(c.Experiment.Property); ok {
 		d.EvidenceClass = prop.EvidenceClass
 	}
-	decide(&d, o)
+	decide(&d, c, o)
 	claim, err := s.Claim(ctx, snap.Run.ID, "decide", worker(), time.Minute)
 	if err != nil {
 		return err

@@ -103,7 +103,7 @@ func TestDecisionRules(t *testing.T) {
 		{unr, "reproduced", "reproduced", "needs_validation"},
 	} {
 		d := Decision{Reproduction: v.repro, Replay: v.rerun}
-		decide(&d, v.o)
+		decide(&d, Context{}, v.o)
 		if d.Label != v.label || d.Rules != Rules || d.Novelty != "undetermined" {
 			t.Errorf("%s/%s/%s: got %s", v.o.Decision, v.repro, v.rerun, d.Label)
 		}
@@ -115,7 +115,7 @@ func TestDecisionRules(t *testing.T) {
 		}
 	}
 	d := Decision{Reproduction: "reproduced", Replay: "reproduced"}
-	decide(&d, ref)
+	decide(&d, Context{}, ref)
 	if !strings.Contains(d.Reason, "does not restore a refuted premise") {
 		t.Error("rejection despite reproduction not explained")
 	}
@@ -123,7 +123,7 @@ func TestDecisionRules(t *testing.T) {
 	// A static_only property cannot be confirmed even when supported and
 	// reproduced: it is capped at needs_validation with the missing effect named.
 	st := Decision{Reproduction: "reproduced", Replay: "reproduced", EvidenceClass: "static_only"}
-	decide(&st, sup)
+	decide(&st, Context{}, sup)
 	if st.Label != "needs_validation" || st.Defect != "candidate" {
 		t.Fatalf("static_only not capped: %+v", st)
 	}
@@ -132,7 +132,7 @@ func TestDecisionRules(t *testing.T) {
 	}
 	// An observable property with the same inputs still confirms.
 	ob := Decision{Reproduction: "reproduced", Replay: "reproduced", EvidenceClass: "observable"}
-	decide(&ob, sup)
+	decide(&ob, Context{}, sup)
 	if ob.Label != "confirmed" {
 		t.Fatalf("observable property should confirm: %+v", ob)
 	}
@@ -220,12 +220,12 @@ func TestDeclaredClaims(t *testing.T) {
 		}
 	}
 	d := Decision{Reproduction: "reproduced", Replay: "reproduced"}
-	decide(&d, good)
+	decide(&d, c, good)
 	if d.Label != "confirmed" || len(d.Declared) != 1 || d.Declared[0] != "o1.principal" || !strings.Contains(d.Reason, "o1.principal rest on the user's declared threat model") {
 		t.Fatalf("declared premise not named: %+v", d)
 	}
 	d = Decision{Reproduction: "reproduced", Replay: "reproduced"}
-	decide(&d, supportedOutput(c))
+	decide(&d, c, supportedOutput(c))
 	if len(d.Declared) != 0 || strings.Contains(d.Reason, "declared threat model") {
 		t.Fatalf("cited support reported as declared: %+v", d)
 	}
@@ -294,5 +294,68 @@ func TestCitationsByExcerptID(t *testing.T) {
 	// Excerpt e1 spans lines 5-25.
 	if _, err := (wireOutput{Claims: []wireAssessment{{Claim: "x", Citations: []wireCitation{{Excerpt: "e1", Start: 1, End: 30}}}}}).resolve(c); err == nil || !strings.Contains(err.Error(), "outside excerpt range") {
 		t.Errorf("range past the excerpt not explained: %v", err)
+	}
+}
+
+// TestDisqualifiers: rule 5 only narrows a would-be confirmed label. Each
+// disqualifier has a fixture; a clean candidate still confirms, and a
+// non-confirmed label is never touched.
+func TestDisqualifiers(t *testing.T) {
+	tc := testContext()
+	sup := supportedOutput(tc)
+	ref := clone(sup)
+	ref.Decision, ref.Claims[0].Status = "refuted", "refuted"
+	base := func() Context {
+		return Context{RootCause: recon.Citation{Path: "src/main/java/fx/A.java"}, Claims: []Claim{{ID: "o1.effect", Text: "writes a file outside the directory"}}}
+	}
+	confirm := func(c Context) Decision {
+		d := Decision{Reproduction: "reproduced", Replay: "reproduced"}
+		decide(&d, c, sup)
+		return d
+	}
+	// A clean candidate confirms.
+	if d := confirm(base()); d.Label != "confirmed" || len(d.Disqualifiers) != 0 {
+		t.Fatalf("clean candidate not confirmed: %+v", d)
+	}
+	// Hard disqualifiers reject.
+	for name, mutate := range map[string]func(*Context){
+		"test location":    func(c *Context) { c.RootCause.Path = "src/test/java/fx/ATest.java" },
+		"example location": func(c *Context) { c.RootCause.Path = "examples/demo/Main.java" },
+		"no security impact": func(c *Context) {
+			c.Claims = append(c.Claims, Claim{ID: "x", Text: "this is informational only and not a vulnerability"})
+		},
+	} {
+		c := base()
+		mutate(&c)
+		d := confirm(c)
+		if d.Label != "rejected" || len(d.Disqualifiers) == 0 {
+			t.Errorf("%s: want rejected, got %+v", name, d)
+		}
+	}
+	// Reachability-aware: a reached sink keeps its label despite a test path.
+	c := base()
+	c.RootCause.Path = "src/test/java/fx/ATest.java"
+	c.Static = []Static{{Entry: "fx.A#run", Search: "found"}}
+	if d := confirm(c); d.Label != "confirmed" {
+		t.Errorf("reached sink in a test path must stay confirmed: %+v", d)
+	}
+	// Soft disqualifiers cap at needs_validation.
+	for name, text := range map[string]string{
+		"privilege tautology": "the caller-chosen output file is written, by design",
+		"required chaining":   "the write only exploitable if a pre-planted symlink exists",
+		"hedging":             "the name might be attacker controlled and it appears to escape",
+	} {
+		c := base()
+		c.Claims = append(c.Claims, Claim{ID: "c", Text: text})
+		d := confirm(c)
+		if d.Label != "needs_validation" || len(d.Disqualifiers) == 0 {
+			t.Errorf("%s: want needs_validation, got %+v", name, d)
+		}
+	}
+	// A disqualifier never upgrades a non-confirmed label.
+	rej := Decision{Reproduction: "reproduced", Replay: "reproduced"}
+	decide(&rej, base(), ref)
+	if rej.Label != "rejected" || len(rej.Disqualifiers) != 0 {
+		t.Errorf("disqualifier touched a rejected label: %+v", rej)
 	}
 }
