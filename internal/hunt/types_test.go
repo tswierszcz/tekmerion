@@ -174,7 +174,7 @@ func TestPromptListsExactResultKeys(t *testing.T) {
 		"check":  "Each check has exactly " + jsonKeys(t, Check{}) + ".",
 		// harness is an optional candidate field (OW-6b) described separately,
 		// so the required-key sentence lists the keys before it.
-		"candidate": "Each candidate has exactly " + strings.TrimSuffix(jsonKeys(t, Candidate{}), ", harness") + ".",
+		"candidate": "Each candidate has exactly " + jsonKeys(t, Candidate{}) + ". All but harness are required",
 		"fact":      "Each fact has exactly text, origin (user_declared or model_inferred), citations.",
 		"citation":  "Each citation has exactly excerpt, line_start and line_end:",
 	} {
@@ -185,7 +185,7 @@ func TestPromptListsExactResultKeys(t *testing.T) {
 	if k := jsonKeys(t, Candidate{}); !strings.HasSuffix(k, ", harness") {
 		t.Errorf("optional harness field moved in Candidate: %q", k)
 	}
-	for _, want := range []string{"add harness to each candidate", "harness has exactly input, setup and call", `{"ref":"dest"}`} {
+	for _, want := range []string{"harness has exactly input, setup and call", "harness has exactly input, setup and call", `{"ref":"dest"}`} {
 		if !strings.Contains(promptFor(fcProperty()), want) {
 			t.Errorf("prompt lacks harness description %q", want)
 		}
@@ -347,7 +347,7 @@ func TestExemplarSectionInPrompt(t *testing.T) {
 	if exemplarSection(bare) != "" {
 		t.Error("exemplar section rendered without exemplars")
 	}
-	if PromptRevision != "hunt-11" {
+	if PromptRevision != "hunt-12" {
 		t.Errorf("prompt revision: %s", PromptRevision)
 	}
 }
