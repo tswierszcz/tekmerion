@@ -314,3 +314,38 @@ func TestEntryCoverageAndGapCounts(t *testing.T) {
 		t.Fatal("wrong global gap count accepted against bundle")
 	}
 }
+
+// TestBundleCacheStillHashesDatasets: once a bundle has been verified and
+// cached, a later check still re-hashes its datasets, so a dataset changed on
+// disk after the first query is rejected rather than served from the cache.
+func TestBundleCacheStillHashesDatasets(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(contractDir, "fixtures", "bundle")
+	for _, name := range []string{"manifest.json", "identity.json", "records.jsonl"} {
+		raw, err := os.ReadFile(filepath.Join(source, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req, _ := ParseRequest(readFixture(t, "path-found-request.json"))
+	resp := readFixture(t, "path-found-response.json")
+	for i := 0; i < 2; i++ {
+		if err := checkBundleEvidence(dir, req, resp); err != nil {
+			t.Fatalf("check %d: %v", i, err)
+		}
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "records.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write([]byte("\n")); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if err := checkBundleEvidence(dir, req, resp); err == nil {
+		t.Fatal("dataset changed after caching was accepted")
+	}
+}
