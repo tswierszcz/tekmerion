@@ -19,7 +19,10 @@ func supported(c validate.Context) []byte {
 	for _, cl := range c.Claims {
 		o.Claims = append(o.Claims, validate.Assessment{Claim: cl.ID, Status: "supported", Observation: "synthetic observation", Citations: []recon.Citation{c.RootCause}, Evidence: []string{"traversal"}})
 	}
-	raw, _ := json.Marshal(o)
+	raw, err := validate.MarshalWire(o, c)
+	if err != nil {
+		panic(err)
+	}
 	return raw
 }
 

@@ -38,6 +38,9 @@ type Citation struct {
 	End   int    `json:"line_end"`
 }
 type Excerpt struct {
+	// ID names the excerpt where a model cites it by id (validate); empty,
+	// and omitted, everywhere else.
+	ID   string `json:"id,omitempty"`
 	Kind string `json:"kind"`
 	Citation
 	Text string `json:"text"`
