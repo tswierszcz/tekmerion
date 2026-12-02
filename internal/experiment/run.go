@@ -44,6 +44,7 @@ type Manifest struct {
 	SpecSHA            string    `json:"spec_sha256"`
 	HarnessSHA         string    `json:"harness_sha256"`
 	HarnessName        string    `json:"harness_name"`
+	GeneratedInvoked   string    `json:"generated_invoked,omitempty"` // API a templated harness exercises
 	PatchSHA           string    `json:"patch_sha256,omitempty"`
 	Classpath          []string  `json:"classpath"`
 	Cases              []CaseJob `json:"cases"`
@@ -89,16 +90,21 @@ func Start(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	harnessPath := spec.Harness
-	if !filepath.IsAbs(harnessPath) {
-		harnessPath = filepath.Join(filepath.Dir(o.Spec), harnessPath)
-	}
-	harness, err := os.ReadFile(harnessPath)
-	if err != nil {
-		return err
-	}
-	if len(harness) > 256<<10 || !utf8.Valid(harness) {
-		return fmt.Errorf("harness must be UTF-8 Java source of at most 256 KiB")
+	var harness []byte
+	if spec.Template != nil {
+		spec.HarnessName = generatedHarnessName + ".java" // rendered after the index is verified
+	} else {
+		harnessPath := spec.Harness
+		if !filepath.IsAbs(harnessPath) {
+			harnessPath = filepath.Join(filepath.Dir(o.Spec), harnessPath)
+		}
+		harness, err = os.ReadFile(harnessPath)
+		if err != nil {
+			return err
+		}
+		if len(harness) > 256<<10 || !utf8.Valid(harness) {
+			return fmt.Errorf("harness must be UTF-8 Java source of at most 256 KiB")
+		}
 	}
 	parent, err := state.Open(ctx, o.Hunt)
 	if err != nil {
@@ -151,6 +157,14 @@ func Start(ctx context.Context, o Options) error {
 	}
 	if hash(v.RawManifest) != hm.PreparedSHA {
 		return fmt.Errorf("prepared target differs from the Hunt run's preparation")
+	}
+	if spec.Template != nil {
+		source, invoked, rerr := spec.Template.Render(v.Index)
+		if rerr != nil {
+			return fmt.Errorf("harness template: %w", rerr)
+		}
+		harness = []byte(source)
+		m.GeneratedInvoked = invoked
 	}
 	m.Classpath = append([]string{}, v.Run.Artifacts.Classpath...)
 	for _, p := range m.Classpath {
