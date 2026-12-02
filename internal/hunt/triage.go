@@ -73,7 +73,7 @@ func triage(ctx context.Context, s *state.Store, claim state.Claim, m Manifest, 
 			if err != nil {
 				return err
 			}
-			commit.Candidates = append(commit.Candidates, state.Candidate{ID: id, Canonical: canonical, SourceIdentity: c.Unit.SourceIdentity, PayloadSHA: payloadSHA})
+			commit.Candidates = append(commit.Candidates, state.Candidate{ID: id, Canonical: canonical, SourceIdentity: candidateSource(c, candidate), PayloadSHA: payloadSHA})
 			commit.Occurrences = append(commit.Occurrences, state.CandidateOccurrence{CandidateID: id, UnitID: c.Unit.ID, TaskID: claim.TaskID, PayloadSHA: payloadSHA})
 		}
 	}
@@ -199,4 +199,21 @@ func assess(ctx context.Context, s *state.Store, m Manifest, c Context, candidat
 		out[i].Result = raw
 	}
 	return out, nil
+}
+
+// candidateSource is the source identity of a candidate: the prepared input
+// and analysis plus the class bytes and source file of the method the root
+// cause sits in. It is not the reporting unit's identity: a defect in a
+// shared superclass or helper (AbstractUnArchiver#extractFile, reached from
+// TarUnArchiver#execute and AbstractZipUnArchiver#execute) is one candidate
+// with one identity, whichever entry class found it.
+func candidateSource(c Context, v Candidate) string {
+	var class string
+	for _, m := range c.Methods {
+		if m.ID == v.TargetID {
+			class = m.Method.ClassSHA256
+		}
+	}
+	b, _ := json.Marshal([]string{c.PreparedSHA, c.AnalysisID, class, v.RootCause.SHA})
+	return hash(b)
 }
