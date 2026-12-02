@@ -831,12 +831,46 @@ func TestCalleeContextGapWithFlag(t *testing.T) {
 	if !gap {
 		t.Error("callee-closure gap not recorded when -callees is set")
 	}
+	// The sanitizer-named helper (callee-quote) is ordered before the other.
+	if err := Resume(context.Background(), dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	s, snap, _, _ := load(t, dir)
+	found := false
+	for _, u := range snap.Coverage {
+		if u.Status != "planned" {
+			continue
+		}
+		raw, err := s.Get(context.Background(), u.PayloadSHA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p UnitPayload
+		if err := jsonx.Decode(raw, &p, false); err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range p.Entry.Witness {
+			if w.Kind != WitnessCallee {
+				continue
+			}
+			found = true
+			if len(w.Methods) != 2 || w.Methods[0].Method.Name != "callee_quote" || w.Methods[1].Method.Name != "callee_shell" {
+				t.Fatalf("callee witness order = %+v", w.Methods)
+			}
+		}
+	}
+	if !found {
+		t.Error("no callee witness attached with -callees")
+	}
 }
 
 func TestCalleeContextOffByDefault(t *testing.T) {
 	work, q := fixture(t)
 	dir := filepath.Join(t.TempDir(), "state")
 	if err := Start(context.Background(), Options{Work: work, State: dir, Limits: DefaultLimits(), Offline: true, Querier: q}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Resume(context.Background(), dir, nil); err != nil {
 		t.Fatal(err)
 	}
 	_, snap, _, c := load(t, dir)
