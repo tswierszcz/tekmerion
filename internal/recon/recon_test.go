@@ -42,8 +42,9 @@ func (d *discovery) Query(_ context.Context, raw []byte) (*ariadne.Result, error
 	var request struct {
 		Operation string `json:"operation"`
 		Filters   struct {
-			Nodes  []string `json:"node_ids"`
-			Prefix string   `json:"declared_class_prefix"`
+			Nodes       []string `json:"node_ids"`
+			Prefix      string   `json:"declared_class_prefix"`
+			ClassPrefix string   `json:"class_prefix"`
 		} `json:"filters"`
 		Targets []struct {
 			ID       string `json:"id"`
@@ -62,6 +63,18 @@ func (d *discovery) Query(_ context.Context, raw []byte) (*ariadne.Result, error
 			records = append(records, map[string]any{"record_type": "root", "node_id": fmt.Sprintf("node-%d", i)})
 		}
 	case "methods":
+		if request.Filters.ClassPrefix == "x.Path" {
+			// Constructors of the callee helpers' class: one configuring
+			// constructor and a two-line delegating one (trivial).
+			line := func(a, b int) map[string]any {
+				return map[string]any{"binding": "declared", "line_start": a, "line_end": b}
+			}
+			records = append(records,
+				map[string]any{"node_id": "ctor-config", "node_kind": "method", "method": map[string]any{"class": "x.Path", "name": "<init>", "descriptor": "(Z)V"}, "source": line(10, 20)},
+				map[string]any{"node_id": "ctor-delegate", "node_kind": "method", "method": map[string]any{"class": "x.Path", "name": "<init>", "descriptor": "()V"}, "source": line(30, 31)},
+				map[string]any{"node_id": "ctor-other", "node_kind": "method", "method": map[string]any{"class": "x.PathHelper", "name": "<init>", "descriptor": "()V"}, "source": line(40, 50)})
+			break
+		}
 		if len(request.Filters.Nodes) > 0 && (strings.HasPrefix(request.Filters.Nodes[0], "sink-") || strings.HasPrefix(request.Filters.Nodes[0], "src-")) {
 			for _, id := range request.Filters.Nodes {
 				records = append(records, map[string]any{"node_id": id, "node_kind": "method", "method": map[string]any{"method_id": "m-" + id}})
@@ -854,7 +867,9 @@ func TestCalleeContextGapWithFlag(t *testing.T) {
 				continue
 			}
 			found = true
-			if len(w.Methods) != 2 || w.Methods[0].Method.Name != "callee_quote" || w.Methods[1].Method.Name != "callee_shell" {
+			// Then the helper class's configuring constructor (the trivial
+			// delegating one and a prefix-matched other class are dropped).
+			if len(w.Methods) != 3 || w.Methods[0].Method.Name != "callee_quote" || w.Methods[1].Method.Name != "ctor_config" || w.Methods[2].Method.Name != "callee_shell" {
 				t.Fatalf("callee witness order = %+v", w.Methods)
 			}
 		}

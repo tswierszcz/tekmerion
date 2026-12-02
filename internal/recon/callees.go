@@ -3,6 +3,7 @@ package recon
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/tswierszcz/tekmerion/internal/jsonx"
@@ -53,6 +54,7 @@ func (a querier) calleeClosure(root string, maxDepth, maxVisit, maxNodes int) []
 	callers := map[string][]string{} // application callee -> application callers
 	frontier := []string{root}
 	n, visited := 0, 0
+explore:
 	for depth := 1; depth <= maxDepth && len(frontier) > 0 && visited < maxVisit; depth++ {
 		fresh := []string{}
 		parents := map[string]string{}
@@ -66,7 +68,7 @@ func (a querier) calleeClosure(root string, maxDepth, maxVisit, maxNodes int) []
 			raw, err := a.ask(map[string]any{"request_id": fmt.Sprintf("recon-callees-%d", n), "operation": "callees", "node_id": from, "limits": map[string]int{"max_records": 64}, "cursor": nil})
 			if err != nil {
 				a.c.Gaps = append(a.c.Gaps, "callee-closure discovery stopped early: "+err.Error())
-				return prioritize(nodes, order, callers, maxNodes)
+				break explore
 			}
 			var resp struct {
 				Records []struct {
@@ -75,7 +77,7 @@ func (a querier) calleeClosure(root string, maxDepth, maxVisit, maxNodes int) []
 			}
 			if err := jsonx.Decode(raw, &resp, true); err != nil {
 				a.c.Gaps = append(a.c.Gaps, "callee-closure response was unreadable")
-				return prioritize(nodes, order, callers, maxNodes)
+				break explore
 			}
 			for _, e := range resp.Records {
 				if e.To == "" || e.To == root {
@@ -91,10 +93,10 @@ func (a querier) calleeClosure(root string, maxDepth, maxVisit, maxNodes int) []
 			}
 		}
 		if len(fresh) > 0 {
-			info, err := a.calleeMethods(fmt.Sprintf("callee-methods-%d", n), fresh)
+			info, err := a.calleeMethods(fmt.Sprintf("callee-methods-%d", n), map[string]any{"node_ids": fresh})
 			if err != nil {
 				a.c.Gaps = append(a.c.Gaps, "callee-closure method resolution stopped early: "+err.Error())
-				return prioritize(nodes, order, callers, maxNodes)
+				break explore
 			}
 			frontier = frontier[:0]
 			for _, id := range fresh {
@@ -117,12 +119,73 @@ func (a querier) calleeClosure(root string, maxDepth, maxVisit, maxNodes int) []
 			}
 		}
 	}
-	return prioritize(nodes, order, callers, maxNodes)
+	ctors := a.receiverConstructors(root, nodes, order)
+	return prioritize(nodes, order, callers, ctors, maxNodes)
+}
+
+// Constructor context bounds: classes whose constructors are added, and
+// constructors kept per class.
+const (
+	ctorMaxClasses  = 4
+	ctorMaxPerClass = 2
+)
+
+// receiverConstructors returns the non-trivial constructors of the classes
+// that own the sanitizer hits and their chains (the entry's own class
+// excluded: Hunt already reads it), in first-appearance order. A helper's
+// behaviour often depends on configuration its constructor sets — the quote
+// delimiter BourneShell(boolean) installs decides what quoteAndEscape treats
+// as pre-quoted — and a constructor is not a callee of the entry, so the
+// closure never reaches it. Errors record a gap and return what was found.
+func (a querier) receiverConstructors(root string, nodes map[string]*calleeNode, order []string) []string {
+	rootInfo, err := a.calleeMethods("callee-root", map[string]any{"node_ids": []string{root}})
+	if err != nil {
+		a.c.Gaps = append(a.c.Gaps, "callee-closure constructor context skipped: "+err.Error())
+		return nil
+	}
+	classes := []string{}
+	for _, id := range hitPass(nodes, order) {
+		c := nodes[id].class
+		if c != "" && c != rootInfo[root].class && !slices.Contains(classes, c) && len(classes) < ctorMaxClasses {
+			classes = append(classes, c)
+		}
+	}
+	out := []string{}
+	for i, class := range classes {
+		info, err := a.calleeMethods(fmt.Sprintf("callee-ctors-%d", i), map[string]any{"class_prefix": class, "method_name": "<init>"})
+		if err != nil {
+			a.c.Gaps = append(a.c.Gaps, "callee-closure constructor context stopped early: "+err.Error())
+			return out
+		}
+		ids := []string{}
+		for id, m := range info {
+			if m.class == class && m.name == "<init>" && !m.external && !m.trivial {
+				ids = append(ids, id)
+			}
+		}
+		sort.Slice(ids, func(x, y int) bool {
+			if info[ids[x]].line != info[ids[y]].line {
+				return info[ids[x]].line < info[ids[y]].line
+			}
+			return ids[x] < ids[y]
+		})
+		for j, id := range ids {
+			if j == ctorMaxPerClass {
+				break
+			}
+			if _, known := nodes[id]; !known {
+				nodes[id] = &calleeNode{id: id, class: class, name: "<init>", depth: 1}
+			}
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // calleeMethod is what the closure needs to know about a reached method.
 type calleeMethod struct {
 	class, name       string
+	line              int // first source line, 0 when unknown
 	external, trivial bool
 }
 
@@ -131,8 +194,8 @@ type calleeMethod struct {
 // external. A method is trivial when it is a static initialiser, an exception
 // constructor, or spans at most two source lines (an accessor): such methods
 // are explored but emitted last.
-func (a querier) calleeMethods(label string, ids []string) (map[string]calleeMethod, error) {
-	records, err := a.discover("methods", label, map[string]any{"node_ids": ids}, inventoryRecords, inventoryPages)
+func (a querier) calleeMethods(label string, filters map[string]any) (map[string]calleeMethod, error) {
+	records, err := a.discover("methods", label, filters, inventoryRecords, inventoryPages)
 	if err != nil {
 		return nil, err
 	}
@@ -149,6 +212,9 @@ func (a querier) calleeMethods(label string, ids []string) (map[string]calleeMet
 			continue
 		}
 		m := calleeMethod{class: n.Method.Class, name: n.Method.Name, external: n.Body == "external"}
+		if n.Source != nil && n.Source.LineStart != nil {
+			m.line = *n.Source.LineStart
+		}
 		simple := m.class[strings.LastIndexAny(m.class, ".$")+1:]
 		switch {
 		case m.name == "<clinit>":
@@ -166,11 +232,12 @@ func (a querier) calleeMethods(label string, ids []string) (map[string]calleeMet
 // prioritize orders the explored application methods for the witness. First
 // every method whose name matches a sanitizer hint (shallowest first,
 // non-trivial only), each preceded by the shortest chain of non-trivial
-// callers from the root to it. Then the application callers of those hits,
+// callers from the root to it (hitPass). Then ctors, the constructors that
+// configure those methods' classes. Then the application callers of the hits,
 // each with its own chain — a caller is where the helper is applied to a
 // value. Then every other non-trivial method breadth-first, then the trivial
 // ones. The root is never emitted. At most maxNodes ids are returned.
-func prioritize(nodes map[string]*calleeNode, order []string, callers map[string][]string, maxNodes int) []string {
+func prioritize(nodes map[string]*calleeNode, order []string, callers map[string][]string, ctors []string, maxNodes int) []string {
 	out := []string{}
 	emitted := map[string]bool{}
 	emit := func(id string) {
@@ -182,30 +249,21 @@ func prioritize(nodes map[string]*calleeNode, order []string, callers map[string
 			out = append(out, id)
 		}
 	}
-	chain := func(id string) {
-		path := []string{}
-		for p := nodes[id].parent; p != ""; p = nodes[p].parent {
-			if !nodes[p].trivial {
-				path = append(path, p)
-			}
-		}
-		for i := len(path) - 1; i >= 0; i-- {
-			emit(path[i])
-		}
+	for _, id := range hitPass(nodes, order) {
 		emit(id)
 	}
-	// order is breadth-first, so hits come shallowest first.
-	hits := []string{}
-	for _, id := range order {
-		if n := nodes[id]; !n.trivial && sanitizerName(n.name) {
-			hits = append(hits, id)
-			chain(id)
-		}
+	for _, id := range ctors {
+		emit(id)
 	}
-	for _, id := range hits {
+	for _, id := range order {
+		if n := nodes[id]; n.trivial || !sanitizerName(n.name) {
+			continue
+		}
 		for _, c := range callers[id] {
 			if !nodes[c].trivial {
-				chain(c)
+				for _, p := range chainTo(nodes, c) {
+					emit(p)
+				}
 			}
 		}
 	}
@@ -218,6 +276,38 @@ func prioritize(nodes map[string]*calleeNode, order []string, callers map[string
 		emit(id)
 	}
 	return out
+}
+
+// hitPass lists, in breadth-first order, every non-trivial sanitizer-named
+// method preceded by its chain from the root, without repeats.
+func hitPass(nodes map[string]*calleeNode, order []string) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, id := range order {
+		if n := nodes[id]; n.trivial || !sanitizerName(n.name) {
+			continue
+		}
+		for _, p := range chainTo(nodes, id) {
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+// chainTo returns the non-trivial callers on the shortest discovered path from
+// the root to id (root excluded), then id itself.
+func chainTo(nodes map[string]*calleeNode, id string) []string {
+	path := []string{}
+	for p := nodes[id].parent; p != ""; p = nodes[p].parent {
+		if !nodes[p].trivial && nodes[p].depth > 0 {
+			path = append(path, p)
+		}
+	}
+	slices.Reverse(path)
+	return append(path, id)
 }
 
 // sanitizerName reports whether a method name matches a sanitizer hint. An
