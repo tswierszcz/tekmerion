@@ -185,7 +185,7 @@ func TestPromptListsExactResultKeys(t *testing.T) {
 	if k := jsonKeys(t, Candidate{}); !strings.HasSuffix(k, ", harness") {
 		t.Errorf("optional harness field moved in Candidate: %q", k)
 	}
-	for _, want := range []string{"A candidate may also include harness", "harness has exactly input, setup and call", `{"ref":"dest"}`} {
+	for _, want := range []string{"add harness to each candidate", "harness has exactly input, setup and call", `{"ref":"dest"}`} {
 		if !strings.Contains(promptFor(fcProperty()), want) {
 			t.Errorf("prompt lacks harness description %q", want)
 		}
@@ -347,7 +347,7 @@ func TestExemplarSectionInPrompt(t *testing.T) {
 	if exemplarSection(bare) != "" {
 		t.Error("exemplar section rendered without exemplars")
 	}
-	if PromptRevision != "hunt-10" {
+	if PromptRevision != "hunt-11" {
 		t.Errorf("prompt revision: %s", PromptRevision)
 	}
 }
