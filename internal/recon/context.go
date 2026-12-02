@@ -415,7 +415,7 @@ func (a querier) addWitnesses(inventory, selected []Entry, effect, sources map[s
 		inventory[i].Witness = w
 	}
 	if a.callees && len(picks) > 0 {
-		a.c.Gaps = append(a.c.Gaps, fmt.Sprintf("unit witness paths include a bounded callee closure from the entry (Ariadne callees over application methods, at most %d hops and %d explored methods, %d kept): methods whose names suggest quoting, escaping, normalisation or validation come first with the call chain to them and their callers, then other non-trivial methods breadth-first; graph callees and a naming heuristic only, not evidence that data flows through them, that they run, or that they sanitise anything", calleeMaxDepth, calleeMaxVisit, calleeMaxNodes))
+		a.c.Gaps = append(a.c.Gaps, fmt.Sprintf("unit witness paths include a bounded callee closure from the entry (Ariadne callees over application methods, at most %d hops and %d explored methods, %d kept): methods whose names suggest quoting, escaping, normalisation or validation come first with the call chain to them and their callers, then the non-trivial constructors of those methods' classes (receiver configuration such as quote delimiters; at most %d classes, %d each), then other non-trivial methods breadth-first; graph callees and a naming heuristic only, not evidence that data flows through them, that they run, or that they sanitise anything", calleeMaxDepth, calleeMaxVisit, calleeMaxNodes, ctorMaxClasses, ctorMaxPerClass))
 	}
 	if unresolved {
 		a.c.Gaps = append(a.c.Gaps, "some witness path nodes have no method record; they are left out of unit witness paths")

@@ -38,7 +38,7 @@ func TestPrioritizeSanitizerChainFirst(t *testing.T) {
 		{id: "quoteAndEscape", name: "quoteAndEscape", depth: 5, parent: "getRawCommandLine"},
 	}, map[string][]string{"quoteAndEscape": {"getRawCommandLine"}})
 
-	got := prioritize(nodes, order, callers, 16)
+	got := prioritize(nodes, order, callers, nil, 16)
 	want := []string{"getShellCommandline", "Shell.getShellCommandLine", "Shell.getCommandLine", "getRawCommandLine", "quoteAndEscape"}
 	if !slices.Equal(got[:len(want)], want) {
 		t.Fatalf("sanitizer chain not first: %v", got)
@@ -51,7 +51,7 @@ func TestPrioritizeSanitizerChainFirst(t *testing.T) {
 		t.Fatal("root emitted")
 	}
 	// A small budget keeps the chain, not the shallow accessors.
-	if got := prioritize(nodes, order, callers, 5); !slices.Equal(got, want) {
+	if got := prioritize(nodes, order, callers, nil, 5); !slices.Equal(got, want) {
 		t.Fatalf("budget 5 = %v, want %v", got, want)
 	}
 }
@@ -64,7 +64,7 @@ func TestPrioritizeNoHintIsBreadthFirst(t *testing.T) {
 		{id: "b", name: "getB", depth: 1, parent: "root", trivial: true},
 		{id: "c", name: "c", depth: 2, parent: "a"},
 	}, nil)
-	if got := prioritize(nodes, order, callers, 16); !slices.Equal(got, []string{"a", "c", "b"}) {
+	if got := prioritize(nodes, order, callers, nil, 16); !slices.Equal(got, []string{"a", "c", "b"}) {
 		t.Fatalf("got %v", got)
 	}
 }
@@ -80,7 +80,7 @@ func TestPrioritizeHitsBeforeCallers(t *testing.T) {
 		{id: "getExecutionPreamble", name: "getExecutionPreamble", depth: 2, parent: "getExecutable"},
 		{id: "quoteAndEscape", name: "quoteAndEscape", depth: 3, parent: "unifyQuotes"},
 	}, map[string][]string{"unifyQuotes": {"getExecutable", "getExecutionPreamble"}})
-	got := prioritize(nodes, order, callers, 16)
+	got := prioritize(nodes, order, callers, nil, 16)
 	want := []string{"getExecutable", "unifyQuotes", "quoteAndEscape", "getExecutionPreamble", "setValidFamilies"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
@@ -89,5 +89,22 @@ func TestPrioritizeHitsBeforeCallers(t *testing.T) {
 		if sanitizerName(name) != hit {
 			t.Errorf("sanitizerName(%q) = %v", name, !hit)
 		}
+	}
+}
+
+// TestPrioritizeConstructorsAfterHits: receiver constructors follow the
+// sanitizer chains and precede the hits' callers and the rest.
+func TestPrioritizeConstructorsAfterHits(t *testing.T) {
+	nodes, order, callers := calleeGraph([]calleeNode{
+		{id: "getExecutable", name: "getExecutable", depth: 1, parent: "root"},
+		{id: "other", name: "other", depth: 1, parent: "root"},
+		{id: "unifyQuotes", name: "unifyQuotes", depth: 2, parent: "getExecutable"},
+		{id: "preamble", name: "getExecutionPreamble", depth: 2, parent: "other"},
+	}, map[string][]string{"unifyQuotes": {"getExecutable", "preamble"}})
+	nodes["BourneShell.<init>"] = &calleeNode{id: "BourneShell.<init>", name: "<init>", depth: 1}
+	got := prioritize(nodes, order, callers, []string{"BourneShell.<init>"}, 16)
+	want := []string{"getExecutable", "unifyQuotes", "BourneShell.<init>", "other", "preamble"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
