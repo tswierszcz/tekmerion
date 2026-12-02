@@ -11,29 +11,32 @@ import (
 	"slices"
 	"unicode/utf8"
 
+	"github.com/tswierszcz/tekmerion/internal/harness"
 	"github.com/tswierszcz/tekmerion/internal/jsonx"
 	"github.com/tswierszcz/tekmerion/internal/recon"
 	"github.com/tswierszcz/tekmerion/internal/sandbox"
 )
 
 const (
-	SpecSchema    = "tekmerion-experiment-1"
-	RunSchema     = "tekmerion-experiment-run-1"
-	HarnessSchema = "tekmerion-harness-result-1"
-	CaseSchema    = "tekmerion-experiment-case-1"
-	AssessSchema  = "tekmerion-reproduction-1"
+	SpecSchema   = "tekmerion-experiment-1"
+	RunSchema    = "tekmerion-experiment-run-1"
+	CaseSchema   = "tekmerion-experiment-case-1"
+	AssessSchema = "tekmerion-reproduction-1"
 )
 
 // Spec declares one deterministic experiment. Every case runs the same
 // harness in a fresh worker; the first harness argument is always the
 // confinement directory, followed by the case arguments.
 type Spec struct {
-	Schema      string         `json:"schema_version"`
-	Property    string         `json:"property"`
-	Oracle      string         `json:"oracle,omitempty"`
-	HarnessName string         `json:"harness_name,omitempty"`
-	Harness     string         `json:"harness,omitempty"`
-	Template    *Template      `json:"harness_template,omitempty"`
+	Schema      string            `json:"schema_version"`
+	Property    string            `json:"property"`
+	Oracle      string            `json:"oracle,omitempty"`
+	HarnessName string            `json:"harness_name,omitempty"`
+	Harness     string            `json:"harness,omitempty"`
+	Template    *harness.Template `json:"harness_template,omitempty"`
+	// HarnessFrom "candidate" renders the harness from the Hunt candidate's own
+	// proposal (OW-6b) instead of a file or an inline template.
+	HarnessFrom string         `json:"harness_from,omitempty"`
 	HeapMB      int64          `json:"heap_mb"`
 	Limits      sandbox.Limits `json:"limits"`
 	Correction  *Correction    `json:"correction,omitempty"`
@@ -112,14 +115,29 @@ func (s Spec) Validate() error {
 	if _, err := selectOracle(s.oracleName()); err != nil {
 		return fmt.Errorf("experiment oracle: %w", err)
 	}
+	sources := 0
 	if s.Template != nil {
-		if s.HarnessName != "" || s.Harness != "" {
-			return fmt.Errorf("a spec supplies either harness_template or harness, not both")
-		}
-		if err := s.Template.validateStructure(); err != nil {
+		sources++
+	}
+	if s.HarnessFrom != "" {
+		sources++
+	}
+	if s.HarnessName != "" || s.Harness != "" {
+		sources++
+	}
+	if sources != 1 {
+		return fmt.Errorf("a spec supplies exactly one of harness, harness_template or harness_from")
+	}
+	switch {
+	case s.Template != nil:
+		if err := s.Template.ValidateStructure(); err != nil {
 			return err
 		}
-	} else if !harnessPattern.MatchString(s.HarnessName) || s.Harness == "" {
+	case s.HarnessFrom != "":
+		if s.HarnessFrom != "candidate" {
+			return fmt.Errorf("harness_from must be candidate")
+		}
+	case !harnessPattern.MatchString(s.HarnessName) || s.Harness == "":
 		return fmt.Errorf("harness_name must be a Java source file name such as Harness.java, and harness its path")
 	}
 	if err := s.Limits.Validate(); err != nil {

@@ -1,4 +1,4 @@
-package experiment
+package harness
 
 import (
 	"encoding/json"
@@ -57,7 +57,7 @@ public class Probe {
 	if invoked != "fx.Probe#run()Ljava/lang/String;" {
 		t.Fatalf("invoked = %q", invoked)
 	}
-	harness := filepath.Join(dir, generatedHarnessName+".java")
+	harness := filepath.Join(dir, GeneratedHarnessName+".java")
 	if err := os.WriteFile(harness, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}

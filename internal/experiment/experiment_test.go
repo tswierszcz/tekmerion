@@ -2,6 +2,7 @@ package experiment
 
 import (
 	"encoding/base64"
+	"github.com/tswierszcz/tekmerion/internal/harness"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,6 +40,8 @@ func TestSpecValidation(t *testing.T) {
 		"corrected candidate": func(s *Spec) { s.Cases[1].Variant = Corrected },
 		"oracle mismatch":     func(s *Spec) { s.Oracle = "canary-disclosure" },
 		"oracle unknown":      func(s *Spec) { s.Oracle = "no-such-oracle" },
+		"two harness sources": func(s *Spec) { s.HarnessFrom = "candidate" }, // already has harness file
+		"bad harness_from":    func(s *Spec) { s.HarnessName = ""; s.Harness = ""; s.HarnessFrom = "elsewhere" },
 	} {
 		s := good
 		s.Cases = append([]Case{}, good.Cases...)
@@ -60,6 +63,13 @@ func TestSpecValidation(t *testing.T) {
 	if err := s.Validate(); err != nil {
 		t.Errorf("explicit matching oracle rejected: %v", err)
 	}
+	// harness_from candidate is a valid lone harness source.
+	fromCand := good
+	fromCand.Cases = append([]Case{}, good.Cases...)
+	fromCand.HarnessName, fromCand.Harness, fromCand.HarnessFrom = "", "", "candidate"
+	if err := fromCand.Validate(); err != nil {
+		t.Errorf("harness_from candidate rejected: %v", err)
+	}
 }
 
 func TestFilesystemEscapeOracle(t *testing.T) {
@@ -67,7 +77,7 @@ func TestFilesystemEscapeOracle(t *testing.T) {
 	if o.Name() != "filesystem-escape" {
 		t.Fatalf("name = %q", o.Name())
 	}
-	h := &HarnessReport{Schema: HarnessSchema, Invoked: "api"}
+	h := &HarnessReport{Schema: harness.HarnessSchema, Invoked: "api"}
 	jailOnly := &Listing{Entries: []Entry{{Path: "jail"}, {Path: "jail/a"}}}
 	empty := &Listing{Entries: []Entry{}}
 
@@ -113,7 +123,7 @@ func TestCanaryDisclosureOracle(t *testing.T) {
 	if err != nil || string(b) != secret {
 		t.Fatalf("canary file not written with the secret: %v", err)
 	}
-	h := &HarnessReport{Schema: HarnessSchema, Invoked: "read"}
+	h := &HarnessReport{Schema: harness.HarnessSchema, Invoked: "read"}
 
 	held := o.Evaluate(OracleInput{Harness: h, Output: []byte("returned nothing sensitive\n"), Secrets: plan.Secrets})
 	if held.Assertion != "held" {
@@ -144,7 +154,7 @@ func TestEvaluationSentinelOracle(t *testing.T) {
 		t.Fatalf("unexpected plan: %+v", plan)
 	}
 	marker, product := plan.Secrets[0], plan.Secrets[1]
-	h := &HarnessReport{Schema: HarnessSchema, Invoked: "load"}
+	h := &HarnessReport{Schema: harness.HarnessSchema, Invoked: "load"}
 
 	held := o.Evaluate(OracleInput{Harness: h, Case: &Listing{Entries: []Entry{{Path: "jail"}}}, Output: []byte("parsed ok\n"), Secrets: plan.Secrets})
 	if held.Assertion != "held" {
@@ -222,8 +232,8 @@ func TestObserveBoundsEntries(t *testing.T) {
 }
 
 func TestClassifyAndAssess(t *testing.T) {
-	ok := &HarnessReport{Schema: HarnessSchema, Invoked: "api"}
-	exc := &HarnessReport{Schema: HarnessSchema, Invoked: "api", Exception: "java.io.IOException: denied"}
+	ok := &HarnessReport{Schema: harness.HarnessSchema, Invoked: "api"}
+	exc := &HarnessReport{Schema: harness.HarnessSchema, Invoked: "api", Exception: "java.io.IOException: denied"}
 	r := &sandbox.Result{}
 	for _, c := range []struct {
 		r    sandbox.Result

@@ -265,6 +265,15 @@ Increments:
   operator-written harness. Acceptance: one paid Hunt on a pilot unit yields a
   spec that reproduces with the same outcome.
 
+  OW-6b implemented: the harness template type moved to `internal/harness`
+  (imported by both hunt and experiment; no import cycle). A Hunt candidate may
+  carry an optional `harness` template; Hunt checks its structure at parse time
+  (it has the context, not the whole index), and an experiment spec with
+  `harness_from: "candidate"` renders that proposal against the prepared index
+  at experiment time. Prompt revision hunt-10 describes the optional harness and
+  its value-token vocabulary. Remaining for the acceptance: one paid Hunt that
+  proposes a harness reproducing a pilot.
+
 ### OW-7 — per-property exemplars in Hunt
 Add `exemplars` (hypothesis → evidence → verdict, original wording) per property
 to the Hunt context, bounded by the existing byte/method caps.
