@@ -50,7 +50,10 @@ func (p *localModel) Complete(_ context.Context, r llm.Request) (*llm.Result, er
 			o.Conclusion = "candidates"
 		}
 	}
-	raw, _ := json.Marshal(o)
+	raw, err := MarshalWire(o, c)
+	if err != nil {
+		return nil, err
+	}
 	if p.outputs == nil {
 		p.outputs = map[string]json.RawMessage{}
 	}

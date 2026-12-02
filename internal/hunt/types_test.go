@@ -16,7 +16,7 @@ func testContext() Context {
 	text := "    Files.write(target, body);"
 	citation := recon.Citation{Path: "src/Write.java", SHA: hash([]byte(text)), Start: 20, End: 20}
 	method := Method{ID: "write", Method: sourceindex.Method{Class: "fx.Write", Name: "write", Descriptor: "()V", ClassSHA256: hash([]byte("class"))}, InstanceID: "app", Source: citation}
-	c := Context{Schema: ContextSchema, Property: "file-confinement", Repository: "example", Unit: state.CoverageSeed{ID: hash([]byte("unit"))}, Entry: recon.Entry{ID: "entry", Source: &citation}, PromptSHA: hash([]byte(promptFor(fcProperty()))), Methods: []Method{method}, Excerpts: []recon.Excerpt{{Citation: citation, Text: text}}, Declarations: []string{"caller may choose a relative name"}, Gaps: []string{"runtime unexamined"}}
+	c := Context{Schema: ContextSchema, Property: "file-confinement", Repository: "example", Unit: state.CoverageSeed{ID: hash([]byte("unit"))}, Entry: recon.Entry{ID: "entry", Source: &citation}, PromptSHA: hash([]byte(promptFor(fcProperty()))), Methods: []Method{method}, Excerpts: []recon.Excerpt{{ID: "e1", Citation: citation, Text: text}}, Declarations: []string{"caller may choose a relative name"}, Gaps: []string{"runtime unexamined"}}
 	c.Identity = identity(c)
 	return c
 }
@@ -70,7 +70,7 @@ func TestValidateGroundingAndAuthority(t *testing.T) {
 			}
 		})
 	}
-	raw, _ := json.Marshal(good)
+	raw, _ := MarshalWire(good, c)
 	raw = []byte(strings.TrimSuffix(string(raw), "}") + `,"confirmed":true}`)
 	if _, err := ParseOutput(raw, c); err == nil {
 		t.Fatal("accepted fabricated decision field")
@@ -95,7 +95,7 @@ func TestAnchorWordingSharesIdentity(t *testing.T) {
 	citation := recon.Citation{Path: "src/Unpack.java", SHA: hash([]byte(text)), Start: 10, End: 15}
 	c := testContext()
 	c.Methods[0].Source = citation
-	c.Excerpts = []recon.Excerpt{{Citation: citation, Text: text}}
+	c.Excerpts = []recon.Excerpt{{ID: "e1", Citation: citation, Text: text}}
 	c.Identity = identity(c)
 	v := candidateFor(c, c.Methods[0], "one")
 	ids := map[string]string{}
@@ -173,7 +173,7 @@ func TestPromptListsExactResultKeys(t *testing.T) {
 		"check":     "Each check has exactly " + jsonKeys(t, Check{}) + ".",
 		"candidate": "Each candidate has exactly " + jsonKeys(t, Candidate{}) + ".",
 		"fact":      "Each fact has exactly text, origin (user_declared or model_inferred), citations.",
-		"citation":  "Each citation has exactly " + jsonKeys(t, recon.Citation{}) + " ",
+		"citation":  "Each citation has exactly excerpt, line_start and line_end:",
 	} {
 		if !strings.Contains(promptFor(fcProperty()), want) {
 			t.Errorf("prompt does not state the %s keys: %q", name, want)
@@ -185,7 +185,10 @@ func TestPromptListsExactResultKeys(t *testing.T) {
 }
 func TestEchoedInputFieldsRejected(t *testing.T) {
 	c := testContext()
-	raw, _ := json.Marshal(resultFor(c))
+	raw, err := MarshalWire(resultFor(c), c)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := ParseOutput(raw, c); err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +336,48 @@ func TestExemplarSectionInPrompt(t *testing.T) {
 	if exemplarSection(bare) != "" {
 		t.Error("exemplar section rendered without exemplars")
 	}
-	if PromptRevision != "hunt-8" {
+	if PromptRevision != "hunt-9" {
 		t.Errorf("prompt revision: %s", PromptRevision)
+	}
+}
+
+// TestCitationsByExcerptID: Hunt cites saved excerpts by id; ParseOutput
+// resolves path and hash, and rejects an unknown id, a range outside that one
+// excerpt and a copied path/hash citation.
+func TestCitationsByExcerptID(t *testing.T) {
+	c := testContext()
+	raw, err := MarshalWire(resultFor(c), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"excerpt":"e1"`) || strings.Contains(string(raw), `"sha256"`) {
+		t.Fatalf("wire form still copies hashes: %s", raw)
+	}
+	o, err := ParseOutput(raw, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Candidates[0].RootCause != c.Methods[0].Source {
+		t.Fatalf("root cause not resolved: %+v", o.Candidates[0].RootCause)
+	}
+	good := string(raw)
+	e := c.Excerpts[0]
+	legacy, _ := json.Marshal(resultFor(c))
+	for name, bad := range map[string]string{
+		"unknown id":    strings.Replace(good, `"excerpt":"e1"`, `"excerpt":"e9"`, 1),
+		"outside range": strings.Replace(good, fmt.Sprintf(`"excerpt":"e1","line_end":%d`, e.End), fmt.Sprintf(`"excerpt":"e1","line_end":%d`, e.End+50), 1),
+		"copied path":   string(legacy),
+	} {
+		if bad == good {
+			t.Fatalf("%s: mutation did not apply", name)
+		}
+		if _, err := ParseOutput([]byte(bad), c); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	stray := resultFor(c)
+	stray.Candidates[0].Principal.Citations = []recon.Citation{{Path: "Other.java", SHA: "sha256:x", Start: 1, End: 2}}
+	if _, err := MarshalWire(stray, c); err == nil {
+		t.Error("MarshalWire accepted a citation outside every excerpt")
 	}
 }
