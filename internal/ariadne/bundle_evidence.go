@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 )
 
 // checkBundleEvidence binds copied records and roots to hash-verified datasets.
@@ -30,13 +31,8 @@ func checkBundleEvidence(dir string, req *RequestHead, raw []byte) error {
 		return fmt.Errorf("bundle identity hash/analysis mismatch")
 	}
 	var identity struct {
-		Provenance map[string]any `json:"provenance"`
-		Datasets   []struct {
-			Path  string `json:"path"`
-			SHA   string `json:"sha256"`
-			Size  int64  `json:"size_bytes"`
-			Count int    `json:"record_count"`
-		} `json:"datasets"`
+		Provenance map[string]any  `json:"provenance"`
+		Datasets   []bundleDataset `json:"datasets"`
 	}
 	if err := json.Unmarshal(b.RawIdentity, &identity); err != nil {
 		return err
@@ -44,71 +40,11 @@ func checkBundleEvidence(dir string, req *RequestHead, raw []byte) error {
 	if !reflect.DeepEqual(doc["provenance"], identity.Provenance) {
 		return fmt.Errorf("response provenance differs from bundle")
 	}
-	var schema map[string]any
-	if err := json.Unmarshal(contract.Schema, &schema); err != nil {
+	vb, err := verifiedDatasets(dir, b.AnalysisID, identity.Datasets)
+	if err != nil {
 		return err
 	}
-	defs := schema["$defs"].(map[string]any)
-	records := map[string]map[string]any{}
-	roots := map[any]bool{}
-	paths := map[string]bool{}
-	var gapCount int64
-	for _, dataset := range identity.Datasets {
-		if paths[dataset.Path] {
-			return fmt.Errorf("duplicate bundle dataset")
-		}
-		paths[dataset.Path] = true
-		data, err := readBundleMember(dir, dataset.Path)
-		if err != nil {
-			return err
-		}
-		if int64(len(data)) != dataset.Size || sha256Of(data) != dataset.SHA {
-			return fmt.Errorf("bundle dataset %s hash/size mismatch", dataset.Path)
-		}
-		if len(data) == 0 || data[len(data)-1] != '\n' {
-			return fmt.Errorf("bundle dataset must end in LF")
-		}
-		scanner := bufio.NewScanner(bytes.NewReader(data))
-		scanner.Buffer(make([]byte, 4096), 64*1024*1024)
-		count := 0
-		for scanner.Scan() {
-			v, err := parseUniqueJSON(scanner.Bytes())
-			if err != nil {
-				return err
-			}
-			r, ok := v.(map[string]any)
-			if !ok {
-				return fmt.Errorf("bundle record must be object")
-			}
-			if err := schemaValue(defs["Record"].(map[string]any), r, defs, fmt.Sprintf("bundle %s record %d", dataset.Path, count+1)); err != nil {
-				return err
-			}
-			key, err := recordKey(r)
-			if err != nil {
-				return err
-			}
-			if records[key] != nil {
-				return fmt.Errorf("duplicate bundle record %s", key)
-			}
-			records[key] = r
-			if r["record_type"] == "gap" {
-				gapCount++
-			}
-			if r["record_type"] == "root" {
-				roots[r["node_id"]] = true
-			}
-			count++
-		}
-		if err := scanner.Err(); err != nil {
-			return err
-		}
-		if count != dataset.Count {
-			return fmt.Errorf("bundle dataset record count mismatch")
-		}
-	}
-	if err := checkBundleGraph(records); err != nil {
-		return err
-	}
+	records, roots, gapCount := vb.records, vb.roots, vb.gapCount
 	field := "evidence"
 	if doc["operation"] != "reachability" {
 		field = "records"
@@ -163,6 +99,121 @@ func checkBundleEvidence(dir string, req *RequestHead, raw []byte) error {
 		}
 	}
 	return nil
+}
+
+// bundleDataset is one dataset entry of a bundle's identity.
+type bundleDataset struct {
+	Path  string `json:"path"`
+	SHA   string `json:"sha256"`
+	Size  int64  `json:"size_bytes"`
+	Count int    `json:"record_count"`
+}
+
+// verifiedBundle is a bundle's datasets after schema, uniqueness, count and
+// graph checks: the frozen records a response is compared against.
+type verifiedBundle struct {
+	records  map[string]map[string]any
+	roots    map[any]bool
+	gapCount int64
+}
+
+// verifiedCache keeps each verified bundle for the life of the process, keyed
+// by directory and analysis id. The id is the hash of the identity document,
+// which lists every dataset's hash, so a cached entry is reused only after
+// every dataset file on disk has been hashed again on this call and matched
+// the identity: the files are re-verified per response, while the expensive
+// per-record schema and graph checks run once per bundle instead of once per
+// query.
+var verifiedCache = struct {
+	sync.Mutex
+	m map[string]*verifiedBundle
+}{m: map[string]*verifiedBundle{}}
+
+// verifiedDatasets reads and hash-checks every dataset, then returns the
+// verified records, from the cache when this bundle was verified before.
+func verifiedDatasets(dir, analysisID string, datasets []bundleDataset) (*verifiedBundle, error) {
+	paths := map[string]bool{}
+	data := make([][]byte, len(datasets))
+	for i, dataset := range datasets {
+		if paths[dataset.Path] {
+			return nil, fmt.Errorf("duplicate bundle dataset")
+		}
+		paths[dataset.Path] = true
+		raw, err := readBundleMember(dir, dataset.Path)
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(raw)) != dataset.Size || sha256Of(raw) != dataset.SHA {
+			return nil, fmt.Errorf("bundle dataset %s hash/size mismatch", dataset.Path)
+		}
+		data[i] = raw
+	}
+	key := analysisID
+	if abs, err := filepath.Abs(dir); err == nil {
+		key = abs + "\x00" + analysisID
+	}
+	verifiedCache.Lock()
+	vb := verifiedCache.m[key]
+	verifiedCache.Unlock()
+	if vb != nil {
+		return vb, nil
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(contract.Schema, &schema); err != nil {
+		return nil, err
+	}
+	defs := schema["$defs"].(map[string]any)
+	vb = &verifiedBundle{records: map[string]map[string]any{}, roots: map[any]bool{}}
+	for i, dataset := range datasets {
+		raw := data[i]
+		if len(raw) == 0 || raw[len(raw)-1] != '\n' {
+			return nil, fmt.Errorf("bundle dataset must end in LF")
+		}
+		scanner := bufio.NewScanner(bytes.NewReader(raw))
+		scanner.Buffer(make([]byte, 4096), 64*1024*1024)
+		count := 0
+		for scanner.Scan() {
+			v, err := parseUniqueJSON(scanner.Bytes())
+			if err != nil {
+				return nil, err
+			}
+			r, ok := v.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("bundle record must be object")
+			}
+			if err := schemaValue(defs["Record"].(map[string]any), r, defs, fmt.Sprintf("bundle %s record %d", dataset.Path, count+1)); err != nil {
+				return nil, err
+			}
+			key, err := recordKey(r)
+			if err != nil {
+				return nil, err
+			}
+			if vb.records[key] != nil {
+				return nil, fmt.Errorf("duplicate bundle record %s", key)
+			}
+			vb.records[key] = r
+			if r["record_type"] == "gap" {
+				vb.gapCount++
+			}
+			if r["record_type"] == "root" {
+				vb.roots[r["node_id"]] = true
+			}
+			count++
+		}
+		if err := scanner.Err(); err != nil {
+			return nil, err
+		}
+		if count != dataset.Count {
+			return nil, fmt.Errorf("bundle dataset record count mismatch")
+		}
+	}
+	if err := checkBundleGraph(vb.records); err != nil {
+		return nil, err
+	}
+	verifiedCache.Lock()
+	verifiedCache.m[key] = vb
+	verifiedCache.Unlock()
+	return vb, nil
 }
 
 func recordKey(r map[string]any) (string, error) {
