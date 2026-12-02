@@ -31,8 +31,9 @@ type Spec struct {
 	Schema      string         `json:"schema_version"`
 	Property    string         `json:"property"`
 	Oracle      string         `json:"oracle,omitempty"`
-	HarnessName string         `json:"harness_name"`
-	Harness     string         `json:"harness"`
+	HarnessName string         `json:"harness_name,omitempty"`
+	Harness     string         `json:"harness,omitempty"`
+	Template    *Template      `json:"harness_template,omitempty"`
 	HeapMB      int64          `json:"heap_mb"`
 	Limits      sandbox.Limits `json:"limits"`
 	Correction  *Correction    `json:"correction,omitempty"`
@@ -111,7 +112,14 @@ func (s Spec) Validate() error {
 	if _, err := selectOracle(s.oracleName()); err != nil {
 		return fmt.Errorf("experiment oracle: %w", err)
 	}
-	if !harnessPattern.MatchString(s.HarnessName) || s.Harness == "" {
+	if s.Template != nil {
+		if s.HarnessName != "" || s.Harness != "" {
+			return fmt.Errorf("a spec supplies either harness_template or harness, not both")
+		}
+		if err := s.Template.validateStructure(); err != nil {
+			return err
+		}
+	} else if !harnessPattern.MatchString(s.HarnessName) || s.Harness == "" {
 		return fmt.Errorf("harness_name must be a Java source file name such as Harness.java, and harness its path")
 	}
 	if err := s.Limits.Validate(); err != nil {

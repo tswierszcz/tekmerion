@@ -232,6 +232,39 @@ control shape. This closes the RH-T4 follow-up.
 Acceptance: a generated harness reproduces one existing pilot that currently
 uses a hand-written harness, with an identical outcome.
 
+#### OW-6 design (2026-12-02)
+All four hand-written pilot harnesses (zt-zip unpack/unwrap, plexus-archiver,
+plexus-utils) share one skeleton: materialise the case input, construct and
+configure the target object, make one public API call, catch any throwable and
+print the `tekmerion-harness-result-1` line naming the invoked method. They
+differ only in three typed holes:
+
+| Hole | Values (closed vocabulary, no free code) |
+|---|---|
+| `input` | `archive-file` (one-entry ZIP written inside the case dir), `archive-bytes` (InputStream over an in-memory ZIP), `string` (the case argument itself) |
+| `setup` | constructor of a named class plus up to 8 setter calls; each argument is a value token: `$DEST`, `$INPUT`, `$ARG`, a quoted string literal, a boolean/int literal, `null`, or `identity(<interface>#<method>)` for a single-method String→String mapper |
+| `call` | one method on the configured object or a static method of a named class, arguments as value tokens |
+
+Every class, constructor and method named in a hole must resolve to an exact
+entry of the prepared source index (build-verified binding), so a spec cannot
+name code that is not in the target. The generator renders one Java file from
+the per-oracle template; host code compiles and runs it in the sandbox exactly
+as a checked-in harness today, and records the structured spec and the
+rendered source as evidence. The fail-before / hold-after control shape is
+unchanged (cases and corrected patch stay in the experiment spec).
+
+Increments:
+- **OW-6a — operator-authored structured spec.** `experiment.json` may carry
+  `harness_template` (oracle, input, setup, call) instead of a Java file.
+  Acceptance (from the plan): the generated harness reproduces the
+  plexus-archiver zip slip and the plexus-utils command execution pilots with
+  outcomes identical to their hand-written harnesses (free, local).
+- **OW-6b — Hunt proposes the structured spec.** The candidate's free-text
+  `experiment` gains a structured `harness` proposal validated against the
+  same index (prompt revision bump); experiment can run from it without an
+  operator-written harness. Acceptance: one paid Hunt on a pilot unit yields a
+  spec that reproduces with the same outcome.
+
 ### OW-7 — per-property exemplars in Hunt
 Add `exemplars` (hypothesis → evidence → verdict, original wording) per property
 to the Hunt context, bounded by the existing byte/method caps.
