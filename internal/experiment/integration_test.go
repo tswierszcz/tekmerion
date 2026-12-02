@@ -156,3 +156,33 @@ func TestRealExperimentReproducesControlCandidate(t *testing.T) {
 		t.Fatalf("tampered target: %+v", snap2.Reproductions)
 	}
 }
+
+// TestRelativeStateDirRunsCases: a relative -state must not block the run.
+// Sandbox mounts need absolute host paths, so Resume resolves the directory;
+// before that, every case was "blocked" with no target code run.
+func TestRelativeStateDirRunsCases(t *testing.T) {
+	ctx, work, huntDir, candidate := huntWithCandidate(t)
+	spec, err := filepath.Abs("../../testdata/experiments/extractor/experiment.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	if err := Start(ctx, Options{Hunt: huntDir, Work: work, Spec: spec, Candidate: candidate, State: "experiment"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Resume(ctx, "experiment"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := state.Open(ctx, "experiment")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	snap, _, _, err := load(ctx, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Reproductions) != 1 || snap.Reproductions[0].Outcome == "blocked" {
+		t.Fatalf("relative state dir: %+v", snap.Reproductions)
+	}
+}

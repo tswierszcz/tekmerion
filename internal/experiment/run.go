@@ -293,6 +293,12 @@ func worker() string { return "experiment-" + rand.Text() }
 // Resume runs the remaining tasks in order. Completed work is never rerun; an
 // interrupted case reruns in a fresh scratch directory as a new attempt.
 func Resume(ctx context.Context, dir string) error {
+	// Sandbox mounts need absolute host paths; a relative -state would make
+	// every case "blocked" before any target code ran.
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
 	s, err := state.Open(ctx, dir)
 	if err != nil {
 		return err
@@ -767,6 +773,10 @@ type ReplayResult struct {
 // experiment's spec, harness and patch artifacts (a derived run copies them).
 // The original experiment's observations are never read.
 func Replay(ctx context.Context, s *state.Store, dir string, m Manifest, spec Spec, variant *VariantRecord, prefix string, attempt int) (*ReplayResult, error) {
+	dir, err := filepath.Abs(dir) // sandbox mounts need absolute host paths
+	if err != nil {
+		return nil, err
+	}
 	scratch := filepath.Join(dir, "scratch")
 	if err := os.MkdirAll(scratch, 0700); err != nil {
 		return nil, err

@@ -17,6 +17,7 @@ import (
 	"github.com/tswierszcz/tekmerion/internal/ariadne"
 	"github.com/tswierszcz/tekmerion/internal/hunt"
 	"github.com/tswierszcz/tekmerion/internal/llm"
+	"github.com/tswierszcz/tekmerion/internal/llm/envelope"
 	"github.com/tswierszcz/tekmerion/internal/manifest"
 	"github.com/tswierszcz/tekmerion/internal/prepare"
 	"github.com/tswierszcz/tekmerion/internal/recon"
@@ -30,7 +31,11 @@ type writeEntryModel struct{ calls int }
 func (p *writeEntryModel) Complete(_ context.Context, r llm.Request) (*llm.Result, error) {
 	p.calls++
 	var c hunt.Context
-	if err := json.Unmarshal([]byte(r.Messages[1].Content), &c); err != nil {
+	content := r.Messages[1].Content
+	if inner, ok := envelope.Unwrap(content); ok {
+		content = inner // the request carries the context inside an untrusted-data envelope
+	}
+	if err := json.Unmarshal([]byte(content), &c); err != nil {
 		return nil, err
 	}
 	o := hunt.Output{Schema: hunt.ResultSchema, InputIdentity: c.Identity, Conclusion: "deferred", Reason: "Synthetic test fixture; no semantic review", Checks: []hunt.Check{}, Candidates: []hunt.Candidate{}, Gaps: c.Gaps}
