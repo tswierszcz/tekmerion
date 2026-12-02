@@ -106,9 +106,6 @@ func (s *Store) CommitHunt(ctx context.Context, c Claim, resultSHA string, in Hu
 		return err
 	}
 	for i, v := range in.Candidates {
-		if v.SourceIdentity != source {
-			return fmt.Errorf("candidate source identity differs from coverage")
-		}
 		var canonical, identity string
 		err = tx.QueryRowContext(ctx, "SELECT canonical,source_identity FROM candidates WHERE run_id=? AND id=?", c.RunID, v.ID).Scan(&canonical, &identity)
 		if err == nil {

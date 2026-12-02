@@ -59,14 +59,18 @@ func TestHuntAtomicHistoryAndExactDedup(t *testing.T) {
 			if len(snap.Candidates) != 0 || len(snap.CoverageHistory) != 0 || len(snap.Occurrences) != 0 {
 				t.Fatal("failed transaction left candidate history")
 			}
-			bad = commit
-			bad.Candidates = append([]Candidate{}, commit.Candidates...)
-			bad.Candidates[0].SourceIdentity = digest([]byte("stale source"))
-			if err := s.CommitHunt(ctx, *claim, artifact.SHA, bad); err == nil {
-				t.Fatal("stale source accepted")
-			}
 			first = *claim
 			prior = commit
+		}
+		if i == 1 {
+			// The same candidate reported from another unit must carry the
+			// same source identity; a different one is a conflict.
+			bad := commit
+			bad.Candidates = append([]Candidate{}, commit.Candidates...)
+			bad.Candidates[0].SourceIdentity = digest([]byte("stale source"))
+			if err := s.CommitHunt(ctx, *claim, artifact.SHA, bad); !errors.Is(err, ErrConflict) {
+				t.Fatalf("conflicting candidate source identity: %v", err)
+			}
 		}
 		if err := s.CommitHunt(ctx, *claim, artifact.SHA, commit); err != nil {
 			t.Fatal(err)
