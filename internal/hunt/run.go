@@ -699,6 +699,9 @@ func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc r
 	if len(c.Methods) == 0 {
 		return c, fmt.Errorf("planned unit has no verified bounded source methods")
 	}
+	for i := range c.Excerpts {
+		c.Excerpts[i].ID = fmt.Sprintf("e%d", i+1) // Hunt cites excerpts by this id
+	}
 	c.Identity = identity(c)
 	b, _ := json.Marshal(c)
 	if len(b) > 64<<10 {

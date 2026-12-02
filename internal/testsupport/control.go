@@ -49,7 +49,10 @@ func (p *writeEntryModel) Complete(_ context.Context, r llm.Request) (*llm.Resul
 				Controls: "None observed in the bounded context", Counterarguments: "The caller may intend to grant this authority"})
 		}
 	}
-	raw, _ := json.Marshal(o)
+	raw, err := hunt.MarshalWire(o, c)
+	if err != nil {
+		return nil, err
+	}
 	zero := state.Money(0)
 	tokens := int64(100)
 	return &llm.Result{HTTPStatus: 200, RawResponse: raw, ID: fmt.Sprintf("local-%d", p.calls), Model: r.Model, Provider: r.Provider, Content: string(raw), Cost: &zero, Tokens: &tokens}, nil
