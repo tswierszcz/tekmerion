@@ -2,6 +2,7 @@ package hunt
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/tswierszcz/tekmerion/internal/recon"
@@ -64,12 +65,19 @@ func LoadPriorSAST(ctx context.Context, dir string) (*PriorSAST, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", dir, err)
 	}
+	raw, err := s.Get(ctx, snap.Run.ManifestSHA)
+	if err != nil {
+		return nil, err
+	}
+	var kind struct {
+		Schema string `json:"schema_version"`
+	}
+	if err := json.Unmarshal(raw, &kind); err != nil || kind.Schema != RunSchema {
+		return nil, fmt.Errorf("%s is not a Hunt run state", dir)
+	}
 	var m Manifest
 	if err := decode(ctx, s, snap.Run.ManifestSHA, &m); err != nil {
 		return nil, err
-	}
-	if m.Schema != RunSchema {
-		return nil, fmt.Errorf("%s is not a Hunt run", dir)
 	}
 	if m.SAST == nil {
 		return nil, fmt.Errorf("%s: prior Hunt run has no SAST provenance (it was not run with -sast)", dir)
