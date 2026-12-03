@@ -93,6 +93,12 @@ func Markdown(r *Report) string {
 			for _, c := range v.Controls {
 				fmt.Fprintf(&b, "- Control: %s\n", cell(c))
 			}
+			for _, x := range v.Disqualifiers {
+				fmt.Fprintf(&b, "- Disqualifier: %s\n", cell(x))
+			}
+			for _, x := range v.Contradictions {
+				fmt.Fprintf(&b, "- Contradiction between axes: %s\n", cell(x))
+			}
 		}
 		if len(f.Unresolved) > 0 {
 			b.WriteString("\nUnresolved facts:\n\n")

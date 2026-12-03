@@ -23,12 +23,13 @@ type Decision struct {
 	Novelty         string   `json:"novelty"`
 	EvidenceClass   string   `json:"evidence_class,omitempty"`
 	Disqualifiers   []string `json:"disqualifiers,omitempty"`
+	Contradictions  []string `json:"contradictions,omitempty"`
 	OutputSHA       string   `json:"verifier_output_sha256"`
 	ReplaySHA       string   `json:"replay_sha256"`
 	ExperimentRunID string   `json:"experiment_run_id"`
 }
 
-// decide applies tekmerion-decision-rules-3:
+// decide applies tekmerion-decision-rules-5 (rules 1-4 date from revision 3):
 //
 //  1. A verifier refutation of any claim rejects the candidate, whatever the
 //     experiment showed: an observed effect does not restore a refuted premise
@@ -55,6 +56,12 @@ type Decision struct {
 // rejected or needs_validation one; each examines the candidate itself (its
 // root-cause location and claim texts) or a contradiction between axes, and a
 // fired disqualifier is named in Disqualifiers and the reason.
+//
+// Revision 5 adds rule 6: cross-axis contradiction checks between the
+// verifier, the experiment, the fresh replay and the static (Ariadne) axis.
+// Every contradiction found is recorded in Contradictions whatever the label,
+// as audit data; one that undermines a would-be confirmed label also narrows it
+// to needs_validation. Like rule 5 it never widens a label.
 //
 // Defect follows the label; novelty is never decided here.
 func decide(d *Decision, c Context, o Output) {
@@ -95,19 +102,84 @@ func decide(d *Decision, c Context, o Output) {
 		}
 		d.Reason = "verifier decision " + o.Decision + "; unresolved: " + strings.Join(d.Unresolved, "; ")
 	}
-	disqualify(d, c)
+	narrow := contradictions(d, c, o)
+	disqualify(d, c, narrow)
 }
 
-// disqualify applies rule 5: mechanical checks that only narrow a would-be
-// confirmed label. A hard disqualifier (the candidate is not a shipped
-// vulnerability) rejects it; a soft one (the hypothesis is too weak to
-// confirm) sends it to needs_validation. It never runs on a label other than
-// confirmed, so it can only narrow.
-func disqualify(d *Decision, c Context) {
+// contradictions applies rule 6. It records each disagreement between axes in
+// d.Contradictions and returns the ones that must keep a supported, reproduced
+// candidate from confirmation. It never changes the label itself: disqualify
+// does, and only for a would-be confirmed one.
+func contradictions(d *Decision, c Context, o Output) []string {
+	var all, narrow []string
+	// Static axis vs experiment: Ariadne completed a search from every
+	// occurrence's public entry and proved no path, yet a harness reproduced the
+	// effect. The harness reached the code another way, so the finding is at
+	// most a dormant defect until a public-API path is shown.
+	if d.Reproduction == "reproduced" && len(c.Static) > 0 {
+		unreached := true
+		for _, st := range c.Static {
+			unreached = unreached && st.Search == "not_found"
+		}
+		if unreached {
+			x := "static-unreachable-but-reproduced: the Recon graph proved no path from any public entry while the harness reproduced the effect (dormant until a public-API path is shown)"
+			all, narrow = append(all, x), append(narrow, x)
+		}
+	}
+	// Recorded experiment vs fresh replay: a definite opposite result is a
+	// contradiction, not a missing fact (blocked or inconclusive replays are).
+	if d.Reproduction == "reproduced" && d.Replay == "not_reproduced" || d.Reproduction == "not_reproduced" && d.Replay == "reproduced" {
+		x := "replay-diverges: the recorded experiment was " + d.Reproduction + " but the fresh-worker replay was " + d.Replay
+		all, narrow = append(all, x), append(narrow, x)
+	}
+	// Verifier vs experiment: a refutation stands despite an observed effect
+	// (rule 1), but the disagreement is named.
+	if o.Decision == "refuted" && d.Reproduction == "reproduced" {
+		all = append(all, "refuted-despite-reproduction: the verifier refuted a premise of a candidate whose effect was reproduced")
+	}
+	// A supported verdict that still lists unresolved facts contradicts itself.
+	if o.Decision == "supported" && len(o.Unresolved) > 0 {
+		x := "supported-with-unresolved-facts: the verifier supported every claim but listed unresolved facts"
+		all, narrow = append(all, x), append(narrow, x)
+	}
+	// Evidence cited for a supported claim must agree with what was observed.
+	cases := map[string]CaseEvidence{}
+	for _, e := range c.Experiment.Cases {
+		cases[e.ID] = e
+	}
+	for _, a := range o.Claims {
+		if a.Status != "supported" {
+			continue
+		}
+		for _, e := range a.Evidence {
+			bad := ""
+			if e == "reproduction" && d.Reproduction != "reproduced" {
+				bad = "cites the reproduction, which is " + d.Reproduction
+			} else if ce, ok := cases[e]; ok && ce.Role == "candidate" && ce.Assertion == "held" {
+				bad = "cites candidate case " + e + ", whose assertion held"
+			}
+			if bad != "" {
+				x := "evidence-contradicts-claim: supported claim " + a.Claim + " " + bad
+				all, narrow = append(all, x), append(narrow, x)
+			}
+		}
+	}
+	d.Contradictions = all
+	return narrow
+}
+
+// disqualify applies rule 5 (and the narrowing part of rule 6): mechanical
+// checks that only narrow a would-be confirmed label. A hard disqualifier (the
+// candidate is not a shipped vulnerability) rejects it; a soft one (the
+// hypothesis is too weak to confirm, or the axes contradict each other) sends
+// it to needs_validation. It never runs on a label other than confirmed, so it
+// can only narrow.
+func disqualify(d *Decision, c Context, contradicted []string) {
 	if d.Label != "confirmed" {
 		return
 	}
 	var hard, soft []string
+	soft = append(soft, contradicted...)
 	// Reachability-aware: a sink the Recon graph reached from the public entry
 	// is shipped code, whatever its path, so the test-location check is skipped.
 	reached := false
