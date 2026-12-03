@@ -282,13 +282,23 @@ Acceptance: corpus delta shows no regression; added context stays within caps.
 ### OW-8 — `dormant` / `dark` statuses and validate disqualifiers
 Add coverage statuses `dormant` (real defect, unreachable from the public API;
 reopened when the graph changes) and `dark` (no oracle/tool can check it).
-Add mechanical disqualifier checks to `decide` (`tekmerion-decision-rules-3`):
+Add mechanical disqualifier checks to `decide` (`tekmerion-decision-rules-4`):
 test/example location (reachability-aware), privilege tautology, required
 chaining, hedging language, no security impact; plus contradiction checks
 (a reproduced effect with a `refuted` verdict, etc.). These narrow, never widen,
 an accepted finding.
 Acceptance: fixtures for each disqualifier; a `dormant` unit becomes a candidate
 when a later graph makes the sink reachable.
+
+OW-8a implemented (decision-rules-4, 2026-12-02): `decide` runs disqualifiers
+that only narrow a would-be `confirmed` label and never touch a rejected or
+needs_validation one. Hard disqualifiers reject (root cause in test/example
+code — reachability-aware, skipped when static evidence reached the sink; a
+claim stating no security impact); soft disqualifiers cap at
+`needs_validation` (privilege tautology, required chaining, hedging language).
+Fired names are recorded in the decision's `disqualifiers` and reason.
+Fixtures cover each. OW-8b (dormant/dark statuses and the reopen-on-graph
+behaviour, plus contradiction checks across axes) is still open.
 
 ### OW-9 — checker synthesis for variant hunting
 From a confirmed finding, generate a CodeQL/Semgrep rule validated by dual
