@@ -27,7 +27,7 @@ func TestDarkCoverage(t *testing.T) {
 		}
 	}
 	// Every catalogue property shipped today is observable with an implemented oracle.
-	for _, id := range []string{"file-confinement", "command-execution"} {
+	for _, id := range []string{"file-confinement", "command-execution", "file-read-confinement", "xml-external-entity", "unsafe-deserialization"} {
 		p, err := recon.SelectProperty(id)
 		if err != nil {
 			t.Fatal(err)

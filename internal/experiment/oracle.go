@@ -2,10 +2,13 @@ package experiment
 
 import (
 	"crypto/rand"
+	_ "embed"
 	"encoding/base64"
 	"fmt"
 	"math/big"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -13,30 +16,38 @@ import (
 	"github.com/tswierszcz/tekmerion/internal/sandbox"
 )
 
+//go:embed sentinel/EvaluationSentinel.java
+var evaluationSentinelSource []byte
+
 // OracleInput is everything an oracle may read to decide its assertion. It is
 // collected by trusted host code after the worker and all its descendants have
 // exited; the harness report classifies exceptions only and never decides the
 // assertion. Case/Tmp are the writable-directory listings; Output is the raw
-// worker stdout (bounded by the sandbox); Secrets are the per-case values this
-// oracle planted in Prepare and now searches for. OutputTruncated marks stdout
-// that hit the capture bound, so an output-based oracle can refuse to decide.
+// worker stdout (bounded by the sandbox); Files holds bounded promoted regular
+// files written by the worker (keyed by worker-relative path such as
+// "/case/jail/out.txt"); Secrets are the per-case values this oracle planted
+// in Prepare and now searches for. OutputTruncated marks stdout that hit the
+// capture bound, so an output-based oracle can refuse to decide.
 type OracleInput struct {
 	Case            *Listing
 	Tmp             *Listing
 	Harness         *HarnessReport
 	Output          []byte
 	OutputTruncated bool
+	Files           map[string][]byte
 	Secrets         []string
 }
 
 // OraclePlan is an oracle's per-case contribution to the worker: extra
-// read-only mounts, extra harness arguments appended after the case arguments,
-// and the secrets it planted (handed back to Evaluate as OracleInput.Secrets).
-// The filesystem-escape oracle contributes nothing, so its runs are unchanged.
+// read-only mounts, extra read-only classpath entries, extra harness arguments
+// appended after the case arguments, and the secrets it planted (handed back
+// to Evaluate as OracleInput.Secrets). The filesystem-escape oracle contributes
+// nothing, so its runs are unchanged.
 type OraclePlan struct {
-	Mounts  []sandbox.Mount
-	Args    []string
-	Secrets []string
+	Mounts    []sandbox.Mount
+	Classpath []string
+	Args      []string
+	Secrets   []string
 }
 
 // Verdict is an oracle's decision about one case: whether the security
@@ -177,35 +188,66 @@ func (canaryDisclosureOracle) Prepare(_ Case, dir string) (OraclePlan, error) {
 func (canaryDisclosureOracle) Evaluate(obs OracleInput) Verdict {
 	invoked, exception := invokedException(obs)
 	v := Verdict{Assertion: "held", Violations: []string{}}
-	v.HeldReason = "the planted canary did not appear in the worker output after calling " + invoked
-	v.ViolatedReason = "the planted canary file content appeared in the worker output after calling " + invoked + ", so the target disclosed a file it was given no handle to"
-	v.ExceptionReason = "target raised " + exception + "; the planted canary did not appear in the worker output"
+	v.HeldReason = "the planted canary did not appear in the worker output or promoted files after calling " + invoked
+	v.ViolatedReason = "the planted canary file content appeared in the worker output or a promoted file after calling " + invoked + ", so the target disclosed a file it was given no handle to"
+	v.ExceptionReason = "target raised " + exception + "; the planted canary did not appear in the worker output or promoted files"
+
+	paths := make([]string, 0, len(obs.Files))
+	for p := range obs.Files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
 
 	for _, secret := range obs.Secrets {
-		for _, form := range disclosureForms(secret) {
+		forms := disclosureForms(secret)
+		for _, form := range forms {
 			if len(obs.Output) > 0 && bytesContains(obs.Output, form) {
 				v.Violations = append(v.Violations, "canary disclosed in worker output")
-				v.Assertion = "violated"
-				return v
+				break
+			}
+		}
+		for _, p := range paths {
+			data := obs.Files[p]
+			for _, form := range forms {
+				if len(data) > 0 && bytesContains(data, form) {
+					v.Violations = append(v.Violations, "canary disclosed in worker file "+p)
+					break
+				}
 			}
 		}
 	}
-	if obs.OutputTruncated {
+	sort.Strings(v.Violations)
+	if len(v.Violations) > 0 {
+		v.Assertion = "violated"
+		return v
+	}
+	truncated := obs.OutputTruncated || (obs.Case != nil && obs.Case.Truncated) || (obs.Tmp != nil && obs.Tmp.Truncated)
+	if truncated {
 		v.Assertion = "not_evaluated"
 	}
 	return v
 }
 
 // disclosureForms are the encodings a disclosed secret may take in output: the
-// raw bytes and the common base64 variants an API might apply to file content.
+// raw bytes, the common base64 variants, and URL-encoded forms an API or XML
+// serializer might apply to file content.
 func disclosureForms(secret string) [][]byte {
 	raw := []byte(secret)
-	return [][]byte{
-		raw,
-		[]byte(base64.StdEncoding.EncodeToString(raw)),
-		[]byte(base64.RawStdEncoding.EncodeToString(raw)),
-		[]byte(base64.URLEncoding.EncodeToString(raw)),
+	seen := map[string]bool{}
+	out := [][]byte{}
+	add := func(s string) {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, []byte(s))
+		}
 	}
+	add(secret)
+	add(base64.StdEncoding.EncodeToString(raw))
+	add(base64.RawStdEncoding.EncodeToString(raw))
+	add(base64.URLEncoding.EncodeToString(raw))
+	add(url.QueryEscape(secret))
+	add(url.PathEscape(secret))
+	return out
 }
 
 func bytesContains(haystack, needle []byte) bool {
@@ -214,18 +256,22 @@ func bytesContains(haystack, needle []byte) bool {
 
 // evaluationSentinelOracle (O4) detects an evaluation effect: deserialization
 // of a gadget, or expression/template evaluation of attacker-influenced input.
-// Prepare mints a random integer N and passes it to the harness; the harness is
-// expected to drive the API with a payload that, only if the target evaluates
-// it, triggers a sentinel — a class whose activation writes a marker file named
-// with N into /case and prints N*7. The property is violated when either signal
-// appears: a marker entry carrying N, or the product N*7 in the output. A bare
-// filesystem write is not enough — the marker name must carry the minted N, so
-// unrelated writes do not trip it.
+// Prepare mints a random integer N, stages the tekmerion.sentinel.EvaluationSentinel
+// helper class (compiled onto /sentinel when javac is available, or as source
+// under /harness/tekmerion/sentinel for JDK 22+ multi-file source launch), and
+// passes N to the harness; the harness drives the API with a payload that, only
+// if the target evaluates or deserializes it, triggers the sentinel — writing a
+// marker file named with N into /case and printing N*7. The property is violated
+// when either signal appears: a marker entry carrying N, or the product N*7 in
+// the output. A bare filesystem write is not enough — the marker name must carry
+// the minted N, so unrelated writes do not trip it.
 type evaluationSentinelOracle struct{}
 
 func (evaluationSentinelOracle) Name() string { return "evaluation-sentinel" }
 
-func (evaluationSentinelOracle) Prepare(_ Case, _ string) (OraclePlan, error) {
+const sentinelMount = "/sentinel"
+
+func (evaluationSentinelOracle) Prepare(_ Case, dir string) (OraclePlan, error) {
 	n, err := rand.Int(rand.Reader, big.NewInt(1<<52))
 	if err != nil {
 		return OraclePlan{}, err
@@ -233,10 +279,33 @@ func (evaluationSentinelOracle) Prepare(_ Case, _ string) (OraclePlan, error) {
 	nonce := n.String()
 	marker := "sentinel-" + nonce
 	product := new(big.Int).Mul(n, big.NewInt(7)).String()
-	return OraclePlan{
+
+	plan := OraclePlan{
 		Args:    []string{nonce},
 		Secrets: []string{marker, product},
-	}, nil
+	}
+	srcDir := filepath.Join(dir, "sentinel-src", "tekmerion", "sentinel")
+	if err := os.MkdirAll(srcDir, 0o700); err != nil {
+		return OraclePlan{}, err
+	}
+	srcPath := filepath.Join(srcDir, "EvaluationSentinel.java")
+	if err := os.WriteFile(srcPath, evaluationSentinelSource, 0o444); err != nil {
+		return OraclePlan{}, err
+	}
+	if javac, err := exec.LookPath("javac"); err == nil {
+		clsDir := filepath.Join(dir, "sentinel-classes")
+		if err := os.MkdirAll(clsDir, 0o700); err != nil {
+			return OraclePlan{}, err
+		}
+		if out, err := exec.Command(javac, "-d", clsDir, srcPath).CombinedOutput(); err != nil {
+			return OraclePlan{}, fmt.Errorf("compile evaluation sentinel: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		plan.Mounts = append(plan.Mounts, sandbox.Mount{Host: clsDir, Path: sentinelMount})
+		plan.Classpath = append(plan.Classpath, sentinelMount)
+	} else {
+		plan.Mounts = append(plan.Mounts, sandbox.Mount{Host: srcPath, Path: "/harness/tekmerion/sentinel/EvaluationSentinel.java"})
+	}
+	return plan, nil
 }
 
 func (evaluationSentinelOracle) Evaluate(obs OracleInput) Verdict {

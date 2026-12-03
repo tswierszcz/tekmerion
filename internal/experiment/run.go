@@ -526,12 +526,14 @@ func runCase(ctx context.Context, s *state.Store, dir string, m Manifest, spec S
 		cp[i] = "/target/" + filepath.ToSlash(p)
 	}
 	// The oracle plants its per-case evidence (O1 contributes nothing, so its
-	// argv and mounts are unchanged) and hands back mounts, extra harness
-	// arguments and the secrets Evaluate will search for.
+	// argv, classpath and mounts are unchanged) and hands back mounts, extra
+	// classpath entries, extra harness arguments and the secrets Evaluate will
+	// search for.
 	plan, err := oracle.Prepare(c, scratch)
 	if err != nil {
 		return o, err
 	}
+	cp = append(cp, plan.Classpath...)
 	argv := []string{"java", "-XX:-UsePerfData", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xss1m", fmt.Sprintf("-Xmx%dm", spec.HeapMB), "-Djava.io.tmpdir=/tmp",
 		"-cp", strings.Join(cp, ":"), "/harness/" + m.HarnessName, "/case/jail"}
 	argv = append(argv, c.Args...)
@@ -559,26 +561,30 @@ func runCase(ctx context.Context, s *state.Store, dir string, m Manifest, spec S
 		o.Outcome, o.Reason = "invalidated", "corrected variant changed during the experiment: "+err.Error()
 		return o, nil
 	}
-	promote := func(_ string, b []byte) (string, error) {
-		a, err := s.Put(ctx, b, "application/octet-stream")
-		if err != nil {
-			return "", err
+	promotedFiles := map[string][]byte{}
+	promote := func(prefix string) func(string, []byte) (string, error) {
+		return func(rel string, b []byte) (string, error) {
+			a, err := s.Put(ctx, b, "application/octet-stream")
+			if err != nil {
+				return "", err
+			}
+			promotedFiles[prefix+rel] = append([]byte(nil), b...)
+			return a.SHA, nil
 		}
-		return a.SHA, nil
 	}
 	// /case and /tmp are the only writable locations in the worker; anything
 	// there outside the confinement directory is an escape.
-	listing, err := Observe(caseDir, promote)
+	listing, err := Observe(caseDir, promote("/case/"))
 	if err != nil {
 		return o, err
 	}
-	tmp, err := Observe(tmpDir, promote)
+	tmp, err := Observe(tmpDir, promote("/tmp/"))
 	if err != nil {
 		return o, err
 	}
 	o.Listing, o.TmpListing = &listing, &tmp
 	o.Harness, err = harnessReport(r.Stdout)
-	v := oracle.Evaluate(OracleInput{Case: &listing, Tmp: &tmp, Harness: o.Harness, Output: r.Stdout, OutputTruncated: r.StdoutTruncated, Secrets: plan.Secrets})
+	v := oracle.Evaluate(OracleInput{Case: &listing, Tmp: &tmp, Harness: o.Harness, Output: r.Stdout, OutputTruncated: r.StdoutTruncated, Files: promotedFiles, Secrets: plan.Secrets})
 	o.Escapes, o.Assertion = v.Violations, v.Assertion
 	o.Outcome, o.Reason = classify(r, o.Harness, err, v)
 	return o, nil

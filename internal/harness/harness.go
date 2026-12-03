@@ -18,16 +18,20 @@ import (
 
 // Template is the parameterised harness of an experiment spec.
 type Template struct {
-	Input string `json:"input"` // string | archive-file | archive-bytes
+	Input string `json:"input"` // string | archive-file | archive-bytes | raw-file | raw-bytes | base64-bytes | sentinel-bytes
 	Setup Setup  `json:"setup"`
 	Call  Call   `json:"call"`
 }
 
-// Setup constructs the target object and configures it.
+// Setup constructs (or names, when Static is true) the target object and
+// configures it. Factory names an optional static factory method on Class
+// called with Args to obtain the receiver instead of calling new Class(Args).
 type Setup struct {
-	Class string      `json:"class"`
-	Args  []Value     `json:"constructor_args"`
-	Calls []SetupCall `json:"calls"`
+	Class   string      `json:"class"`
+	Static  bool        `json:"static,omitempty"`
+	Factory string      `json:"factory,omitempty"`
+	Args    []Value     `json:"constructor_args,omitempty"`
+	Calls   []SetupCall `json:"calls,omitempty"`
 }
 
 // SetupCall is one configuration call on the constructed object; Then chains
@@ -39,7 +43,9 @@ type SetupCall struct {
 }
 
 // Call is the single public API call under test; Then chains calls onto its
-// return value (execute().waitFor()).
+// return value (execute().waitFor()). PrintResult prints a non-void return
+// value to stdout (decoding byte[] as UTF-8) for output-based oracles such as
+// canary-disclosure (O2).
 type Call struct {
 	Method string `json:"method"`
 	// DeclaringClass names where the method is declared when it is inherited
@@ -50,6 +56,7 @@ type Call struct {
 	Descriptor     string  `json:"descriptor,omitempty"`
 	Args           []Value `json:"args"`
 	Then           []Step  `json:"then,omitempty"`
+	PrintResult    bool    `json:"print_result,omitempty"`
 }
 
 // Step is a chained call on a preceding expression's return value.
@@ -66,12 +73,12 @@ type New struct {
 }
 
 // Value is exactly one value token. dest is the confinement directory (File),
-// input the materialised case input, arg a case argument (String), and the
-// literals and references cover the rest. identity is a single-method
-// String->String mapper; field is a static field reference; new constructs a
-// support object.
+// input the materialised case input, nonce the per-case oracle nonce (String),
+// arg a case argument (String), and the literals and references cover the rest.
+// identity is a single-method String->String mapper; field is a static field
+// reference; new constructs a support object.
 type Value struct {
-	Ref      string  `json:"ref,omitempty"`    // "dest" | "input"
+	Ref      string  `json:"ref,omitempty"`    // "dest" | "input" | "nonce"
 	Arg      *int    `json:"arg,omitempty"`    // case-argument index, 0-based
 	String   *string `json:"string,omitempty"` // string literal
 	Int      *int64  `json:"int,omitempty"`    // int literal
@@ -93,12 +100,20 @@ var (
 // resolution happens in render.
 func (t Template) ValidateStructure() error {
 	switch t.Input {
-	case "string", "archive-file", "archive-bytes":
+	case "string", "archive-file", "archive-bytes", "raw-file", "raw-bytes", "base64-bytes", "sentinel-bytes":
 	default:
-		return fmt.Errorf("harness_template input must be string, archive-file or archive-bytes")
+		return fmt.Errorf("harness_template input must be string, archive-file, archive-bytes, raw-file, raw-bytes, base64-bytes or sentinel-bytes")
 	}
 	if !fqnPattern.MatchString(t.Setup.Class) {
 		return fmt.Errorf("setup.class %q is not a Java class name", t.Setup.Class)
+	}
+	if t.Setup.Static {
+		if t.Setup.Factory != "" || len(t.Setup.Args) > 0 || len(t.Setup.Calls) > 0 {
+			return fmt.Errorf("setup.static cannot be combined with factory, constructor_args or setup calls")
+		}
+	}
+	if t.Setup.Factory != "" && !javaIDPattern.MatchString(t.Setup.Factory) {
+		return fmt.Errorf("setup.factory %q is not a Java method name", t.Setup.Factory)
 	}
 	if !javaIDPattern.MatchString(t.Call.Method) {
 		return fmt.Errorf("call.method %q is not a Java method name", t.Call.Method)
@@ -163,8 +178,8 @@ func (v Value) validate() error {
 		return fmt.Errorf("a value token sets exactly one of ref, arg, string, int, bool, null, identity, field or new")
 	}
 	switch {
-	case v.Ref != "" && v.Ref != "dest" && v.Ref != "input":
-		return fmt.Errorf("ref must be dest or input")
+	case v.Ref != "" && v.Ref != "dest" && v.Ref != "input" && v.Ref != "nonce":
+		return fmt.Errorf("ref must be dest, input or nonce")
 	case v.Arg != nil && (*v.Arg < 0 || *v.Arg > 15):
 		return fmt.Errorf("arg index out of range")
 	case v.Identity != "" && !fieldPattern.MatchString(v.Identity):

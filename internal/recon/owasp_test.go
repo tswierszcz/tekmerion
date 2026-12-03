@@ -105,8 +105,8 @@ func TestClassificationFieldsOutOfCanonicalUnit(t *testing.T) {
 }
 
 func TestNegativeSpacePresentAndValidated(t *testing.T) {
-	// Both shipped properties document their A06 negative-space angle.
-	for _, id := range []string{"file-confinement", "command-execution"} {
+	// Every shipped property documents its A06 negative-space angle.
+	for _, id := range []string{"file-confinement", "command-execution", "file-read-confinement", "xml-external-entity", "unsafe-deserialization"} {
 		p, err := selectProperty(id)
 		if err != nil {
 			t.Fatal(err)
@@ -118,6 +118,26 @@ func TestNegativeSpacePresentAndValidated(t *testing.T) {
 			if q == "" {
 				t.Errorf("property %q has an empty negative_space entry", id)
 			}
+		}
+	}
+}
+
+func TestWave1PropertiesCatalogued(t *testing.T) {
+	want := map[string]struct{ version, owasp, oracle string }{
+		"file-read-confinement":  {"file-read-confinement-1", "A01", "canary-disclosure"},
+		"xml-external-entity":    {"xml-external-entity-1", "A05", "canary-disclosure"},
+		"unsafe-deserialization": {"unsafe-deserialization-1", "A08", "evaluation-sentinel"},
+	}
+	for id, w := range want {
+		p, err := selectProperty(id)
+		if err != nil {
+			t.Fatalf("selectProperty(%q): %v", id, err)
+		}
+		if p.Version != w.version || p.OWASP != w.owasp || p.Oracle != w.oracle || p.EvidenceClass != "observable" {
+			t.Errorf("%s mismatch: got version=%q owasp=%q oracle=%q class=%q", id, p.Version, p.OWASP, p.Oracle, p.EvidenceClass)
+		}
+		if len(p.Exemplars) == 0 || len(p.SASTRules) == 0 || len(p.EffectCalls) == 0 {
+			t.Errorf("%s missing exemplars/sast_rules/effect_calls", id)
 		}
 	}
 }

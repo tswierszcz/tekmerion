@@ -128,3 +128,23 @@ func TestMapRulesMatchesSemgrepNamespacedID(t *testing.T) {
 		t.Fatalf("unexpected unmapped: %v", m.UnmappedRules)
 	}
 }
+
+func TestMapRulesWave1Properties(t *testing.T) {
+	findings := []Finding{
+		{Tool: "codeql", RuleID: "java/path-traversal-read", Sink: Loc{Path: "a/R.java", Line: 10}},
+		{Tool: "codeql", RuleID: "java/xxe", Sink: Loc{Path: "a/X.java", Line: 20}},
+		{Tool: "codeql", RuleID: "java/unsafe-deserialization", Sink: Loc{Path: "a/D.java", Line: 30}},
+	}
+	m, err := MapRules(findings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prop := range []string{"file-read-confinement", "xml-external-entity", "unsafe-deserialization"} {
+		if len(m.ByProperty[prop]) != 1 {
+			t.Errorf("property %s got %d findings, want 1", prop, len(m.ByProperty[prop]))
+		}
+	}
+	if len(m.UnmappedRules) != 0 {
+		t.Errorf("unexpected unmapped rules: %v", m.UnmappedRules)
+	}
+}
