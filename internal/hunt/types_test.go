@@ -347,7 +347,7 @@ func TestExemplarSectionInPrompt(t *testing.T) {
 	if exemplarSection(bare) != "" {
 		t.Error("exemplar section rendered without exemplars")
 	}
-	if PromptRevision != "hunt-12" {
+	if PromptRevision != "hunt-13" {
 		t.Errorf("prompt revision: %s", PromptRevision)
 	}
 }

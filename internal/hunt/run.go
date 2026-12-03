@@ -577,6 +577,13 @@ func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc r
 		return Context{}, err
 	}
 	c := Context{Schema: ContextSchema, Property: rc.Property, ParentContextSHA: p.ContextSHA, Unit: u, Entry: p.Entry, Repository: rc.Repository, AnalysisID: rc.AnalysisID, PreparedSHA: rc.PreparedSHA, PromptSHA: hash([]byte(promptFor(property))), Methods: []Method{}, Excerpts: []recon.Excerpt{}, Declarations: rc.Declarations, Recon: architecture, Gaps: append([]string{}, architecture.Gaps...)}
+	// Negative-space leads (OW-11): keep only this entry's, as their own field.
+	c.Recon.Leads = nil
+	for _, l := range architecture.Leads {
+		if l.EntryID == p.Entry.ID {
+			c.Leads = append(c.Leads, Lead{Question: l.Question, Status: l.Status, Observation: l.Observation})
+		}
+	}
 	c.Gaps = append(c.Gaps, "Hunt context expands at most 16 methods from the exact entry class and classes nested in the same top-level class and source file, ordered by method and nested-class constructor names referenced in source starting from the entry (a textual heuristic, not a verified call graph; every overload and every nested class with a matching method name is included by name); other classes and runtime behavior remain unexamined", "source review and graph reachability do not establish caller authority or a reproduced security effect")
 	artifacts := map[string]string{v.Run.Artifacts.App.Path: v.Run.Artifacts.App.SHA256}
 	for _, a := range v.Run.Artifacts.Deps {

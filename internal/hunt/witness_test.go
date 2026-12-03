@@ -98,4 +98,21 @@ func TestWitnessMethodsJoinContext(t *testing.T) {
 			t.Fatalf("method outside entry class without witness: %v", m.Method)
 		}
 	}
+	// Negative-space leads (hunt-13): only this entry's leads, lifted out of the
+	// Recon observations, without Recon's path citations.
+	arch := recon.Output{Gaps: []string{}, Leads: []recon.Lead{
+		{Question: "q1", EntryID: "e", Status: "dark", Observation: "helper not supplied"},
+		{Question: "q2", EntryID: "other", Status: "dormant", Observation: "elsewhere", Citations: []recon.Citation{{Path: "x", SHA: "y", Start: 1, End: 1}}},
+		{Question: "q3", EntryID: "e", Status: "dormant", Observation: "no check", Citations: []recon.Citation{{Path: outerPath, SHA: outerSHA, Start: 3, End: 3}}},
+	}}
+	c, err = buildContext(context.Background(), s, v, recon.Context{}, arch, state.CoverageSeed{ID: "unit"}, recon.UnitPayload{Entry: e})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Recon.Leads) != 0 || len(c.Leads) != 2 || c.Leads[0] != (Lead{Question: "q1", Status: "dark", Observation: "helper not supplied"}) || c.Leads[1].Question != "q3" {
+		t.Fatalf("leads in Hunt context: %+v / recon %+v", c.Leads, c.Recon.Leads)
+	}
+	if len(arch.Leads) != 3 {
+		t.Fatal("buildContext mutated the shared Recon output")
+	}
 }
