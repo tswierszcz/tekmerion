@@ -1,6 +1,6 @@
 # OWASP coverage and RAPTOR-derived practices — implementation plan
 
-Status: plan only (2026-12-01). Nothing here is implemented unless an increment says so.
+Status: active implementation (updated 2026-12-03). Core infrastructure for OW-0, OW-1 (O1/O2/O4), OW-2, OW-4 (metrics/schema), OW-5, OW-6a/6b, OW-7, OW-8a/8b, OW-9 (library), OW-10 (scorecard library/CLI), and OW-11 is merged; Wave 1 catalogue expansion, harness generalization for static calls and O2/O4, live pilots, and remaining CLI wiring are in progress. See `docs/SOLUTION_AUDIT.md` (2026-12-03 update) for the detailed audit and prioritized execution order.
 
 Tekmerion is a defensive research harness: it confirms security defects in
 open-source JVM libraries with reproducible, source-grounded evidence so that
@@ -423,3 +423,56 @@ security-audit practices already cited in `catalogue.json`.
 - Every selector/prompt/oracle change since OW-4 has a recorded corpus delta.
 - Unknown real-world recall stays explicitly unknown; the harness certifies
   nothing as secure.
+
+## 11. Prioritized execution backlog (2026-12-03 audit)
+
+Added from the 2026-12-03 solution audit (`docs/SOLUTION_AUDIT.md`) to focus next
+increments on closing real coverage and wiring gaps before adding further
+meta-infrastructure:
+
+### P0 — Harness generalization + Wave 1 catalogue, oracles and negative controls
+1. **Complete `internal/harness` for static APIs and O2/O4 oracles (OW-6c):**
+   - Support static target calls (without forcing `new Setup.Class(...)`), generic
+     non-archive inputs (`raw-file`, `raw-bytes`), return-value capture/printing
+     (`print_result`) for O2 (`canary-disclosure`), and sentinel/nonce wiring
+     for O4 (`evaluation-sentinel`).
+   - Run the remaining OW-6b acceptance check (one live paid Hunt proposing a
+     harness that reproduces an existing pilot via `harness_from: "candidate"`).
+2. **Harden O2/O4 oracles and ship Wave 1 property families:**
+   - Extend O2 (`canary-disclosure`) to check URL-encoded forms and promoted
+     files written inside `/case/jail` in addition to `stdout`.
+   - Ship a reusable Java evaluation sentinel helper class for O4 and mount it
+     automatically on the worker classpath when O4 runs.
+   - Add `file-read-confinement`, `xml-external-entity`, and
+     `unsafe-deserialization` to `internal/recon/catalogue.json` with CWE/OWASP
+     labels, effect calls, mechanism keys, negative-space questions, exemplars,
+     and SAST rule mappings.
+   - Add negative-control fixtures under `testdata/controls/<property>/` and
+     confirm one held-out GHSA pilot per Wave 1 family.
+
+### P1 — Output reliability, corpus scale and module wiring
+3. **Provider-side `json_schema` in `internal/openrouter/client.go`:** add
+   optional strict JSON Schema output requests for Recon/Hunt/Validate while
+   keeping local validators authoritative.
+4. **Corpus growth (`OW-4`):** add `corpus-harvest` (GHSA/Maven) and expand
+   `testdata/corpus/` to 20–30+ labelled TP/FP entries so precision/recall and
+   the 10% FP pivot gate drive priorities.
+5. **CLI/pipeline wiring for `internal/semgrep` and `internal/checker` (`OW-9`):**
+   expose local Semgrep invocation feeding `hunt -sast` and dual-control variant
+   sweeping from CLI, or explicitly retire unused paths.
+
+### P2 — Decision robustness, CLI hygiene and documentation sync
+6. **Harden mechanical disqualifiers (`internal/validate/decide.go`):** guard
+   against negation false positives in phrase matching or move signals to
+   structured verifier output fields.
+7. **CLI refactor, tests and doc sync:** split `cmd/tekmerion/main.go`, add CLI
+   tests, fix the stale timeout error string in `internal/openrouter/client.go`,
+   and synchronize `README.md` and `IMPLEMENTATION_PLAN.md`.
+
+### P3 — Corpus-gated and post-Wave-1 work
+8. **`OW-3` Ariadne sanitizer cut:** implement once corpus metrics show
+   `missing_sanitizer` exceeds 10% of FPs.
+9. **Wave 2 oracles/properties (O3 loopback listener, O7 bounded measurement)**
+   and CVE/JAR intake (`confirm_cve`, `confirm_and_find_variants`).
+10. **Scorecard routing in `gateway` and optional second verifier (`OW-10`):**
+    enable once corpus volume supports statistically meaningful Wilson bounds.
