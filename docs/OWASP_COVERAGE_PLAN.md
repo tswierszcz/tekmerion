@@ -368,6 +368,13 @@ and argv-list `dark` (getShellCommandline/Shell bodies are outside the Recon
 context, which is where CVE-2017-1000487 lives), executable allow-list
 `dormant` (cited execute() body); coverage identical to offline.
 
+Leads reach Hunt (hunt-13, 2026-12-03): each Hunt unit context carries its
+entry's leads as `negative_space_leads` (question, status, observation;
+Recon's path citations dropped, since Hunt cites excerpt ids), removed from
+`recon_observations`. The prompt says to use them to choose what to examine
+and settle them against the wider Hunt excerpts as source-review checks;
+a lead is never cited, never a condition or fact, never a candidate alone.
+
 ## 7. Sequencing and dependencies
 
 ```
