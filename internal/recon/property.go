@@ -30,12 +30,12 @@ type Property struct {
 	Questions     []string  `json:"questions"`
 	Status        string    `json:"status"`
 
-	// NegativeSpace (OW-11) documents the "architectural negative space" angle
+	// NegativeSpace (OW-11) lists the "architectural negative space" questions
 	// for this property: controls that should exist on the path but may be
-	// absent (A06). Like Questions it is catalogue documentation of the
-	// investigation, not yet injected into the Recon model context; wiring it in
-	// (a recon-2 revision) and emitting its dark/dormant leads are a model-facing
-	// follow-up. It never on its own establishes a defect.
+	// absent (A06). Recon (recon-3) supplies them in its model context as
+	// negative_space_questions and the model may answer them with dormant/dark
+	// negative_space_leads. A lead never seeds coverage and never on its own
+	// establishes a defect.
 	NegativeSpace []string `json:"negative_space,omitempty"`
 
 	// Catalogue schema 3 (OW-0) adds optional classification and future-increment

@@ -16,7 +16,7 @@ import (
 const ContextSchema = "tekmerion-recon-context-1"
 const ResultSchema = "tekmerion-recon-result-1"
 const RunSchema = "tekmerion-recon-run-1"
-const PromptRevision = "recon-2"
+const PromptRevision = "recon-3"
 
 //go:embed catalogue.json
 var catalogue []byte
@@ -124,6 +124,10 @@ type Context struct {
 	Evidence      []QueryEvidence   `json:"ariadne_evidence"`
 	DeferredCount int               `json:"deferred_entries"`
 	Gaps          []string          `json:"gaps"`
+	// NegativeSpace carries the property's catalogue "architectural negative
+	// space" questions (OW-11, A06): controls that should exist on the path but
+	// may be absent. The model may answer them with negative_space_leads.
+	NegativeSpace []string `json:"negative_space_questions"`
 }
 type Fact struct {
 	Text      string     `json:"text"`
@@ -137,6 +141,25 @@ type Proposal struct {
 	Reason     string     `json:"reason"`
 	Citations  []Citation `json:"citations"`
 }
+
+// Lead is a Recon answer to one negative-space question for one entry (OW-11).
+// It is a lead for Hunt and the report, never coverage and never a finding:
+//   - dormant: the cited path shows where the control should be and it appears
+//     absent; a latent design weakness until Hunt shows a lower-trust caller
+//     reaches the effect through it.
+//   - dark: the supplied context cannot show whether the control exists (it may
+//     lie outside the excerpts); an unchecked boundary, not evidence of safety.
+type Lead struct {
+	Question    string     `json:"question"`
+	EntryID     string     `json:"entry_id"`
+	Status      string     `json:"status"`
+	Observation string     `json:"observation"`
+	Citations   []Citation `json:"citations"`
+}
+
+// MaxLeads bounds negative_space_leads in one Recon output.
+const MaxLeads = 64
+
 type Output struct {
 	InputIdentity   string     `json:"input_identity"`
 	Schema          string     `json:"schema_version"`
@@ -149,6 +172,7 @@ type Output struct {
 	Assumptions     []Fact     `json:"assumptions"`
 	Coverage        []Proposal `json:"coverage"`
 	Gaps            []string   `json:"gaps"`
+	Leads           []Lead     `json:"negative_space_leads,omitempty"`
 }
 
 func checkCitation(c Citation, context Context) error {
@@ -255,6 +279,48 @@ func (o Output) Validate(context Context) error {
 			return fmt.Errorf("empty Recon gap")
 		}
 	}
+	return validateLeads(o.Leads, context, entries)
+}
+
+// validateLeads checks negative-space leads: each answers a supplied question
+// verbatim for a supplied entry, once; dormant needs a citation showing where
+// the control should be; all citations lie inside supplied excerpts.
+func validateLeads(leads []Lead, context Context, entries map[string]Entry) error {
+	if len(leads) > MaxLeads {
+		return fmt.Errorf("too many negative-space leads (max %d)", MaxLeads)
+	}
+	questions := map[string]bool{}
+	for _, q := range context.NegativeSpace {
+		questions[q] = true
+	}
+	seen := map[string]bool{}
+	for _, l := range leads {
+		if !questions[l.Question] {
+			return fmt.Errorf("negative-space lead does not repeat a supplied question verbatim")
+		}
+		if _, ok := entries[l.EntryID]; !ok {
+			return fmt.Errorf("negative-space lead names an unknown entry")
+		}
+		key := l.Question + "\x00" + l.EntryID
+		if seen[key] {
+			return fmt.Errorf("duplicate negative-space lead")
+		}
+		seen[key] = true
+		if l.Status != "dormant" && l.Status != "dark" {
+			return fmt.Errorf("negative-space lead status must be dormant or dark")
+		}
+		if strings.TrimSpace(l.Observation) == "" || len(l.Observation) > 4000 {
+			return fmt.Errorf("negative-space lead needs a bounded observation")
+		}
+		if l.Status == "dormant" && len(l.Citations) == 0 {
+			return fmt.Errorf("dormant negative-space lead needs citations")
+		}
+		for _, c := range l.Citations {
+			if err := checkCitation(c, context); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
@@ -268,7 +334,8 @@ func contextIdentity(c Context) string {
 		Calls                                                                              []json.RawMessage
 		Declarations, Gaps                                                                 []string
 		Deferred                                                                           int
-	}{c.Property, c.Repository, c.Revision, c.SourceSHA, c.AppSHA, c.AnalysisID, c.ScenarioSHA, c.CatalogueSHA, c.PromptSHA, c.Entries, c.Excerpts, c.Calls, c.Declarations, c.Gaps, c.DeferredCount}
+		NegativeSpace                                                                      []string
+	}{c.Property, c.Repository, c.Revision, c.SourceSHA, c.AppSHA, c.AnalysisID, c.ScenarioSHA, c.CatalogueSHA, c.PromptSHA, c.Entries, c.Excerpts, c.Calls, c.Declarations, c.Gaps, c.DeferredCount, c.NegativeSpace}
 	raw, _ := json.Marshal(semantic)
 	return hash(raw)
 }

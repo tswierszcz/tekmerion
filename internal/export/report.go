@@ -164,6 +164,7 @@ type Report struct {
 	Costs       Costs       `json:"costs"`
 	SAST        *SASTReport `json:"sast,omitempty"`
 	Dark        *Dark       `json:"dark,omitempty"`
+	Leads       []Lead      `json:"negative_space_leads,omitempty"`
 	Gaps        []string    `json:"gaps"`
 	Limits      []string    `json:"limits"`
 }
@@ -193,6 +194,17 @@ type Reopened struct {
 	Path   string   `json:"path"`
 	Line   int      `json:"line"`
 	Units  []string `json:"unit_ids"`
+}
+
+// Lead is a Recon negative-space lead (OW-11): a control that should exist on
+// an entry's path but may be absent. It is exported apart from findings and
+// coverage and never counted as either.
+type Lead struct {
+	Status      string   `json:"status"` // dormant or dark
+	EntryID     string   `json:"entry_id"`
+	Question    string   `json:"question"`
+	Observation string   `json:"observation"`
+	Citations   []string `json:"citations"`
 }
 
 // Dark marks the run's property as having dark coverage: no implemented

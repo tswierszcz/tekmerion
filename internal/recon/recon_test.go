@@ -920,3 +920,53 @@ func s2get(t *testing.T, dir, sha string) ([]byte, error) {
 	defer s.Close()
 	return s.Get(context.Background(), sha)
 }
+
+func TestNegativeSpaceLeads(t *testing.T) {
+	work, q := fixture(t)
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := Start(context.Background(), Options{Work: work, State: dir, Limits: DefaultLimits(), Offline: true, Querier: q}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, c := load(t, dir)
+	if len(c.NegativeSpace) == 0 {
+		t.Fatal("catalogue negative-space questions not supplied to the Recon context")
+	}
+	base := Baseline(c)
+	cite := base.Coverage[0].Citations[0]
+	good := func() Lead {
+		return Lead{Question: c.NegativeSpace[0], EntryID: base.Coverage[0].EntryID, Status: "dormant", Observation: "no containment check before the write", Citations: []Citation{cite}}
+	}
+	o := base
+	dark := good()
+	dark.Question, dark.Status, dark.Citations = c.NegativeSpace[1], "dark", nil
+	o.Leads = []Lead{good(), dark}
+	if err := o.Validate(c); err != nil {
+		t.Fatalf("grounded leads rejected: %v", err)
+	}
+	// Leads never seed coverage: the projection is built from coverage only.
+	if len(o.Coverage) != len(base.Coverage) {
+		t.Fatal("leads changed coverage")
+	}
+	for name, mutate := range map[string]func(*Lead){
+		"paraphrased question": func(l *Lead) { l.Question = "is there containment?" },
+		"unknown entry":        func(l *Lead) { l.EntryID = "invented" },
+		"bad status":           func(l *Lead) { l.Status = "confirmed" },
+		"empty observation":    func(l *Lead) { l.Observation = " " },
+		"uncited dormant":      func(l *Lead) { l.Citations = nil },
+		"outside excerpt":      func(l *Lead) { l.Citations[0].End = 100000 },
+	} {
+		o := base
+		l := good()
+		l.Citations = append([]Citation{}, l.Citations...)
+		mutate(&l)
+		o.Leads = []Lead{l}
+		if err := o.Validate(c); err == nil {
+			t.Errorf("%s: invalid lead accepted", name)
+		}
+	}
+	o = base
+	o.Leads = []Lead{good(), good()}
+	if err := o.Validate(c); err == nil {
+		t.Error("duplicate lead accepted")
+	}
+}

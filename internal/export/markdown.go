@@ -147,6 +147,13 @@ func Markdown(r *Report) string {
 			}
 		}
 	}
+	if len(r.Leads) > 0 {
+		b.WriteString("\n## Negative-space leads\n\nRecon answers to catalogue questions about controls that should exist on the path but may be absent (A06). Leads are not findings and are not counted as coverage: **dormant** — the cited place appears to lack the control; **dark** — the supplied context cannot show it.\n\n| Status | Entry | Question | Observation | Citations |\n|---|---|---|---|---|\n")
+		for _, l := range r.Leads {
+			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", l.Status, cell(l.EntryID), cell(l.Question), cell(l.Observation), cell(strings.Join(l.Citations, ", ")))
+		}
+		b.WriteString("\n")
+	}
 	if d := r.Dark; d != nil {
 		fmt.Fprintf(&b, "\n## Dark coverage\n\nProperty `%s` is **dark**: %s. This is a limit of the tooling, not evidence of safety.\n\n", d.Property, cell(d.Reason))
 	}

@@ -86,6 +86,17 @@ func Architecture(ctx context.Context, s *state.Store, snap *state.Snapshot) (st
 			fmt.Fprintf(&b, "- %s\n", escape(gap))
 		}
 		b.WriteString("\n")
+		if len(output.Leads) > 0 {
+			b.WriteString("### Negative-space leads\n\nControls that should exist on the path but may be absent. Leads are not coverage and not findings: dormant means the cited place appears to lack the control; dark means the supplied context cannot show it.\n\n")
+			for _, l := range output.Leads {
+				fmt.Fprintf(&b, "- **%s** %s — %s: %s", l.Status, escape(l.EntryID), escape(l.Question), escape(l.Observation))
+				for _, citation := range l.Citations {
+					fmt.Fprintf(&b, " — [%s:%d–%d](artifacts/%s)", escape(citation.Path), citation.Start, citation.End, citation.SHA[7:])
+				}
+				b.WriteString("\n")
+			}
+			b.WriteString("\n")
+		}
 	}
 	b.WriteString("## Initial coverage\n\n| Stable unit | State | API | Reason | Evidence |\n|---|---|---|---|---|\n")
 	for _, unit := range snap.Coverage {
