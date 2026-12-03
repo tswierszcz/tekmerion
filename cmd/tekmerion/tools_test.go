@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tswierszcz/tekmerion/internal/sast"
+	"github.com/tswierszcz/tekmerion/internal/state"
 )
 
 func TestCmdSweepDualControlAndSARIF(t *testing.T) {
@@ -74,5 +75,52 @@ func TestCmdSemgrepValidation(t *testing.T) {
 	}
 	if err := cmdSemgrep(context.Background(), []string{"-rules", "r.yaml", "-target", ".", "-bin", "/no/such/semgrep"}); err == nil {
 		t.Fatal("semgrep with missing explicit bin accepted")
+	}
+}
+
+func TestCmdCorpusAndScorecard(t *testing.T) {
+	if err := cmdCorpusMetrics([]string{"-dir", "../../testdata/corpus", "-format", "json"}); err != nil {
+		t.Fatalf("cmdCorpusMetrics failed: %v", err)
+	}
+	dir := t.TempDir()
+	if err := cmdScorecard([]string{"-file", filepath.Join(dir, "absent.json"), "-format", "json"}); err != nil {
+		t.Fatalf("cmdScorecard on absent file failed: %v", err)
+	}
+	if err := cmdScorecard([]string{}); err == nil {
+		t.Fatal("scorecard without -file accepted")
+	}
+	if err := cmdCorpusHarvest([]string{"-advisories", dir, "-format", "json"}); err != nil {
+		t.Fatalf("cmdCorpusHarvest on empty dir failed: %v", err)
+	}
+	if err := cmdCorpusHarvest([]string{}); err == nil {
+		t.Fatal("corpus-harvest without -advisories accepted")
+	}
+}
+
+func TestPipelineFlagValidationAndHelpers(t *testing.T) {
+	ctx := context.Background()
+	if err := cmdRecon(ctx, []string{}); err == nil {
+		t.Fatal("recon without required flags accepted")
+	}
+	if err := cmdHunt(ctx, []string{"-recon", "r", "-work", "w", "-ariadne", "a", "-state", "s", "-sast", "x", "-semgrep-rules", "y"}); err == nil {
+		t.Fatal("hunt with both -sast and -semgrep-rules accepted")
+	}
+	if err := cmdValidate(ctx, []string{}); err == nil {
+		t.Fatal("validate without -experiment accepted")
+	}
+	if err := cmdExport(ctx, []string{"positional"}); err == nil {
+		t.Fatal("export with positional argument accepted")
+	}
+	if b, err := loadBudget(""); err != nil || b != nil {
+		t.Fatalf("loadBudget empty: %v %v", b, err)
+	}
+	if b, err := loadBudget("../../testdata/budget/fixture.json"); err != nil || b == nil {
+		t.Fatalf("loadBudget fixture: %v %v", b, err)
+	}
+	if hasPendingPaidTask([]state.Task{{Paid: true, Status: "completed"}, {Paid: false, Status: "pending"}}) {
+		t.Fatal("completed paid task reported pending")
+	}
+	if !hasPendingPaidTask([]state.Task{{Paid: true, Status: "pending"}}) {
+		t.Fatal("pending paid task not detected")
 	}
 }

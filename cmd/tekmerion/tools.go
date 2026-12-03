@@ -13,9 +13,123 @@ import (
 
 	"github.com/tswierszcz/tekmerion/internal/checker"
 	"github.com/tswierszcz/tekmerion/internal/corpus"
+	"github.com/tswierszcz/tekmerion/internal/jsonx"
+	"github.com/tswierszcz/tekmerion/internal/llm/scorecard"
 	"github.com/tswierszcz/tekmerion/internal/sast"
 	"github.com/tswierszcz/tekmerion/internal/semgrep"
 )
+
+func cmdScorecard(args []string) error {
+	fs := flag.NewFlagSet("scorecard", flag.ContinueOnError)
+	file := fs.String("file", "", "scorecard JSON file (an absent file is an empty scorecard)")
+	format := fs.String("format", "text", "text or json")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *file == "" {
+		return fmt.Errorf("scorecard requires -file")
+	}
+	sc, err := scorecard.Load(*file)
+	if err != nil {
+		return err
+	}
+	p := scorecard.DefaultPolicy()
+	if *format == "json" {
+		b, _ := json.MarshalIndent(sc, "", "  ")
+		fmt.Println(string(b))
+		return nil
+	}
+	models := make([]string, 0, len(sc.Cells))
+	for m := range sc.Cells {
+		models = append(models, m)
+	}
+	sort.Strings(models)
+	fmt.Printf("scorecard %s (trust bar: miss-rate 95%% upper bound < %.0f%%, min %d obs)\n", *file, 100*p.MaxMissRate, p.MinSamples)
+	for _, m := range models {
+		for _, class := range sc.Classes(m) {
+			c := sc.Cell(m, class)
+			n := c.Correct + c.Incorrect
+			ub := scorecard.WilsonUpperBound(c.Incorrect, n, p.Z)
+			trust := "no"
+			if sc.Trusted(m, class, p) {
+				trust = "YES"
+			}
+			fmt.Printf("  %-20s %-32s correct=%d incorrect=%d miss<=%.3f trusted=%s\n", m, class, c.Correct, c.Incorrect, ub, trust)
+		}
+	}
+	return nil
+}
+
+func cmdCorpusMetrics(args []string) error {
+	fs := flag.NewFlagSet("corpus-metrics", flag.ContinueOnError)
+	dir := fs.String("dir", "testdata/corpus", "directory of corpus entry JSON files")
+	flagged := fs.String("flagged", "", "optional JSON array of corpus entry ids the tool flagged, for precision/recall")
+	format := fs.String("format", "text", "text or json")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	entries, err := corpus.Load(*dir)
+	if err != nil {
+		return err
+	}
+	summary := corpus.Summarize(entries)
+	var metrics []corpus.PropertyMetrics
+	if *flagged != "" {
+		raw, err := os.ReadFile(*flagged)
+		if err != nil {
+			return err
+		}
+		var ids []string
+		if err := jsonx.Decode(raw, &ids, false); err != nil {
+			return fmt.Errorf("flagged file must be a JSON array of ids: %w", err)
+		}
+		metrics = corpus.Measure(entries, ids)
+	}
+	if *format == "json" {
+		out := map[string]any{"summary": summary}
+		if metrics != nil {
+			out["metrics"] = metrics
+		}
+		b, _ := json.MarshalIndent(out, "", "  ")
+		fmt.Println(string(b))
+		return nil
+	}
+	fmt.Printf("corpus: %d entries (%d true_positive, %d false_positive, %d unknown)\n", summary.Entries, summary.ByVerdict[corpus.TruePositive], summary.ByVerdict[corpus.FalsePositive], summary.ByVerdict[corpus.Unknown])
+	props := make([]string, 0, len(summary.ByProperty))
+	for p := range summary.ByProperty {
+		props = append(props, p)
+	}
+	sort.Strings(props)
+	for _, p := range props {
+		v := summary.ByProperty[p]
+		fmt.Printf("  %-24s tp=%d fp=%d unknown=%d\n", p, v[corpus.TruePositive], v[corpus.FalsePositive], v[corpus.Unknown])
+	}
+	if len(summary.FPByCategory) > 0 {
+		fmt.Println("false-positive categories (share of all FPs):")
+		cats := make([]string, 0, len(summary.FPByCategory))
+		for c := range summary.FPByCategory {
+			cats = append(cats, c)
+		}
+		sort.Strings(cats)
+		for _, c := range cats {
+			fmt.Printf("  %-24s %d (%.1f%%)\n", c, summary.FPByCategory[c], 100*summary.FPShare[c])
+		}
+	}
+	for _, m := range metrics {
+		prec, rec, f1 := "n/a", "n/a", "n/a"
+		if m.HasPrecision {
+			prec = fmt.Sprintf("%.4f", m.Precision)
+		}
+		if m.HasRecall {
+			rec = fmt.Sprintf("%.4f", m.Recall)
+		}
+		if m.HasPrecision && m.HasRecall {
+			f1 = fmt.Sprintf("%.4f", m.F1)
+		}
+		fmt.Printf("metrics %-24s precision=%s recall=%s f1=%s (flagged tp=%d fp=%d of pos=%d neg=%d)\n", m.Property, prec, rec, f1, m.FlaggedTP, m.FlaggedFP, m.Positives, m.Negatives)
+	}
+	return nil
+}
 
 // cmdSemgrep runs the local Semgrep CLI offline against a rule file/directory
 // and emits normalized SARIF 2.1.0 ready for `tekmerion hunt -sast`.

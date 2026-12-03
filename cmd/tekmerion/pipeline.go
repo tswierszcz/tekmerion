@@ -1,0 +1,238 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"path/filepath"
+
+	"github.com/tswierszcz/tekmerion/internal/ariadne"
+	"github.com/tswierszcz/tekmerion/internal/experiment"
+	"github.com/tswierszcz/tekmerion/internal/export"
+	"github.com/tswierszcz/tekmerion/internal/hunt"
+	"github.com/tswierszcz/tekmerion/internal/llm"
+	"github.com/tswierszcz/tekmerion/internal/recon"
+	"github.com/tswierszcz/tekmerion/internal/sast"
+	"github.com/tswierszcz/tekmerion/internal/semgrep"
+	"github.com/tswierszcz/tekmerion/internal/validate"
+)
+
+func cmdRecon(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("recon", flag.ContinueOnError)
+	work := fs.String("work", "", "TM1 prepared work directory with api roots")
+	binary := fs.String("ariadne", "", "Ariadne query binary")
+	dir := fs.String("state", "", "new Recon state directory")
+	offline := fs.Bool("offline", false, "deterministic inventory baseline; no model calls")
+	callees := fs.Bool("callees", false, "add a bounded Ariadne callee closure per entry to the unit witness (cross-class helpers); extra graph queries")
+	replay := fs.String("replay", "", "saved Recon response JSON to validate locally")
+	model := fs.String("model", "", "tekmerion-recon-model-1 config; explicitly sends source context")
+	prices := fs.String("prices", "", "normalized model pricing snapshot")
+	budget := fs.String("budget", "", "optional local or required model run budget")
+	limits := recon.DefaultLimits()
+	fs.IntVar(&limits.MaxEntries, "max-entries", limits.MaxEntries, "maximum entry methods in Recon context")
+	fs.IntVar(&limits.MaxPages, "max-pages", limits.MaxPages, "maximum discovery pages per operation")
+	fs.IntVar(&limits.MaxBytes, "max-context-bytes", limits.MaxBytes, "serialized source/API context cap")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *work == "" || *binary == "" || *dir == "" || fs.NArg() != 0 {
+		return fmt.Errorf("recon requires -work, -ariadne and new -state directory")
+	}
+	options := recon.Options{
+		Work: *work, State: *dir, Limits: limits, Offline: *offline, CalleeContext: *callees,
+		Querier: &ariadne.CLI{Binary: *binary, Bundle: filepath.Join(*work, "bundle"), Evidence: ariadne.Recorder{Root: filepath.Join(*dir, "ariadne-invocations")}},
+	}
+	var err error
+	if options.Replay, err = readOptional(*replay); err != nil {
+		return err
+	}
+	if options.Budget, err = loadBudget(*budget); err != nil {
+		return err
+	}
+	var provider llm.Provider
+	if *model != "" {
+		if options.Model, options.Prices, provider, err = loadModelStage[recon.Config](*model, *prices, "Recon"); err != nil {
+			return err
+		}
+	}
+	if err := recon.Start(ctx, options); err != nil {
+		return err
+	}
+	if err := recon.Resume(ctx, *dir, provider); err != nil {
+		return err
+	}
+	return cmdAudit(ctx, "status", []string{"-state", *dir})
+}
+
+func cmdHunt(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("hunt", flag.ContinueOnError)
+	parent := fs.String("recon", "", "completed Recon state directory")
+	work := fs.String("work", "", "same prepared input used by Recon")
+	binary := fs.String("ariadne", "", "Ariadne binary")
+	dir := fs.String("state", "", "new derived Hunt state directory")
+	offline := fs.Bool("offline", false, "prepare bounded tasks; no semantic Hunt or model calls")
+	replay := fs.String("replay", "", "tekmerion-hunt-replay-1 outputs keyed by unit ID")
+	model := fs.String("model", "", "tekmerion-hunt-model-1 config; explicitly sends source context")
+	prices := fs.String("prices", "", "normalized model pricing snapshot")
+	budget := fs.String("budget", "", "explicit budget for this derived Hunt run")
+	maxUnits := fs.Int("max-units", 8, "maximum planned units in this wave (1..64)")
+	sarif := fs.String("sast", "", "SARIF 2.1.0 file; plans the units whose source a mapped sink hits (shape A)")
+	semgrepRules := fs.String("semgrep-rules", "", "local Semgrep rule file/dir; scans prepared src/ offline and feeds the SAST selector (mutually exclusive with -sast)")
+	semgrepBin := fs.String("semgrep-bin", "", "explicit Semgrep binary path for -semgrep-rules")
+	reopen := fs.String("reopen", "", "earlier -sast Hunt state; its dormant sinks this Recon graph now reaches are reported as reopened (needs -sast)")
+	var units multiFlag
+	fs.Var(&units, "unit", "planned Recon unit ID to Hunt (repeatable); other planned units are deferred")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *parent == "" || *work == "" || *binary == "" || *dir == "" || fs.NArg() != 0 {
+		return fmt.Errorf("hunt requires -recon, -work, -ariadne and new -state")
+	}
+	if *sarif != "" && *semgrepRules != "" {
+		return fmt.Errorf("hunt accepts at most one of -sast and -semgrep-rules")
+	}
+	o := hunt.Options{Recon: *parent, Work: *work, State: *dir, Binary: *binary, MaxUnits: *maxUnits, Units: units, Offline: *offline}
+	var err error
+	if o.SAST, err = readOptional(*sarif); err != nil {
+		return err
+	}
+	if *semgrepRules != "" {
+		findings, err := semgrep.Run(ctx, *semgrepBin, *semgrepRules, filepath.Join(*work, "src"))
+		if err != nil {
+			return err
+		}
+		if o.SAST, err = sast.MarshalSARIF("semgrep", findings); err != nil {
+			return err
+		}
+	}
+	if *reopen != "" {
+		if o.Prior, err = hunt.LoadPriorSAST(ctx, *reopen); err != nil {
+			return err
+		}
+	}
+	if o.Replay, err = readOptional(*replay); err != nil {
+		return err
+	}
+	if o.Budget, err = loadBudget(*budget); err != nil {
+		return err
+	}
+	var provider llm.Provider
+	if *model != "" {
+		if o.Model, o.Prices, provider, err = loadModelStage[hunt.Config](*model, *prices, "Hunt"); err != nil {
+			return err
+		}
+	}
+	if err := hunt.Start(ctx, o); err != nil {
+		return err
+	}
+	if err := hunt.Resume(ctx, *dir, provider, nil); err != nil {
+		return err
+	}
+	return cmdAudit(ctx, "status", []string{"-state", *dir})
+}
+
+func cmdExperiment(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("experiment", flag.ContinueOnError)
+	parent := fs.String("hunt", "", "completed Hunt state directory")
+	work := fs.String("work", "", "same prepared input used by Hunt")
+	spec := fs.String("spec", "", "tekmerion-experiment-1 spec with a checked-in or templated harness")
+	candidate := fs.String("candidate", "", "candidate ID from the Hunt run")
+	dir := fs.String("state", "", "new derived experiment state directory")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("experiment takes no positional arguments")
+	}
+	if err := experiment.Start(ctx, experiment.Options{Hunt: *parent, Work: *work, Spec: *spec, Candidate: *candidate, State: *dir}); err != nil {
+		return err
+	}
+	if err := experiment.Resume(ctx, *dir); err != nil {
+		return err
+	}
+	return cmdAudit(ctx, "status", []string{"-state", *dir})
+}
+
+func cmdValidate(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
+	parent := fs.String("experiment", "", "completed experiment state directory")
+	dir := fs.String("state", "", "new derived validation state directory")
+	printContext := fs.Bool("print-context", false, "print the verifier context (with its input_identity) and exit")
+	offline := fs.Bool("offline", false, "no independent review; replay and decision still run")
+	replay := fs.String("replay", "", "recorded tekmerion-validate-result-1 output")
+	model := fs.String("model", "", "tekmerion-validate-model-1 config; explicitly sends source context")
+	prices := fs.String("prices", "", "normalized model pricing snapshot")
+	budget := fs.String("budget", "", "explicit budget for this validation run")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *parent == "" || fs.NArg() != 0 {
+		return fmt.Errorf("validate requires -experiment and no positional arguments")
+	}
+	if *printContext {
+		c, _, err := validate.BuildContext(ctx, *parent)
+		if err != nil {
+			return err
+		}
+		raw, err := json.MarshalIndent(c, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(raw))
+		return nil
+	}
+	if *dir == "" {
+		return fmt.Errorf("validate requires -state NEW_DIR")
+	}
+	o := validate.Options{Experiment: *parent, State: *dir, Offline: *offline}
+	var err error
+	if o.Replay, err = readOptional(*replay); err != nil {
+		return err
+	}
+	if o.Budget, err = loadBudget(*budget); err != nil {
+		return err
+	}
+	var provider llm.Provider
+	if *model != "" {
+		if o.Model, o.Prices, provider, err = loadModelStage[validate.Config](*model, *prices, "validation"); err != nil {
+			return err
+		}
+	}
+	if err := validate.Start(ctx, o); err != nil {
+		return err
+	}
+	if err := validate.Resume(ctx, *dir, provider); err != nil {
+		return err
+	}
+	return cmdAudit(ctx, "status", []string{"-state", *dir})
+}
+
+func cmdExport(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("export", flag.ContinueOnError)
+	huntDir := fs.String("hunt", "", "completed Hunt state directory (candidates and coverage)")
+	var runs multiFlag
+	fs.Var(&runs, "run", "experiment or validation state derived from the Hunt run (repeatable)")
+	out := fs.String("out", "", "new export directory")
+	provenance := fs.String("provenance", "", "control or real")
+	at := fs.String("generated-at", "", "RFC3339 generation time (default: latest included run)")
+	verify := fs.String("verify", "", "verify an existing export directory and exit")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("export takes no positional arguments")
+	}
+	if *verify != "" {
+		if err := export.Verify(*verify); err != nil {
+			return err
+		}
+		fmt.Println("export verified:", *verify)
+		return nil
+	}
+	if err := export.Export(ctx, export.Options{Hunt: *huntDir, Runs: runs, Out: *out, Provenance: *provenance, GeneratedAt: *at}); err != nil {
+		return err
+	}
+	fmt.Println("export written and verified:", *out)
+	return nil
+}

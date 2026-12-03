@@ -439,13 +439,9 @@ meta-infrastructure:
 4. **Corpus growth (`OW-4`):** ✅ Done (`internal/corpus/harvest.go` + `tekmerion corpus-harvest -advisories DIR` for local `github/advisory-database` OSV checkouts; `testdata/corpus/` expanded to 20 labelled entries across all 5 catalogued properties and multiple FP categories).
 5. **CLI/pipeline wiring for `internal/semgrep` and `internal/checker` (`OW-9`):** ✅ Done (`sast.MarshalSARIF`, `tekmerion semgrep`, `tekmerion sweep` with dual-control validation, and `tekmerion hunt -semgrep-rules` feeding the OW-2 SAST selector directly).
 
-### P2 — Decision robustness, CLI hygiene and documentation sync
-6. **Harden mechanical disqualifiers (`internal/validate/decide.go`):** guard
-   against negation false positives in phrase matching or move signals to
-   structured verifier output fields.
-7. **CLI refactor, tests and doc sync:** split `cmd/tekmerion/main.go`, add CLI
-   tests, fix the stale timeout error string in `internal/openrouter/client.go`,
-   and synchronize `README.md` and `IMPLEMENTATION_PLAN.md`.
+### P2 — Decision robustness, CLI hygiene and documentation sync ✅ (completed 2026-12-03)
+6. **Harden mechanical disqualifiers (`internal/validate/decide.go`):** ✅ Done (word-boundary matching, deterministic phrase ordering, and per-clause negation window rejecting false hits such as `"not by design"`, `"without any pre-planted symlink"`, and `"not informational only"`).
+7. **CLI refactor, tests and doc sync:** ✅ Done (`cmd/tekmerion` split across `main.go`, `pipeline.go`, `ledger.go`, `tools.go` with shared `loadBudget`/`loadModelStage`/`optionalOpenRouter` helpers and CLI unit tests in `tools_test.go`; stale timeout error message fixed; `README.md` and `docs/OWASP_COVERAGE_PLAN.md` synchronized).
 
 ### P3 — Corpus-gated and post-Wave-1 work
 8. **`OW-3` Ariadne sanitizer cut:** implement once corpus metrics show
