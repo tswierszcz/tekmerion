@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 
 	"github.com/tswierszcz/tekmerion/internal/state"
 )
@@ -14,21 +15,34 @@ import (
 // that keep an HTTP 200 response open with keep-alive whitespace while generating.
 const MaxTimeoutSeconds = 600
 
+var schemaNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// JSONSchema is an optional provider-side strict JSON Schema requested via
+// OpenRouter's response_format ("type": "json_schema"). Local stage-specific
+// validation always remains authoritative. Omitted when nil so earlier
+// request identities stay unchanged.
+type JSONSchema struct {
+	Name   string          `json:"name"`
+	Strict bool            `json:"strict"`
+	Schema json.RawMessage `json:"schema"`
+}
+
 type Message struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
 }
 type Request struct {
-	Role             string    `json:"role"`
-	Model            string    `json:"model"`
-	Provider         string    `json:"provider"`
-	PromptRevision   string    `json:"prompt_revision"`
-	ExpectedModel    string    `json:"expected_returned_model,omitempty"`
-	ExpectedProvider string    `json:"expected_returned_provider,omitempty"`
-	Messages         []Message `json:"messages"`
-	InputTokenBound  int64     `json:"input_token_bound"`
-	MaxOutputTokens  int64     `json:"max_output_tokens"`
-	JSONOutput       bool      `json:"json_output"`
+	Role             string      `json:"role"`
+	Model            string      `json:"model"`
+	Provider         string      `json:"provider"`
+	PromptRevision   string      `json:"prompt_revision"`
+	ExpectedModel    string      `json:"expected_returned_model,omitempty"`
+	ExpectedProvider string      `json:"expected_returned_provider,omitempty"`
+	Messages         []Message   `json:"messages"`
+	InputTokenBound  int64       `json:"input_token_bound"`
+	MaxOutputTokens  int64       `json:"max_output_tokens"`
+	JSONOutput       bool        `json:"json_output"`
+	ResponseSchema   *JSONSchema `json:"response_schema,omitempty"`
 	// Optional reasoning limits, sent to the provider as OpenRouter's
 	// "reasoning" object. At most one is set; both are omitted from the
 	// recorded request when unset, so earlier request identities are unchanged.
@@ -45,6 +59,18 @@ func (r Request) Validate() error {
 	}
 	if err := CheckReasoning(r.MaxOutputTokens, r.ReasoningMaxTokens, r.ReasoningEffort); err != nil {
 		return err
+	}
+	if r.ResponseSchema != nil {
+		if !r.JSONOutput {
+			return fmt.Errorf("response_schema requires json_output")
+		}
+		if !schemaNamePattern.MatchString(r.ResponseSchema.Name) {
+			return fmt.Errorf("response_schema name %q must match [A-Za-z0-9_-]{1,64}", r.ResponseSchema.Name)
+		}
+		var obj map[string]any
+		if len(r.ResponseSchema.Schema) == 0 || json.Unmarshal(r.ResponseSchema.Schema, &obj) != nil || obj == nil {
+			return fmt.Errorf("response_schema must be a valid JSON object")
+		}
 	}
 	for _, m := range r.Messages {
 		if (m.Role != "system" && m.Role != "user" && m.Role != "assistant") || m.Content == "" {

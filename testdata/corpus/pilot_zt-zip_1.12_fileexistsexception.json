@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_zt-zip_1.12_fileexistsexception",
+  "target": "github.com/zeroturnaround/zt-zip",
+  "revision": "zt-zip-1.12",
+  "property": "file-confinement-1",
+  "unit": "org.zeroturnaround.zip.FileExistsException#<init>(Ljava/lang/Exception;)V",
+  "verdict": "false_positive",
+  "fp_category": "no_security_effect",
+  "provenance": "hand-reviewed pilot wave 14 (docs/pilots/export-wave14-metrics.md); low-value exception constructor planned by Recon",
+  "note": "Exception wrapper constructor performs no filesystem write or path resolution."
+}

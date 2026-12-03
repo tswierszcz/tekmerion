@@ -50,10 +50,13 @@ go run ./cmd/tekmerion corpus-metrics -format json
 
 ## Status
 
-Seeded with the three confirmed held-out pilots (two `file-confinement`, one
-`command-execution`). False-positive entries and negative-control fixtures per
-property are added with each wave-1 property; automatic candidate-pair
-harvesting from GHSA (`corpus-harvest`, network) remains to do.
+20 labelled entries spanning all five catalogued properties (`file-confinement-1`,
+`command-execution-1`, `file-read-confinement-1`, `xml-external-entity-1`,
+`unsafe-deserialization-1`): 7 confirmed pre-fix true positives, 11 false
+positives (post-fix controls, checked-in negative controls, and reviewed pilot
+FPs across `missing_sanitizer`, `intended_api`, and `no_security_effect`), and 2
+`unknown` entries. Offline advisory-pair harvesting from a local clone of
+`github/advisory-database` is available via `tekmerion corpus-harvest -advisories DIR`.
 
 ## Adding an entry
 

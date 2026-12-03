@@ -7,6 +7,7 @@
 package sast
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/tswierszcz/tekmerion/internal/jsonx"
@@ -151,4 +152,63 @@ func Parse(raw []byte) ([]Finding, error) {
 		}
 	}
 	return out, nil
+}
+
+// MarshalSARIF encodes normalized findings into a minimal SARIF 2.1.0 document
+// that round-trips cleanly through Parse and can be passed directly to
+// `tekmerion hunt -sast`.
+func MarshalSARIF(tool string, findings []Finding) ([]byte, error) {
+	if tool == "" {
+		tool = "tekmerion"
+	}
+	run := sarifRun{Results: make([]sarifResult, 0, len(findings))}
+	run.Tool.Driver.Name = tool
+	for _, f := range findings {
+		if f.RuleID == "" || f.Sink.Path == "" || f.Sink.Line <= 0 {
+			return nil, fmt.Errorf("sarif marshal: finding requires rule_id, sink path and positive line")
+		}
+		var loc sarifLocation
+		loc.PhysicalLocation.ArtifactLocation.URI = f.Sink.Path
+		loc.PhysicalLocation.Region.StartLine = f.Sink.Line
+		r := sarifResult{RuleID: f.RuleID, Locations: []sarifLocation{loc}}
+		r.Message.Text = bounded(f.Message)
+		if len(f.Flow) > 0 {
+			steps := make([]struct {
+				Location sarifLocation `json:"location"`
+			}, 0, len(f.Flow))
+			for _, st := range f.Flow {
+				if st.Path == "" || st.Line <= 0 {
+					continue
+				}
+				var sl sarifLocation
+				sl.PhysicalLocation.ArtifactLocation.URI = st.Path
+				sl.PhysicalLocation.Region.StartLine = st.Line
+				steps = append(steps, struct {
+					Location sarifLocation `json:"location"`
+				}{Location: sl})
+			}
+			if len(steps) > 0 {
+				r.CodeFlows = append(r.CodeFlows, struct {
+					ThreadFlows []struct {
+						Locations []struct {
+							Location sarifLocation `json:"location"`
+						} `json:"locations"`
+					} `json:"threadFlows"`
+				}{
+					ThreadFlows: []struct {
+						Locations []struct {
+							Location sarifLocation `json:"location"`
+						} `json:"locations"`
+					}{{Locations: steps}},
+				})
+			}
+		}
+		run.Results = append(run.Results, r)
+	}
+	doc := sarifDoc{Version: "2.1.0", Runs: []sarifRun{run}}
+	raw, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(raw, '\n'), nil
 }

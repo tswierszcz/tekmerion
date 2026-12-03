@@ -1,0 +1,13 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_plexus-utils_3.0.16_commandline-fixed",
+  "target": "github.com/codehaus-plexus/plexus-utils",
+  "revision": "plexus-utils-3.0.16",
+  "property": "command-execution-1",
+  "unit": "org.codehaus.plexus.util.cli.Commandline#execute",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "cve": "CVE-2017-1000487",
+  "provenance": "corrected control in command-execution pilot (docs/pilots/export-cmdi-metrics.md); stays held under O1 filesystem-escape",
+  "note": "3.0.16 switches BourneShell/Shell to unconditional single-quote quoting (quoteOneItem), preventing shell metacharacter splicing."
+}

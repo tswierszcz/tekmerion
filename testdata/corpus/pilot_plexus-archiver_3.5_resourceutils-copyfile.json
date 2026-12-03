@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_plexus-archiver_3.5_resourceutils-copyfile",
+  "target": "github.com/codehaus-plexus/plexus-archiver",
+  "revision": "plexus-archiver-3.5",
+  "property": "file-confinement-1",
+  "unit": "org.codehaus.plexus.archiver.util.ResourceUtils#copyFile",
+  "verdict": "false_positive",
+  "fp_category": "intended_api",
+  "provenance": "hand-reviewed pilot wave 1 & re-hunt (docs/pilots/export-dir-metrics.md); dismissed as no_candidate with full witness context",
+  "note": "ResourceUtils.copyFile writes to a caller-chosen destination File parameter directly; writing where the caller asks is the documented API contract."
+}

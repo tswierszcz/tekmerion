@@ -41,6 +41,7 @@ type Config struct {
 	MaxAttempts        int    `json:"max_attempts"`
 	TimeoutSeconds     int    `json:"timeout_seconds"`
 	AllowSourceContext bool   `json:"allow_source_context"`
+	UseJSONSchema      bool   `json:"use_json_schema,omitempty"`
 }
 type Options struct {
 	Work, State   string
@@ -165,6 +166,9 @@ func Start(ctx context.Context, options Options) error {
 		}
 		userContent := envelope.WrapVerbatim(envelope.Nonce(), "recon-context", string(contextRaw))
 		request := llm.Request{Role: "recon", Model: config.Model, Provider: config.Provider, ExpectedModel: config.ExpectedModel, ExpectedProvider: config.ExpectedProvider, PromptRevision: PromptRevision, Messages: []llm.Message{{Role: "system", Content: prompt}, {Role: "user", Content: userContent}}, InputTokenBound: config.InputTokenBound, MaxOutputTokens: config.MaxOutputTokens, ReasoningMaxTokens: config.ReasoningMaxTokens, ReasoningEffort: config.ReasoningEffort, JSONOutput: true}
+		if config.UseJSONSchema {
+			request.ResponseSchema = ResponseSchema()
+		}
 		task := gateway.Task{Schema: gateway.TaskSchema, Request: request, PricingSHA: priceSHA, MaxAttempts: config.MaxAttempts, TimeoutSeconds: config.TimeoutSeconds}
 		raw, err := json.Marshal(task)
 		if err != nil {

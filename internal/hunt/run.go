@@ -345,7 +345,11 @@ func Start(ctx context.Context, o Options) error {
 			if err != nil {
 				return err
 			}
-			t := gateway.Task{Schema: gateway.TaskSchema, Request: llm.Request{Role: "hunt", Model: config.Model, Provider: config.Provider, ExpectedModel: config.ExpectedModel, ExpectedProvider: config.ExpectedProvider, PromptRevision: PromptRevision, Messages: []llm.Message{{Role: "system", Content: promptFor(property)}, {Role: "user", Content: envelope.WrapVerbatim(envelope.Nonce(), "hunt-context", string(b))}}, InputTokenBound: config.InputTokenBound, MaxOutputTokens: config.MaxOutputTokens, ReasoningMaxTokens: config.ReasoningMaxTokens, ReasoningEffort: config.ReasoningEffort, JSONOutput: true}, PricingSHA: prices.SHA, MaxAttempts: config.MaxAttempts, TimeoutSeconds: config.TimeoutSeconds}
+			req := llm.Request{Role: "hunt", Model: config.Model, Provider: config.Provider, ExpectedModel: config.ExpectedModel, ExpectedProvider: config.ExpectedProvider, PromptRevision: PromptRevision, Messages: []llm.Message{{Role: "system", Content: promptFor(property)}, {Role: "user", Content: envelope.WrapVerbatim(envelope.Nonce(), "hunt-context", string(b))}}, InputTokenBound: config.InputTokenBound, MaxOutputTokens: config.MaxOutputTokens, ReasoningMaxTokens: config.ReasoningMaxTokens, ReasoningEffort: config.ReasoningEffort, JSONOutput: true}
+			if config.UseJSONSchema {
+				req.ResponseSchema = ResponseSchema(property)
+			}
+			t := gateway.Task{Schema: gateway.TaskSchema, Request: req, PricingSHA: prices.SHA, MaxAttempts: config.MaxAttempts, TimeoutSeconds: config.TimeoutSeconds}
 			raw, _ := json.Marshal(t)
 			if _, err := gateway.Parse(raw); err != nil {
 				return err

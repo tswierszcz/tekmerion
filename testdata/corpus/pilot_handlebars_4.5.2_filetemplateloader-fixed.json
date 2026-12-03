@@ -1,0 +1,13 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_handlebars_4.5.2_filetemplateloader-fixed",
+  "target": "github.com/jknack/handlebars.java",
+  "revision": "d177cdee8b750385ca7a0d0f89f2d4be73e28f4e",
+  "property": "file-read-confinement-1",
+  "unit": "com.github.jknack.handlebars.io.URLTemplateLoader#sourceAt(Ljava/lang/String;)Lcom/github/jknack/handlebars/io/TemplateSource;",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "cve": "CVE-2026-55760",
+  "provenance": "corrected control in Wave 1 handlebars pilot (docs/pilots/export-wave1-owasp-metrics.md); stays held under O2 canary-disclosure",
+  "note": "Fix d177cdee canonicalizes file and base directory in FileTemplateLoader.getResource and throws IllegalArgumentException on escape."
+}

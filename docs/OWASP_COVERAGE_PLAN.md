@@ -80,9 +80,9 @@ column points at §4.
 |---|---|---|---|---|---|
 | A05 Injection | `command-execution` ✅ | 78, 88 | O1 | high | done |
 | A01 Access control | `file-confinement` ✅ (write path) | 22, 59 | O1 | high | done |
-| A01 Access control | `file-read-confinement` | 22, 73 | O2 | high | 1 |
-| A05 / A02 | `xml-external-entity` | 611, 776 | O2, O3, O7 | high | 1 |
-| A08 Integrity | `unsafe-deserialization` | 502 | O4, O1 | high | 1 |
+| A01 Access control | `file-read-confinement` ✅ | 22, 73 | O2 | high | done (Wave 1) |
+| A05 / A02 | `xml-external-entity` ✅ | 611, 776 | O2, O3, O7 | high | done (Wave 1) |
+| A08 Integrity | `unsafe-deserialization` ✅ | 502 | O4, O1 | high | done (Wave 1) |
 | A05 Injection | `expression-injection` | 917, 94, 1336 | O4 | high | 2 |
 | A01 (SSRF) | `outbound-request` | 918, 441 | O3 | high | 2 |
 | A10 Resource | `resource-exhaustion` | 400, 1333, 674, 770 | O7 | high | 2 |
@@ -430,36 +430,14 @@ Added from the 2026-12-03 solution audit (`docs/SOLUTION_AUDIT.md`) to focus nex
 increments on closing real coverage and wiring gaps before adding further
 meta-infrastructure:
 
-### P0 — Harness generalization + Wave 1 catalogue, oracles and negative controls
-1. **Complete `internal/harness` for static APIs and O2/O4 oracles (OW-6c):**
-   - Support static target calls (without forcing `new Setup.Class(...)`), generic
-     non-archive inputs (`raw-file`, `raw-bytes`), return-value capture/printing
-     (`print_result`) for O2 (`canary-disclosure`), and sentinel/nonce wiring
-     for O4 (`evaluation-sentinel`).
-   - Run the remaining OW-6b acceptance check (one live paid Hunt proposing a
-     harness that reproduces an existing pilot via `harness_from: "candidate"`).
-2. **Harden O2/O4 oracles and ship Wave 1 property families:**
-   - Extend O2 (`canary-disclosure`) to check URL-encoded forms and promoted
-     files written inside `/case/jail` in addition to `stdout`.
-   - Ship a reusable Java evaluation sentinel helper class for O4 and mount it
-     automatically on the worker classpath when O4 runs.
-   - Add `file-read-confinement`, `xml-external-entity`, and
-     `unsafe-deserialization` to `internal/recon/catalogue.json` with CWE/OWASP
-     labels, effect calls, mechanism keys, negative-space questions, exemplars,
-     and SAST rule mappings.
-   - Add negative-control fixtures under `testdata/controls/<property>/` and
-     confirm one held-out GHSA pilot per Wave 1 family.
+### P0 — Harness generalization + Wave 1 catalogue, oracles and negative controls ✅ (completed 2026-12-03)
+1. **Complete `internal/harness` for static APIs and O2/O4 oracles (OW-6c):** ✅ Done (`Setup.Static`, `Setup.Factory`, `raw-file`/`raw-bytes`/`base64-bytes`/`sentinel-bytes`, `Call.PrintResult`, `{"ref":"nonce"}`, `hunt-14`). OW-6b acceptance also confirmed on `plexus-utils` (`validate-ow6b` → `confirmed`).
+2. **Harden O2/O4 oracles and ship Wave 1 property families:** ✅ Done — O2 hardened for URL-encoded disclosures and promoted files; O4 ships embedded `EvaluationSentinel.java` compiled onto `/sentinel` (`javac` or `jdk.compiler`); `catalogue.json` (`properties-3`) covers `file-read-confinement`, `xml-external-entity`, and `unsafe-deserialization` with negative controls under `testdata/controls/` and all three confirmed end-to-end on real held-out pilots (`dom4j 2.1.0`, `handlebars.java 4.5.1`, `logback 1.1.11`; see `docs/pilots/export-wave1-owasp-metrics.md`).
 
-### P1 — Output reliability, corpus scale and module wiring
-3. **Provider-side `json_schema` in `internal/openrouter/client.go`:** add
-   optional strict JSON Schema output requests for Recon/Hunt/Validate while
-   keeping local validators authoritative.
-4. **Corpus growth (`OW-4`):** add `corpus-harvest` (GHSA/Maven) and expand
-   `testdata/corpus/` to 20–30+ labelled TP/FP entries so precision/recall and
-   the 10% FP pivot gate drive priorities.
-5. **CLI/pipeline wiring for `internal/semgrep` and `internal/checker` (`OW-9`):**
-   expose local Semgrep invocation feeding `hunt -sast` and dual-control variant
-   sweeping from CLI, or explicitly retire unused paths.
+### P1 — Output reliability, corpus scale and module wiring ✅ (completed 2026-12-03)
+3. **Provider-side `json_schema` in `internal/openrouter/client.go`:** ✅ Done (`llm.Request.ResponseSchema`, `use_json_schema` on Recon/Hunt/Validate model configs, stage schemas in `internal/{recon,hunt,validate}/schema.go` including claim-ID enum pinning in Validate; stale timeout error string fixed; local validators remain authoritative).
+4. **Corpus growth (`OW-4`):** ✅ Done (`internal/corpus/harvest.go` + `tekmerion corpus-harvest -advisories DIR` for local `github/advisory-database` OSV checkouts; `testdata/corpus/` expanded to 20 labelled entries across all 5 catalogued properties and multiple FP categories).
+5. **CLI/pipeline wiring for `internal/semgrep` and `internal/checker` (`OW-9`):** ✅ Done (`sast.MarshalSARIF`, `tekmerion semgrep`, `tekmerion sweep` with dual-control validation, and `tekmerion hunt -semgrep-rules` feeding the OW-2 SAST selector directly).
 
 ### P2 — Decision robustness, CLI hygiene and documentation sync
 6. **Harden mechanical disqualifiers (`internal/validate/decide.go`):** guard

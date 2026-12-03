@@ -35,6 +35,8 @@ import (
 	"github.com/tswierszcz/tekmerion/internal/prepare"
 	"github.com/tswierszcz/tekmerion/internal/pricing"
 	"github.com/tswierszcz/tekmerion/internal/recon"
+	"github.com/tswierszcz/tekmerion/internal/sast"
+	"github.com/tswierszcz/tekmerion/internal/semgrep"
 	"github.com/tswierszcz/tekmerion/internal/sourceindex"
 	"github.com/tswierszcz/tekmerion/internal/state"
 	"github.com/tswierszcz/tekmerion/internal/validate"
@@ -70,8 +72,14 @@ func main() {
 		err = cmdLocate(os.Args[2:])
 	case "corpus-metrics":
 		err = cmdCorpusMetrics(os.Args[2:])
+	case "corpus-harvest":
+		err = cmdCorpusHarvest(os.Args[2:])
 	case "scorecard":
 		err = cmdScorecard(os.Args[2:])
+	case "semgrep":
+		err = cmdSemgrep(ctx, os.Args[2:])
+	case "sweep":
+		err = cmdSweep(os.Args[2:])
 	default:
 		usage()
 	}
@@ -87,13 +95,16 @@ func usage() {
   tekmerion export -verify DIR
   tekmerion validate -experiment EXPERIMENT_STATE (-print-context | -state NEW_DIR (-offline | -replay FILE | -model FILE -prices FILE -budget FILE))
   tekmerion experiment -hunt HUNT_STATE -work DIR -spec FILE -candidate ID -state NEW_DIR
-  tekmerion hunt -recon RECON_STATE -work DIR -ariadne BIN -state NEW_DIR [-sast SARIF | -unit ID ...] (-offline | -replay FILE | -model FILE -prices FILE -budget FILE)
+  tekmerion hunt -recon RECON_STATE -work DIR -ariadne BIN -state NEW_DIR [-sast SARIF | -semgrep-rules PATH | -unit ID ...] (-offline | -replay FILE | -model FILE -prices FILE -budget FILE)
   tekmerion recon -work DIR -ariadne BIN -state NEW_DIR (-offline | -replay FILE | -model FILE -prices FILE -budget FILE)
   tekmerion infer -request FILE -prices FILE -budget FILE -state NEW_DIR [-attempts N] [-timeout-seconds N]
   tekmerion estimate -plan FILE -prices FILE [-budget FILE] [-state DIR] [-at RFC3339]
   tekmerion prepare -project FILE -checkout DIR -work DIR [-ariadne BIN] [-allow-network] [-sources auto|always|never]
   tekmerion locate  -work DIR CLASS NAME DESCRIPTOR
+  tekmerion semgrep -rules PATH -target DIR [-bin PATH] [-out SARIF]
+  tekmerion sweep   -id RULE_ID -property PROP -pattern REGEX -prefix FILE ... [-fix FILE ...] [-control FILE ...] -target DIR [-out SARIF]
   tekmerion corpus-metrics [-dir testdata/corpus] [-flagged FILE] [-format text|json]
+  tekmerion corpus-harvest -advisories DIR [-property PROP] [-limit N] [-format text|json]
   tekmerion scorecard -file PATH [-format text|json]
   tekmerion audit   -fixture -state NEW_DIR [-contract DIR] [-budget FILE]
   tekmerion resume  -state DIR
@@ -739,6 +750,8 @@ func cmdHunt(ctx context.Context, args []string) error {
 	budget := fs.String("budget", "", "explicit budget for this derived Hunt run")
 	maxUnits := fs.Int("max-units", 8, "maximum planned units in this wave (1..64)")
 	sarif := fs.String("sast", "", "SARIF 2.1.0 file; plans the units whose source a mapped sink hits (shape A)")
+	semgrepRules := fs.String("semgrep-rules", "", "local Semgrep rule file/dir; scans prepared src/ offline and feeds the SAST selector (mutually exclusive with -sast)")
+	semgrepBin := fs.String("semgrep-bin", "", "explicit Semgrep binary path for -semgrep-rules")
 	reopen := fs.String("reopen", "", "earlier -sast Hunt state; its dormant sinks this Recon graph now reaches are reported as reopened (needs -sast)")
 	var units multiFlag
 	fs.Var(&units, "unit", "planned Recon unit ID to Hunt (repeatable); other planned units are deferred")
@@ -748,9 +761,23 @@ func cmdHunt(ctx context.Context, args []string) error {
 	if *parent == "" || *work == "" || *binary == "" || *dir == "" || fs.NArg() != 0 {
 		return fmt.Errorf("hunt requires -recon, -work, -ariadne and new -state")
 	}
+	if *sarif != "" && *semgrepRules != "" {
+		return fmt.Errorf("hunt accepts at most one of -sast and -semgrep-rules")
+	}
 	o := hunt.Options{Recon: *parent, Work: *work, State: *dir, Binary: *binary, MaxUnits: *maxUnits, Units: units, Offline: *offline}
 	if *sarif != "" {
 		raw, err := os.ReadFile(*sarif)
+		if err != nil {
+			return err
+		}
+		o.SAST = raw
+	}
+	if *semgrepRules != "" {
+		findings, err := semgrep.Run(ctx, *semgrepBin, *semgrepRules, filepath.Join(*work, "src"))
+		if err != nil {
+			return err
+		}
+		raw, err := sast.MarshalSARIF("semgrep", findings)
 		if err != nil {
 			return err
 		}

@@ -148,3 +148,26 @@ func TestMapRulesWave1Properties(t *testing.T) {
 		t.Errorf("unexpected unmapped rules: %v", m.UnmappedRules)
 	}
 }
+
+func TestMarshalSARIFRoundTrip(t *testing.T) {
+	in := []Finding{
+		{
+			Tool:    "tekmerion-checker",
+			RuleID:  "java/xxe",
+			Message: "variant lead",
+			Sink:    Loc{Path: "src/main/java/A.java", Line: 42},
+			Flow:    []Loc{{Path: "src/main/java/Entry.java", Line: 10}, {Path: "src/main/java/A.java", Line: 42}},
+		},
+	}
+	raw, err := MarshalSARIF("tekmerion-checker", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Tool != "tekmerion-checker" || got[0].RuleID != "java/xxe" || got[0].Sink != in[0].Sink || len(got[0].Flow) != 2 {
+		t.Fatalf("round-trip mismatch: %+v", got)
+	}
+}
