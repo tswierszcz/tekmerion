@@ -16,7 +16,7 @@ import (
 const ContextSchema = "tekmerion-recon-context-1"
 const ResultSchema = "tekmerion-recon-result-1"
 const RunSchema = "tekmerion-recon-run-1"
-const PromptRevision = "recon-3"
+const PromptRevision = "recon-4"
 
 //go:embed catalogue.json
 var catalogue []byte
@@ -208,10 +208,10 @@ func (o Output) Validate(context Context) error {
 					found = found || d == fact.Text
 				}
 				if !found {
-					return fmt.Errorf("model broadened or invented a declared assumption")
+					return fmt.Errorf("model broadened or invented a declared assumption (a user_declared fact must copy a supplied declaration verbatim): %.120q", fact.Text)
 				}
 			} else if fact.Origin != "model_inferred" {
-				return fmt.Errorf("unsupported fact origin in Recon")
+				return fmt.Errorf("unsupported fact origin %q in Recon (only model_inferred or user_declared)", fact.Origin)
 			}
 			if fact.Origin == "model_inferred" && len(fact.Citations) == 0 {
 				return fmt.Errorf("model fact lacks source citations")

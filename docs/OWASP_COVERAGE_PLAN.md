@@ -357,6 +357,17 @@ stops hard-coding file-confinement in the coverage instruction. Recon states
 from recon-2 fail the prompt check with the new binary; regenerate them
 (offline Recon is free). Feeding leads into Hunt context is a follow-up.
 
+Live check (2026-12-03, Sonnet, plexus-utils, 8 entries): recon-3 failed
+validation twice (the model paraphrased user declarations in principals/inputs
+as user_declared and used an undefined origin "source"); a free replay of the
+same answer with those facts fixed accepted 4 valid leads. recon-4 states the
+allowed origins (model_inferred with citations; user_declared verbatim, in any
+group) and the validator names the offending origin/text. recon-4 live run:
+accepted on the first attempt ($0.15), 3 leads on Commandline.execute — quoting
+and argv-list `dark` (getShellCommandline/Shell bodies are outside the Recon
+context, which is where CVE-2017-1000487 lives), executable allow-list
+`dormant` (cited execute() body); coverage identical to offline.
+
 ## 7. Sequencing and dependencies
 
 ```
