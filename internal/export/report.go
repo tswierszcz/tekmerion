@@ -163,6 +163,7 @@ type Report struct {
 	Coverage    []Unit      `json:"coverage"`
 	Costs       Costs       `json:"costs"`
 	SAST        *SASTReport `json:"sast,omitempty"`
+	Dark        *Dark       `json:"dark,omitempty"`
 	Gaps        []string    `json:"gaps"`
 	Limits      []string    `json:"limits"`
 }
@@ -178,6 +179,30 @@ type SASTReport struct {
 	Selected         []string      `json:"selected_unit_ids"`
 	UnmappedRules    []string      `json:"unmapped_rules,omitempty"`
 	Dormant          []DormantSink `json:"dormant,omitempty"`
+	PriorRunID       string        `json:"prior_hunt_run_id,omitempty"`
+	PriorDormant     int           `json:"prior_dormant,omitempty"`
+	Reopened         []Reopened    `json:"reopened,omitempty"`
+}
+
+// Reopened is a sink that was dormant in the prior Hunt run named by
+// PriorRunID and that this run's Recon graph now reaches; its units were
+// planned in this wave.
+type Reopened struct {
+	Status string   `json:"status"` // always "reopened"
+	RuleID string   `json:"rule_id"`
+	Path   string   `json:"path"`
+	Line   int      `json:"line"`
+	Units  []string `json:"unit_ids"`
+}
+
+// Dark marks the run's property as having dark coverage: no implemented
+// experiment oracle can observe its effect, so no unit of it can be confirmed.
+// It is a reported limit of the tooling, not evidence of safety.
+type Dark struct {
+	Status   string `json:"status"` // always "dark"
+	Property string `json:"property"`
+	Oracle   string `json:"oracle,omitempty"`
+	Reason   string `json:"reason"`
 }
 
 // DormantSink is a mapped SARIF sink that no planned unit's source covers.

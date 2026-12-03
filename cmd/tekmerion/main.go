@@ -739,6 +739,7 @@ func cmdHunt(ctx context.Context, args []string) error {
 	budget := fs.String("budget", "", "explicit budget for this derived Hunt run")
 	maxUnits := fs.Int("max-units", 8, "maximum planned units in this wave (1..64)")
 	sarif := fs.String("sast", "", "SARIF 2.1.0 file; plans the units whose source a mapped sink hits (shape A)")
+	reopen := fs.String("reopen", "", "earlier -sast Hunt state; its dormant sinks this Recon graph now reaches are reported as reopened (needs -sast)")
 	var units multiFlag
 	fs.Var(&units, "unit", "planned Recon unit ID to Hunt (repeatable); other planned units are deferred")
 	if err := fs.Parse(args); err != nil {
@@ -754,6 +755,13 @@ func cmdHunt(ctx context.Context, args []string) error {
 			return err
 		}
 		o.SAST = raw
+	}
+	if *reopen != "" {
+		prior, err := hunt.LoadPriorSAST(ctx, *reopen)
+		if err != nil {
+			return err
+		}
+		o.Prior = prior
 	}
 	if *replay != "" {
 		raw, err := os.ReadFile(*replay)

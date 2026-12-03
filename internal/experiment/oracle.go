@@ -83,6 +83,14 @@ func selectOracle(name string) (Oracle, error) {
 	}
 }
 
+// OracleImplemented reports whether an experiment can evaluate the named
+// oracle. A property whose oracle is not implemented has dark coverage: no
+// experiment can observe its effect.
+func OracleImplemented(name string) bool {
+	_, err := selectOracle(name)
+	return err == nil
+}
+
 func invokedException(obs OracleInput) (string, string) {
 	if obs.Harness != nil {
 		return obs.Harness.Invoked, obs.Harness.Exception

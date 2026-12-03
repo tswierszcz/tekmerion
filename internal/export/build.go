@@ -766,12 +766,22 @@ func (b *builder) summarize(r *Report) {
 		for _, u := range p.Unreached {
 			sr.Dormant = append(sr.Dormant, DormantSink{Status: "dormant", RuleID: u.RuleID, Path: u.Path, Line: u.Line})
 		}
+		sr.PriorRunID, sr.PriorDormant = p.PriorRunID, p.PriorDormant
+		for _, u := range p.Reopened {
+			sr.Reopened = append(sr.Reopened, Reopened{Status: "reopened", RuleID: u.RuleID, Path: u.Path, Line: u.Line, Units: u.Units})
+		}
 		r.SAST = sr
 		if n := len(sr.Dormant); n > 0 {
 			r.Gaps = append(r.Gaps, fmt.Sprintf("%d SAST sink(s) mapped to this property reach no public-API unit (dormant: reported graph boundary, not evidence of safety)", n))
 		}
 		if n := len(sr.UnmappedRules); n > 0 {
 			r.Gaps = append(r.Gaps, fmt.Sprintf("%d SAST rule(s) map to no catalogue property", n))
+		}
+	}
+	if property, err := recon.SelectProperty(b.hm.Property); err == nil {
+		if d := darkCoverage(property); d != nil {
+			r.Dark = d
+			r.Gaps = append(r.Gaps, "coverage is dark for property "+d.Property+": "+d.Reason)
 		}
 	}
 	if n := len(b.hm.DeferredUnits); n > 0 {
@@ -798,4 +808,22 @@ func (b *builder) summarize(r *Report) {
 	if r.Provenance == "control" {
 		r.Limits = append(r.Limits, "Provenance is a control target: a deliberately vulnerable library used to qualify the workflow, not a real-world finding.")
 	}
+}
+
+// darkCoverage reports a property no implemented experiment oracle can check:
+// its evidence class is static_only, it names no oracle, or its oracle has no
+// experiment implementation yet. It returns nil for an observable property.
+func darkCoverage(p recon.Property) *Dark {
+	d := &Dark{Status: "dark", Property: p.ID, Oracle: p.Oracle}
+	switch {
+	case p.EvidenceClass == "static_only":
+		d.Reason = "evidence_class static_only: no observable experiment oracle, so no candidate can be confirmed"
+	case p.Oracle == "":
+		d.Reason = "the catalogue names no experiment oracle, so no candidate can be confirmed"
+	case !experiment.OracleImplemented(p.Oracle):
+		d.Reason = "oracle " + p.Oracle + " is not implemented by the experiment runner, so no candidate can be confirmed"
+	default:
+		return nil
+	}
+	return d
 }
