@@ -311,9 +311,17 @@ citing the reproduction when it was not reproduced, or a candidate case whose
 assertion held. A refutation despite a reproduced effect is recorded only
 (rule 1 already rejects). Never widens a label.
 
-Still open: OW-8b-2 — `dormant`/`dark` coverage statuses and the
-reopen-on-graph behaviour (a previously dormant SAST sink selected on a later
-Recon graph is reported as reopened).
+OW-8b-2 implemented (2026-12-03): `dormant` SAST sinks (mapped, reached by
+no public-API unit) are reported by export as before; `hunt -sast FILE
+-reopen PRIOR_HUNT_STATE` compares against an earlier `-sast` Hunt run of the
+same property and records, in the SAST provenance, each prior dormant sink
+(matched by rule, path and line) that a planned unit of the current Recon
+graph now covers as `reopened` with its units — those units are selected for
+the wave, so a dormant sink becomes a candidate once a later graph makes it
+reachable. Export reports `dark` coverage (with a gap) when the run's
+property is `static_only`, names no oracle, or names one the experiment
+runner does not implement. Coverage units in state keep their status
+vocabulary; dormant/dark are report-level statuses.
 
 ### OW-9 — checker synthesis for variant hunting
 From a confirmed finding, generate a CodeQL/Semgrep rule validated by dual

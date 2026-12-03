@@ -136,6 +136,19 @@ func Markdown(r *Report) string {
 			}
 			b.WriteString("\n")
 		}
+		if sr.PriorRunID != "" {
+			fmt.Fprintf(&b, "Reopen check against Hunt run %s (%d dormant sink(s) there): %d reopened — reached by this Recon graph and planned in this wave.\n\n", sr.PriorRunID, sr.PriorDormant, len(sr.Reopened))
+			if len(sr.Reopened) > 0 {
+				b.WriteString("| Status | Rule | Path | Line | Units |\n|---|---|---|---|---|\n")
+				for _, u := range sr.Reopened {
+					fmt.Fprintf(&b, "| %s | %s | %s | %d | %s |\n", u.Status, cell(u.RuleID), cell(u.Path), u.Line, cell(strings.Join(u.Units, ", ")))
+				}
+				b.WriteString("\n")
+			}
+		}
+	}
+	if d := r.Dark; d != nil {
+		fmt.Fprintf(&b, "\n## Dark coverage\n\nProperty `%s` is **dark**: %s. This is a limit of the tooling, not evidence of safety.\n\n", d.Property, cell(d.Reason))
 	}
 	b.WriteString("\n## Gaps\n\n")
 	for _, g := range r.Gaps {

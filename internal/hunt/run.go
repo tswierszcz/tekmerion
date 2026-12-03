@@ -63,7 +63,8 @@ type Options struct {
 	Model                      *Config
 	Prices                     []byte
 	Budget                     *state.BudgetConfig
-	SAST                       []byte // optional SARIF 2.1.0; selects planned units whose source a mapped sink hits
+	SAST                       []byte     // optional SARIF 2.1.0; selects planned units whose source a mapped sink hits
+	Prior                      *PriorSAST // optional earlier -sast Hunt run; its dormant sinks reached now are reported as reopened
 }
 
 func put(ctx context.Context, s *state.Store, v any) (string, error) {
@@ -231,6 +232,9 @@ func Start(ctx context.Context, o Options) error {
 		return err
 	}
 	var sastProv *SASTProvenance
+	if o.Prior != nil && o.SAST == nil {
+		return fmt.Errorf("-reopen requires -sast")
+	}
 	if o.SAST != nil {
 		if len(o.Units) > 0 {
 			return fmt.Errorf("-sast and -unit are mutually exclusive")
@@ -254,7 +258,7 @@ func Start(ctx context.Context, o Options) error {
 		if _, err := s.Put(ctx, o.SAST, "application/sarif+json"); err != nil {
 			return err
 		}
-		units, prov, err := selectSAST(o.SAST, sarifSHA, property, spans)
+		units, prov, err := selectSAST(o.SAST, sarifSHA, property, spans, o.Prior)
 		if err != nil {
 			return err
 		}

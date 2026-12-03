@@ -1,16 +1,25 @@
 package hunt
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+
 	"github.com/tswierszcz/tekmerion/internal/recon"
 	"github.com/tswierszcz/tekmerion/internal/sast"
 	"github.com/tswierszcz/tekmerion/internal/sourceindex"
+	"github.com/tswierszcz/tekmerion/internal/state"
 )
 
 // SASTProvenance records how a SARIF file drove this Hunt wave's unit selection
 // (shape A). It is audit data, not a finding: SAST only chose which planned
 // units to investigate first. Unreached findings are retained here so a sink
-// with no public-API path is visible, not silently dropped (its promotion to a
-// dormant unit is OW-8).
+// with no public-API path is visible as dormant, not silently dropped.
+//
+// When the wave is told about a prior Hunt run (OW-8b reopen-on-graph), every
+// sink that was dormant there and that this run's Recon graph now reaches is
+// listed in Reopened with the units it selected: the graph changed, so the
+// dormant boundary is reopened and those units are planned in this wave.
 type SASTProvenance struct {
 	SARIFSHA      string             `json:"sarif_sha256"`
 	Findings      int                `json:"findings"`
@@ -18,6 +27,62 @@ type SASTProvenance struct {
 	Selected      []string           `json:"selected_unit_ids"`
 	UnmappedRules []string           `json:"unmapped_rules,omitempty"`
 	Unreached     []UnreachedFinding `json:"unreached,omitempty"`
+	PriorRunID    string             `json:"prior_hunt_run_id,omitempty"`
+	PriorDormant  int                `json:"prior_dormant,omitempty"`
+	Reopened      []ReopenedFinding  `json:"reopened,omitempty"`
+}
+
+// ReopenedFinding is a sink that was dormant in the prior Hunt run and that a
+// planned unit of this run's Recon graph now covers.
+type ReopenedFinding struct {
+	RuleID string   `json:"rule_id"`
+	Path   string   `json:"path"`
+	Line   int      `json:"line"`
+	Units  []string `json:"unit_ids"`
+}
+
+// PriorSAST is the SAST provenance of an earlier Hunt run, used to report which
+// of its dormant sinks a later Recon graph reopens.
+type PriorSAST struct {
+	RunID    string
+	Property string
+	SAST     SASTProvenance
+}
+
+// LoadPriorSAST reads the SAST provenance of a completed-or-not, verified Hunt
+// state directory. It fails when that run was not driven by a SARIF file, since
+// it then recorded no dormant sinks to reopen.
+func LoadPriorSAST(ctx context.Context, dir string) (*PriorSAST, error) {
+	s, err := state.Open(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	snap, err := s.Snapshot(ctx)
+	if err == nil {
+		err = s.Verify(ctx, snap)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", dir, err)
+	}
+	raw, err := s.Get(ctx, snap.Run.ManifestSHA)
+	if err != nil {
+		return nil, err
+	}
+	var kind struct {
+		Schema string `json:"schema_version"`
+	}
+	if err := json.Unmarshal(raw, &kind); err != nil || kind.Schema != RunSchema {
+		return nil, fmt.Errorf("%s is not a Hunt run state", dir)
+	}
+	var m Manifest
+	if err := decode(ctx, s, snap.Run.ManifestSHA, &m); err != nil {
+		return nil, err
+	}
+	if m.SAST == nil {
+		return nil, fmt.Errorf("%s: prior Hunt run has no SAST provenance (it was not run with -sast)", dir)
+	}
+	return &PriorSAST{RunID: snap.Run.ID, Property: m.Property, SAST: *m.SAST}, nil
 }
 
 // UnreachedFinding is a mapped SARIF sink that no planned unit's source covers.
@@ -51,7 +116,7 @@ func unitSpan(id string, entry recon.Entry, ix *sourceindex.Index) sast.UnitSpan
 // property, selects the planned units their sinks fall inside, and returns the
 // selected unit ids plus provenance (including unmapped rules and unreached
 // sinks). The caller uses the ids as the unit filter for the wave.
-func selectSAST(raw []byte, sarifSHA string, property recon.Property, spans []sast.UnitSpan) ([]string, SASTProvenance, error) {
+func selectSAST(raw []byte, sarifSHA string, property recon.Property, spans []sast.UnitSpan, prior *PriorSAST) ([]string, SASTProvenance, error) {
 	findings, err := sast.Parse(raw)
 	if err != nil {
 		return nil, SASTProvenance{}, err
@@ -72,5 +137,32 @@ func selectSAST(raw []byte, sarifSHA string, property recon.Property, spans []sa
 	for _, f := range sel.Unreached {
 		prov.Unreached = append(prov.Unreached, UnreachedFinding{RuleID: f.RuleID, Path: f.Sink.Path, Line: f.Sink.Line})
 	}
+	if prior != nil {
+		if prior.Property != property.ID {
+			return nil, SASTProvenance{}, fmt.Errorf("prior Hunt run is for property %s, not %s", prior.Property, property.ID)
+		}
+		prov.PriorRunID, prov.PriorDormant = prior.RunID, len(prior.SAST.Unreached)
+		prov.Reopened = reopened(prior.SAST.Unreached, hits, spans)
+	}
 	return sel.Units, prov, nil
+}
+
+// reopened matches each prior dormant sink to this run's mapped findings by
+// rule, path and line (a re-run of the same scan; a new scan whose line moved
+// does not match and stays reported as dormant there and here) and keeps those
+// that a planned unit of the current graph now covers.
+func reopened(prior []UnreachedFinding, hits []sast.Finding, spans []sast.UnitSpan) []ReopenedFinding {
+	var out []ReopenedFinding
+	for _, p := range prior {
+		for _, f := range hits {
+			if f.RuleID != p.RuleID || f.Sink.Path != p.Path || f.Sink.Line != p.Line {
+				continue
+			}
+			if sel := sast.SelectUnits([]sast.Finding{f}, spans); len(sel.Units) > 0 {
+				out = append(out, ReopenedFinding{RuleID: p.RuleID, Path: p.Path, Line: p.Line, Units: sel.Units})
+			}
+			break
+		}
+	}
+	return out
 }
