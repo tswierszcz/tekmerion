@@ -297,8 +297,23 @@ code — reachability-aware, skipped when static evidence reached the sink; a
 claim stating no security impact); soft disqualifiers cap at
 `needs_validation` (privilege tautology, required chaining, hedging language).
 Fired names are recorded in the decision's `disqualifiers` and reason.
-Fixtures cover each. OW-8b (dormant/dark statuses and the reopen-on-graph
-behaviour, plus contradiction checks across axes) is still open.
+Fixtures cover each.
+
+OW-8b-1 implemented (decision-rules-5, 2026-12-03): cross-axis contradiction
+checks. Every contradiction is recorded in the decision's `contradictions`
+(on any label, as audit data) and shown in the export review; the ones that
+undermine a would-be `confirmed` label cap it at `needs_validation`:
+static axis proved no path from every public entry (`not_found`) while the
+harness reproduced the effect (a dormant defect until a public-API path is
+shown); recorded experiment and fresh replay disagree definitely; a
+`supported` verdict that still lists unresolved facts; a supported claim
+citing the reproduction when it was not reproduced, or a candidate case whose
+assertion held. A refutation despite a reproduced effect is recorded only
+(rule 1 already rejects). Never widens a label.
+
+Still open: OW-8b-2 — `dormant`/`dark` coverage statuses and the
+reopen-on-graph behaviour (a previously dormant SAST sink selected on a later
+Recon graph is reported as reopened).
 
 ### OW-9 — checker synthesis for variant hunting
 From a confirmed finding, generate a CodeQL/Semgrep rule validated by dual

@@ -100,16 +100,18 @@ type Reproduction struct {
 }
 
 type Review struct {
-	ValidationRun string   `json:"validation_run_id"`
-	Mode          string   `json:"mode"`
-	Label         string   `json:"label"`
-	Verifier      string   `json:"verifier"`
-	Replay        string   `json:"fresh_replay"`
-	Reason        string   `json:"reason"`
-	Rules         string   `json:"rules"`
-	Controls      []string `json:"controls"`
-	Unresolved    []string `json:"unresolved_facts"`
-	Evidence      string   `json:"evidence"`
+	ValidationRun  string   `json:"validation_run_id"`
+	Mode           string   `json:"mode"`
+	Label          string   `json:"label"`
+	Verifier       string   `json:"verifier"`
+	Replay         string   `json:"fresh_replay"`
+	Reason         string   `json:"reason"`
+	Rules          string   `json:"rules"`
+	Controls       []string `json:"controls"`
+	Unresolved     []string `json:"unresolved_facts"`
+	Disqualifiers  []string `json:"disqualifiers,omitempty"`
+	Contradictions []string `json:"contradictions,omitempty"`
+	Evidence       string   `json:"evidence"`
 }
 
 type Finding struct {

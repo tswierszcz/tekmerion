@@ -700,6 +700,7 @@ func (b *builder) review(v review) (Review, error) {
 	}
 	if d := sum.Decision; d != nil {
 		rv.Label, rv.Reason, rv.Rules, rv.Unresolved = d.Label, d.Reason, d.Rules, d.Unresolved
+		rv.Disqualifiers, rv.Contradictions = d.Disqualifiers, d.Contradictions
 		ev, err := b.add(s, sum.DecisionSHA, "decision")
 		if err != nil {
 			return rv, err

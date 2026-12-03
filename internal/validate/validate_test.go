@@ -359,3 +359,63 @@ func TestDisqualifiers(t *testing.T) {
 		t.Errorf("disqualifier touched a rejected label: %+v", rej)
 	}
 }
+
+func TestContradictions(t *testing.T) {
+	tc := testContext()
+	sup := supportedOutput(tc)
+	base := func() Context {
+		return Context{RootCause: recon.Citation{Path: "src/main/java/fx/A.java"}, Claims: []Claim{{ID: "o1.effect", Text: "writes a file outside the directory"}},
+			Experiment: ExperimentEvidence{Cases: []CaseEvidence{{ID: "traversal", Role: "candidate", Assertion: "violated"}}}}
+	}
+	run := func(c Context, o Output, repro, replay string) Decision {
+		d := Decision{Reproduction: repro, Replay: replay}
+		decide(&d, c, o)
+		return d
+	}
+	if d := run(base(), sup, "reproduced", "reproduced"); d.Label != "confirmed" || len(d.Contradictions) != 0 {
+		t.Fatalf("consistent axes not confirmed: %+v", d)
+	}
+	// Narrowing contradictions cap a would-be confirmed label.
+	for name, f := range map[string]func(*Context, *Output) (string, string){
+		"static unreachable": func(c *Context, o *Output) (string, string) {
+			c.Static = []Static{{Entry: "fx.A#a", Search: "not_found"}, {Entry: "fx.B#b", Search: "not_found"}}
+			return "reproduced", "reproduced"
+		},
+		"supported with unresolved": func(c *Context, o *Output) (string, string) {
+			o.Unresolved = []string{"whether the name is caller controlled"}
+			return "reproduced", "reproduced"
+		},
+		"held case cited": func(c *Context, o *Output) (string, string) {
+			c.Experiment.Cases[0].Assertion = "held"
+			return "reproduced", "reproduced"
+		},
+	} {
+		c, o := base(), clone(sup)
+		repro, replay := f(&c, &o)
+		d := run(c, o, repro, replay)
+		if d.Label != "needs_validation" || len(d.Contradictions) == 0 || len(d.Disqualifiers) != len(d.Contradictions) {
+			t.Errorf("%s: want needs_validation naming the contradiction, got %+v", name, d)
+		}
+	}
+	// One reached entry is enough: no static contradiction.
+	c := base()
+	c.Static = []Static{{Entry: "fx.A#a", Search: "not_found"}, {Entry: "fx.B#b", Search: "found"}}
+	if d := run(c, sup, "reproduced", "reproduced"); d.Label != "confirmed" || len(d.Contradictions) != 0 {
+		t.Errorf("a reached entry must not contradict: %+v", d)
+	}
+	// Recorded-only contradictions on labels that are not confirmed.
+	if d := run(base(), sup, "reproduced", "not_reproduced"); d.Label != "needs_validation" || len(d.Contradictions) != 1 || len(d.Disqualifiers) != 0 {
+		t.Errorf("replay divergence: %+v", d)
+	}
+	ref := clone(sup)
+	ref.Decision, ref.Claims[0].Status = "refuted", "refuted"
+	if d := run(base(), ref, "reproduced", "reproduced"); d.Label != "rejected" || len(d.Contradictions) != 1 {
+		t.Errorf("refuted despite reproduction: %+v", d)
+	}
+	// Never widens: a refuted candidate with every contradiction stays rejected.
+	c = base()
+	c.Static = []Static{{Entry: "fx.A#a", Search: "not_found"}}
+	if d := run(c, ref, "reproduced", "not_reproduced"); d.Label != "rejected" {
+		t.Errorf("contradiction widened a rejected label: %+v", d)
+	}
+}
