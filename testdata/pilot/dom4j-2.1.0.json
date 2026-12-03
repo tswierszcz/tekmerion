@@ -1,0 +1,79 @@
+{
+  "schema_version": "tekmerion-project-1",
+  "target": {
+    "repository": "https://github.com/dom4j/dom4j",
+    "revision": "9b141527f6715dc2f3462cb6531ed6529a5d3008",
+    "coordinates": "org.dom4j:dom4j:2.1.0",
+    "paths": [
+      "build.gradle",
+      "src/main/java"
+    ],
+    "source_roots": [
+      {
+        "path": "src/main/java",
+        "artifact": "dom4j.jar"
+      }
+    ]
+  },
+  "build": {
+    "network": "allowed",
+    "steps": [
+      {
+        "name": "dirs",
+        "argv": [
+          "mkdir",
+          "-p",
+          "${OUT}/deps",
+          "${WORK}/tmp/compile-deps",
+          "${WORK}/tmp/classes"
+        ]
+      },
+      {
+        "name": "deps",
+        "argv": [
+          "sh",
+          "-c",
+          "for p in jaxen/jaxen/1.1.6/jaxen-1.1.6.jar javax/xml/bind/jaxb-api/2.2.12/jaxb-api-2.2.12.jar net/java/dev/msv/xsdlib/2013.6.1/xsdlib-2013.6.1.jar relaxngDatatype/relaxngDatatype/20020414/relaxngDatatype-20020414.jar pull-parser/pull-parser/2/pull-parser-2.jar xpp3/xpp3/1.1.4c/xpp3-1.1.4c.jar; do curl -fsSL \"https://repo1.maven.org/maven2/$$p\" -o \"$$1/$$(basename \"$$p\")\"; done",
+          "deps",
+          "${WORK}/tmp/compile-deps"
+        ]
+      },
+      {
+        "name": "compile",
+        "argv": [
+          "sh",
+          "-c",
+          "find src/main/java -name '*.java' | LC_ALL=C sort > \"$$1/files.txt\" && cp=\"$$(printf '%s:' \"$$1\"/compile-deps/*.jar | sed 's/:$$//')\" && java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -nowarn -Xlint:-options -encoding UTF-8 -cp \"$$cp\" -d \"$$1/classes\" @\"$$1/files.txt\"",
+          "compile",
+          "${WORK}/tmp"
+        ]
+      },
+      {
+        "name": "jar",
+        "argv": [
+          "sh",
+          "-c",
+          "java -m jdk.jartool/sun.tools.jar.Main --create --date=\"$$(date -u -d @\"$$SOURCE_DATE_EPOCH\" +%Y-%m-%dT%H:%M:%SZ)\" --file \"$$1\" -C \"$$2\" .",
+          "jar",
+          "${OUT}/dom4j.jar",
+          "${WORK}/tmp/classes"
+        ]
+      }
+    ],
+    "outputs": {
+      "app": "dom4j.jar",
+      "deps": "deps"
+    }
+  },
+  "scenario": {
+    "roots": "api",
+    "profile": "generic"
+  },
+  "property": "xml-external-entity",
+  "threat_model": {
+    "principal": "An application parses XML documents using dom4j's public DocumentHelper or SAXReader API.",
+    "lower_trust_input": "The XML document string or stream passed to the parser comes from a lower-trust author than the calling application.",
+    "authority": "The calling application intends to parse XML data without allowing the document to read local files or resolve external entities.",
+    "expectation": "Parsing a lower-trust XML document must disable external entities and external DTD resolution so local host files cannot be disclosed into the parsed document."
+  }
+}

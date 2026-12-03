@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_handlebars_4.5.1_file-read",
+  "target": "github.com/jknack/handlebars.java",
+  "revision": "95a42d01466775d27d4de079efa46a05e8f0c065",
+  "property": "file-read-confinement-1",
+  "unit": "com.github.jknack.handlebars.io.URLTemplateLoader#sourceAt(Ljava/lang/String;)Lcom/github/jknack/handlebars/io/TemplateSource;",
+  "verdict": "true_positive",
+  "cve": "CVE-2026-55760",
+  "provenance": "confirmed Wave 1 pilot (held-out pre-fix 4.5.1; fixed in d177cdee / 4.5.2); recon->hunt->experiment(O2)->validate reached confirmed",
+  "note": "FileTemplateLoader.getResource opens new File(location) without canonical containment against the configured base directory; reproduced with a generated raw-file harness under O2 canary-disclosure."
+}

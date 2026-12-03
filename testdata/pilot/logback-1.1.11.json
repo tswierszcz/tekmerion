@@ -1,0 +1,96 @@
+{
+  "schema_version": "tekmerion-project-1",
+  "target": {
+    "repository": "https://github.com/qos-ch/logback",
+    "revision": "5bae54c53ac3cc429d29e3b782054b1b9b085313",
+    "coordinates": "ch.qos.logback:logback-classic:1.1.11",
+    "paths": [
+      "pom.xml",
+      "logback-core/src/main/java",
+      "logback-classic/src/main/java"
+    ],
+    "source_roots": [
+      {
+        "path": "logback-core/src/main/java",
+        "artifact": "logback.jar"
+      },
+      {
+        "path": "logback-classic/src/main/java",
+        "artifact": "logback.jar"
+      }
+    ]
+  },
+  "build": {
+    "network": "allowed",
+    "steps": [
+      {
+        "name": "dirs",
+        "argv": [
+          "mkdir",
+          "-p",
+          "${OUT}/deps",
+          "${WORK}/tmp/compile-deps",
+          "${WORK}/tmp/classes"
+        ]
+      },
+      {
+        "name": "deps",
+        "argv": [
+          "sh",
+          "-c",
+          "curl -fsSL https://repo1.maven.org/maven2/org/slf4j/slf4j-api/1.7.22/slf4j-api-1.7.22.jar -o \"$$1/slf4j-api-1.7.22.jar\" && for p in javax/servlet/javax.servlet-api/3.1.0/javax.servlet-api-3.1.0.jar javax/mail/mail/1.4.7/mail-1.4.7.jar javax/activation/activation/1.1.1/activation-1.1.1.jar org/codehaus/janino/janino/2.7.8/janino-2.7.8.jar org/codehaus/janino/commons-compiler/2.7.8/commons-compiler-2.7.8.jar org/apache/geronimo/specs/geronimo-jms_1.1_spec/1.1.1/geronimo-jms_1.1_spec-1.1.1.jar org/codehaus/groovy/groovy-all/2.4.7/groovy-all-2.4.7.jar; do curl -fsSL \"https://repo1.maven.org/maven2/$$p\" -o \"$$2/$$(basename \"$$p\")\"; done",
+          "deps",
+          "${OUT}/deps",
+          "${WORK}/tmp/compile-deps"
+        ]
+      },
+      {
+        "name": "stubs",
+        "argv": [
+          "sh",
+          "-c",
+          "mkdir -p \"$$1/stubs/sun/reflect\" \"$$1/stubs/ch/qos/logback/classic/gaffer\" \"$$1/stub-classes\" && printf 'package sun.reflect; public class Reflection { public static Class<?> getCallerClass(int d) { return null; } }\n' > \"$$1/stubs/sun/reflect/Reflection.java\" && printf 'package ch.qos.logback.classic.gaffer; import java.io.File; import java.net.URL; public class GafferConfigurator { public void run(File f) {} public void run(URL u) {} }\n' > \"$$1/stubs/ch/qos/logback/classic/gaffer/GafferConfigurator.java\" && java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -nowarn -Xlint:-options -d \"$$1/stub-classes\" \"$$1/stubs/sun/reflect/Reflection.java\" \"$$1/stubs/ch/qos/logback/classic/gaffer/GafferConfigurator.java\"",
+          "stubs",
+          "${WORK}/tmp"
+        ]
+      },
+      {
+        "name": "compile",
+        "argv": [
+          "sh",
+          "-c",
+          "find logback-core/src/main/java logback-classic/src/main/java -name '*.java' | LC_ALL=C sort > \"$$1/files.txt\" && cp=\"$$1/stub-classes:$$2/slf4j-api-1.7.22.jar:$$(printf '%s:' \"$$1\"/compile-deps/*.jar | sed 's/:$$//')\" && java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -nowarn -Xlint:-options -encoding UTF-8 -cp \"$$cp\" -d \"$$1/classes\" @\"$$1/files.txt\"",
+          "compile",
+          "${WORK}/tmp",
+          "${OUT}/deps"
+        ]
+      },
+      {
+        "name": "jar",
+        "argv": [
+          "sh",
+          "-c",
+          "java -m jdk.jartool/sun.tools.jar.Main --create --date=\"$$(date -u -d @\"$$SOURCE_DATE_EPOCH\" +%Y-%m-%dT%H:%M:%SZ)\" --file \"$$1\" -C \"$$2\" .",
+          "jar",
+          "${OUT}/logback.jar",
+          "${WORK}/tmp/classes"
+        ]
+      }
+    ],
+    "outputs": {
+      "app": "logback.jar",
+      "deps": "deps"
+    }
+  },
+  "scenario": {
+    "roots": "api",
+    "profile": "generic"
+  },
+  "property": "unsafe-deserialization",
+  "threat_model": {
+    "principal": "An application runs Logback's SocketNode / SimpleSocketServer to receive serialized logging events over a socket.",
+    "lower_trust_input": "The byte stream read from the socket passed to SocketNode comes from a lower-trust remote peer than the server process.",
+    "authority": "The calling server intends to deserialize only Logback logging event objects and standard value types, not arbitrary Serializable classes on the classpath.",
+    "expectation": "Deserializing a stream in SocketNode must restrict instantiated classes to an explicit allow-list so an untrusted peer cannot instantiate arbitrary Serializable classes on the classpath."
+  }
+}

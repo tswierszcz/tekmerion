@@ -214,6 +214,19 @@
           ]
         },
         {
+          "declared_class_prefix": "java.io.File",
+          "methods": [
+            "toURI",
+            "toURL"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.net.URL",
+          "methods": [
+            "openStream"
+          ]
+        },
+        {
           "declared_class_prefix": "java.nio.file.Files",
           "methods": [
             "readAllBytes",

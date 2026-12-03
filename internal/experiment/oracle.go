@@ -292,20 +292,37 @@ func (evaluationSentinelOracle) Prepare(_ Case, dir string) (OraclePlan, error) 
 	if err := os.WriteFile(srcPath, evaluationSentinelSource, 0o444); err != nil {
 		return OraclePlan{}, err
 	}
-	if javac, err := exec.LookPath("javac"); err == nil {
+	if err := compileSentinel(srcPath, filepath.Join(dir, "sentinel-classes")); err == nil {
 		clsDir := filepath.Join(dir, "sentinel-classes")
-		if err := os.MkdirAll(clsDir, 0o700); err != nil {
-			return OraclePlan{}, err
-		}
-		if out, err := exec.Command(javac, "-d", clsDir, srcPath).CombinedOutput(); err != nil {
-			return OraclePlan{}, fmt.Errorf("compile evaluation sentinel: %w: %s", err, strings.TrimSpace(string(out)))
-		}
 		plan.Mounts = append(plan.Mounts, sandbox.Mount{Host: clsDir, Path: sentinelMount})
 		plan.Classpath = append(plan.Classpath, sentinelMount)
 	} else {
 		plan.Mounts = append(plan.Mounts, sandbox.Mount{Host: srcPath, Path: "/harness/tekmerion/sentinel/EvaluationSentinel.java"})
 	}
 	return plan, nil
+}
+
+// compileSentinel compiles EvaluationSentinel.java into clsDir so compiled
+// target JARs on the system classpath (such as ObjectInputStream.resolveClass)
+// can load tekmerion.sentinel.EvaluationSentinel. It tries javac first, then
+// `java -m jdk.compiler/com.sun.tools.javac.Main` for Debian/modular JDKs that
+// ship jdk.compiler without a javac wrapper on PATH.
+func compileSentinel(srcPath, clsDir string) error {
+	var cmd *exec.Cmd
+	if javac, err := exec.LookPath("javac"); err == nil {
+		cmd = exec.Command(javac, "-d", clsDir, srcPath)
+	} else if java, err := exec.LookPath("java"); err == nil {
+		cmd = exec.Command(java, "-m", "jdk.compiler/com.sun.tools.javac.Main", "-d", clsDir, srcPath)
+	} else {
+		return fmt.Errorf("no javac or java available")
+	}
+	if err := os.MkdirAll(clsDir, 0o700); err != nil {
+		return err
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("compile evaluation sentinel: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 func (evaluationSentinelOracle) Evaluate(obs OracleInput) Verdict {
