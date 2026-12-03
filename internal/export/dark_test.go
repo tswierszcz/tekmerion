@@ -1,6 +1,7 @@
 package export
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/tswierszcz/tekmerion/internal/recon"
@@ -34,5 +35,17 @@ func TestDarkCoverage(t *testing.T) {
 		if d := darkCoverage(p); d != nil {
 			t.Errorf("%s unexpectedly dark: %+v", id, d)
 		}
+	}
+}
+
+func TestNegativeSpaceLeadsRenderedApartFromCoverage(t *testing.T) {
+	r := &Report{Findings: []Finding{}, Coverage: []Unit{}, Gaps: []string{}, Summary: Summary{Coverage: map[string]int{}},
+		Leads: []Lead{{Status: "dormant", EntryID: "fx.A#run()V", Question: "Is there a containment check?", Observation: "none before the write", Citations: []string{"src/A.java:10-12"}}}}
+	md := Markdown(r)
+	if !strings.Contains(md, "## Negative-space leads") || !strings.Contains(md, "| dormant | fx.A#run()V |") {
+		t.Fatalf("lead section missing:\n%s", md)
+	}
+	if len(r.Coverage) != 0 || len(r.Findings) != 0 {
+		t.Fatal("a lead must not become coverage or a finding")
 	}
 }

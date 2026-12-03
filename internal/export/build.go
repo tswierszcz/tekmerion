@@ -102,6 +102,7 @@ type builder struct {
 	hunt     *opened
 	hm       hunt.Manifest
 	recon    *state.Snapshot
+	leads    []Lead
 	exps     map[string]*expSource
 	reviews  []review
 	runs     []RunRef
@@ -279,6 +280,9 @@ func (b *builder) build(o Options) (*Report, error) {
 	if err := decode(ctx, b.hunt.s, rm.ContextSHA, &rc); err != nil {
 		return nil, err
 	}
+	if b.leads, err = reconLeads(ctx, b.hunt.s, b.recon, rc); err != nil {
+		return nil, err
+	}
 	b.runs = append(b.runs, RunRef{Kind: "recon", RunID: b.recon.Run.ID, Status: b.recon.Run.Status, Mode: rm.Mode, SnapshotSHA: b.hm.ParentSHA, Source: "archived in hunt run"}, b.hunt.ref)
 	for _, dir := range o.Runs {
 		run, err := openRun(ctx, dir)
@@ -348,6 +352,9 @@ func (b *builder) build(o Options) (*Report, error) {
 	}
 
 	r := &Report{Schema: ReportSchema, Provenance: o.Provenance, Runs: b.runs, Findings: []Finding{}, Coverage: []Unit{}, Gaps: []string{}}
+	if len(b.leads) > 0 {
+		r.Leads = b.leads
+	}
 	r.GeneratedAt = o.GeneratedAt
 	if r.GeneratedAt == "" {
 		r.GeneratedAt = time.Unix(0, b.latestNs).UTC().Format(time.RFC3339)
@@ -826,4 +833,35 @@ func darkCoverage(p recon.Property) *Dark {
 		return nil
 	}
 	return d
+}
+
+// reconLeads reads the accepted Recon output archived in the Hunt run (through
+// its coverage projection, as Hunt does) and returns its negative-space leads.
+func reconLeads(ctx context.Context, s *state.Store, snap *state.Snapshot, rc recon.Context) ([]Lead, error) {
+	leads := []Lead{}
+	for _, a := range snap.Attempts {
+		if a.TaskID != "coverage" || a.Outcome != "completed" {
+			continue
+		}
+		var projection recon.Projection
+		if err := decode(ctx, s, a.ResultSHA, &projection); err != nil {
+			return nil, err
+		}
+		raw, err := s.Get(ctx, projection.OutputSHA)
+		if err != nil {
+			return nil, err
+		}
+		out, err := recon.ParseOutput(raw, rc)
+		if err != nil {
+			return nil, err
+		}
+		for _, l := range out.Leads {
+			cites := []string{}
+			for _, c := range l.Citations {
+				cites = append(cites, fmt.Sprintf("%s:%d-%d", c.Path, c.Start, c.End))
+			}
+			leads = append(leads, Lead{Status: l.Status, EntryID: l.EntryID, Question: l.Question, Observation: l.Observation, Citations: cites})
+		}
+	}
+	return leads, nil
 }

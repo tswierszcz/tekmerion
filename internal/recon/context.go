@@ -64,7 +64,7 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 		return nil, err
 	}
 	scenario, _ := json.Marshal(verified.Project.Scenario)
-	c := Context{Schema: ContextSchema, Property: property.ID, Repository: r.Source.Repository, Revision: r.Source.Commit, PreparedSHA: hash(verified.RawManifest), SourceSHA: r.Source.TreeSHA256, AppSHA: r.Artifacts.App.SHA256, AnalysisID: r.Analysis.AnalysisID, ScenarioSHA: hash(scenario), CatalogueSHA: hash(catalogue), PromptSHA: hash([]byte(prompt)), Entries: []Entry{}, Excerpts: []Excerpt{}, Calls: []json.RawMessage{}, Declarations: []string{}, Evidence: []QueryEvidence{}, Gaps: []string{}}
+	c := Context{Schema: ContextSchema, Property: property.ID, Repository: r.Source.Repository, Revision: r.Source.Commit, PreparedSHA: hash(verified.RawManifest), SourceSHA: r.Source.TreeSHA256, AppSHA: r.Artifacts.App.SHA256, AnalysisID: r.Analysis.AnalysisID, ScenarioSHA: hash(scenario), CatalogueSHA: hash(catalogue), PromptSHA: hash([]byte(prompt)), Entries: []Entry{}, Excerpts: []Excerpt{}, Calls: []json.RawMessage{}, Declarations: []string{}, Evidence: []QueryEvidence{}, Gaps: []string{}, NegativeSpace: append([]string{}, property.NegativeSpace...)}
 	c.Gaps = append(c.Gaps, verified.Gaps...)
 	if len(verified.Project.ThreatModel) > 4000 {
 		return nil, fmt.Errorf("declared threat model exceeds the Recon fact cap")

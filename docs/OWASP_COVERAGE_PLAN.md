@@ -344,6 +344,19 @@ Add Recon questions about controls that should exist but do not. Output is
 `dark`/`dormant` leads, never a confirmed finding on its own.
 Acceptance: leads are exported separately and never counted as coverage.
 
+OW-11 implemented (recon-3, 2026-12-03): the property's catalogue
+`negative_space` questions enter the Recon context as
+`negative_space_questions` (part of the context identity). The model may
+answer with optional `negative_space_leads` (≤64): `question` verbatim,
+supplied `entry_id`, `status` `dormant` (cited place appears to lack the
+control; citations required) or `dark` (context cannot show it), bounded
+`observation`; at most one per question and entry. Leads never enter the
+coverage projection; the Recon architecture report and the export show them
+in their own section (`negative_space_leads` in report.json). The prompt also
+stops hard-coding file-confinement in the coverage instruction. Recon states
+from recon-2 fail the prompt check with the new binary; regenerate them
+(offline Recon is free). Feeding leads into Hunt context is a follow-up.
+
 ## 7. Sequencing and dependencies
 
 ```
