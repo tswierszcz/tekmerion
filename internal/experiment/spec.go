@@ -35,7 +35,8 @@ type Spec struct {
 	Harness     string            `json:"harness,omitempty"`
 	Template    *harness.Template `json:"harness_template,omitempty"`
 	// HarnessFrom "candidate" renders the harness from the Hunt candidate's own
-	// proposal (OW-6b) instead of a file or an inline template.
+	// proposal (OW-6b) instead of a file or an inline template; "intake" runs
+	// the reproducer supplied to a saved CVE intake (experiment -intake).
 	HarnessFrom string         `json:"harness_from,omitempty"`
 	HeapMB      int64          `json:"heap_mb"`
 	Limits      sandbox.Limits `json:"limits"`
@@ -46,9 +47,21 @@ type Spec struct {
 
 // Correction is an operator-supplied patch against the prepared source tree.
 // It is built into a separate corrected variant with the project's recipe.
+// From "intake" takes the corrective patch of a saved CVE intake instead of a
+// file (experiment -intake); exactly one of Patch and From is set.
 type Correction struct {
-	Patch       string `json:"patch"`
+	Patch       string `json:"patch,omitempty"`
+	From        string `json:"from,omitempty"`
 	Description string `json:"description"`
+}
+
+// Harness and correction source that reads a saved CVE intake.
+const FromIntake = "intake"
+
+// usesIntake reports whether the spec takes its harness or its correction
+// from a saved CVE intake.
+func (s Spec) usesIntake() bool {
+	return s.HarnessFrom == FromIntake || (s.Correction != nil && s.Correction.From == FromIntake)
 }
 
 // Case roles: normal input, the candidate's input, and an optional
@@ -137,8 +150,8 @@ func (s Spec) Validate() error {
 			return err
 		}
 	case s.HarnessFrom != "":
-		if s.HarnessFrom != "candidate" {
-			return fmt.Errorf("harness_from must be candidate")
+		if s.HarnessFrom != "candidate" && s.HarnessFrom != FromIntake {
+			return fmt.Errorf("harness_from must be candidate or intake")
 		}
 	case !harnessPattern.MatchString(s.HarnessName) || s.Harness == "":
 		return fmt.Errorf("harness_name must be a Java source file name such as Harness.java, and harness its path")
@@ -190,8 +203,13 @@ func (s Spec) Validate() error {
 			}
 		}
 	}
-	if s.Correction != nil && (s.Correction.Patch == "" || s.Correction.Description == "" || len(s.Correction.Description) > 1000) {
-		return fmt.Errorf("correction needs a patch path and a description")
+	if s.Correction != nil {
+		if (s.Correction.Patch == "") == (s.Correction.From == "") || (s.Correction.From != "" && s.Correction.From != FromIntake) {
+			return fmt.Errorf("correction needs exactly one of a patch path or from: intake")
+		}
+		if s.Correction.Description == "" || len(s.Correction.Description) > 1000 {
+			return fmt.Errorf("correction needs a description of at most 1000 bytes")
+		}
 	}
 	if s.Scaling != nil {
 		if err := s.Scaling.Validate(); err != nil {

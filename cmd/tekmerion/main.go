@@ -74,7 +74,7 @@ func usage() {
   tekmerion export -hunt HUNT_STATE [-run EXPERIMENT_OR_VALIDATION_STATE ...] -provenance control|real -out NEW_DIR [-generated-at RFC3339]
   tekmerion export -verify DIR
   tekmerion validate -experiment EXPERIMENT_STATE (-print-context | -state NEW_DIR (-offline | -replay FILE | -model FILE -prices FILE -budget FILE) [-second-replay FILE | -second-model FILE] [-scorecard FILE -cheap-model FILE [-shadow-rate F]])
-  tekmerion experiment -hunt HUNT_STATE -work DIR -spec FILE -candidate ID -state NEW_DIR
+  tekmerion experiment -hunt HUNT_STATE -work DIR -spec FILE -candidate ID -state NEW_DIR [-intake INTAKE_DIR]
   tekmerion hunt -recon RECON_STATE -work DIR -ariadne BIN -state NEW_DIR [-sast SARIF | -semgrep-rules PATH | -unit ID ... | -intake DIR] (-offline | -replay FILE | -model FILE -prices FILE -budget FILE)
   tekmerion recon -work DIR -ariadne BIN -state NEW_DIR (-offline | -replay FILE | -model FILE -prices FILE -budget FILE)
   tekmerion infer -request FILE -prices FILE -budget FILE -state NEW_DIR [-attempts N] [-timeout-seconds N]

@@ -156,13 +156,22 @@ func cmdExperiment(ctx context.Context, args []string) error {
 	spec := fs.String("spec", "", "tekmerion-experiment-1 spec with a checked-in or templated harness")
 	candidate := fs.String("candidate", "", "candidate ID from the Hunt run")
 	dir := fs.String("state", "", "new derived experiment state directory")
+	intakeDir := fs.String("intake", "", "saved intake (tekmerion intake -out DIR) with goal confirm_cve or confirm_and_find_variants: a spec with harness_from intake runs its reproducer, correction.from intake builds its patch")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
 		return fmt.Errorf("experiment takes no positional arguments")
 	}
-	if err := experiment.Start(ctx, experiment.Options{Hunt: *parent, Work: *work, Spec: *spec, Candidate: *candidate, State: *dir}); err != nil {
+	o := experiment.Options{Hunt: *parent, Work: *work, Spec: *spec, Candidate: *candidate, State: *dir}
+	if *intakeDir != "" {
+		in, err := loadExperimentIntake(*intakeDir)
+		if err != nil {
+			return fmt.Errorf("-intake: %w", err)
+		}
+		o.Intake = in
+	}
+	if err := experiment.Start(ctx, o); err != nil {
 		return err
 	}
 	if err := experiment.Resume(ctx, *dir); err != nil {
@@ -325,4 +334,31 @@ func loadIntake(dir string) (*hunt.Intake, *state.BudgetConfig, error) {
 		Gaps:                p.Gaps,
 		Patch:               patch,
 	}, b, nil
+}
+
+// loadExperimentIntake turns a saved intake into the experiment's corrected
+// control (the patch) and harness (the supplied reproducer), each checked
+// against the CVE package's hash. Either may be absent; the spec decides
+// which it needs.
+func loadExperimentIntake(dir string) (*experiment.Intake, error) {
+	p, patch, err := intake.Load(dir)
+	if err != nil {
+		return nil, err
+	}
+	if p.CVEPackage == nil {
+		return nil, fmt.Errorf("intake has no CVE package")
+	}
+	in := &experiment.Intake{
+		CVE: p.CVEPackage.ID, Goal: p.Goal, Property: p.Property,
+		PackageSHA: p.CVEPackage.PackageSHA256, PreparedSHA: p.PreparedManifestSHA256,
+		PatchSHA: p.CVEPackage.PatchSHA256, Patch: patch, Gaps: p.Gaps,
+	}
+	if p.CVEPackage.ReproducerSHA256 != "" {
+		name, src, err := intake.LoadReproducer(dir, p)
+		if err != nil {
+			return nil, err
+		}
+		in.ReproducerSHA, in.ReproducerName, in.Reproducer = p.CVEPackage.ReproducerSHA256, name, src
+	}
+	return in, nil
 }
