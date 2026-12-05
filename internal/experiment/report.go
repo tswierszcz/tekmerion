@@ -28,6 +28,20 @@ func Report(ctx context.Context, s *state.Store, snap *state.Snapshot) (string, 
 		fmt.Fprintf(&b, "- [Candidate occurrence](%s)\n", link(sha))
 	}
 	fmt.Fprintf(&b, "\nPrepared input: `%s`. [Spec](%s); [harness %s](%s) (checked in, %s).\n\n", m.PreparedSHA, link(m.SpecSHA), cell(m.HarnessName), link(m.HarnessSHA), m.Mode)
+	if in := m.Intake; in != nil {
+		fmt.Fprintf(&b, "## CVE intake\n\n%s (%s, %s stage), package `%s`. Hunt selection: **%s**.", cell(in.CVE), in.Goal, in.Stage, in.PackageSHA, in.HuntSelection)
+		if in.ReproducerSHA != "" {
+			fmt.Fprintf(&b, " Harness: the supplied reproducer (`%s`).", in.ReproducerSHA)
+		}
+		if in.PatchSHA != "" {
+			fmt.Fprintf(&b, " Corrected variant: the intake's patch (`%s`).", in.PatchSHA)
+		}
+		b.WriteString("\n\n")
+		for _, g := range in.Gaps {
+			fmt.Fprintf(&b, "- %s\n", cell(g))
+		}
+		b.WriteString("\n")
+	}
 	if sha, ok := completed(snap, "capabilities"); ok {
 		var c sandbox.Capabilities
 		if err := decode(ctx, s, sha, &c); err != nil {

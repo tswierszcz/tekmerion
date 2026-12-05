@@ -55,3 +55,52 @@ func TestSaveLoadPatchAndPreparedBuild(t *testing.T) {
 		t.Fatal("directory without intake-prepared.json accepted")
 	}
 }
+
+func TestSaveLoadReproducer(t *testing.T) {
+	dir := t.TempDir()
+	repro := "public class Repro { public static void main(String[] a) {} }\n"
+	if err := os.WriteFile(filepath.Join(dir, "Repro.java"), []byte(repro), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	spec := Spec{
+		Schema: SpecSchema, Goal: GoalConfirmCVE, Property: "file-confinement",
+		Target:  TargetInput{Source: &SourceInput{Repository: "https://example.invalid/demo", Revision: strings.Repeat("a", 40)}},
+		CVE:     &CVEInput{ID: "CVE-2024-12345", Reproducer: "Repro.java"},
+		Budgets: StageBudgets{Confirmation: testBudget("1")},
+	}
+	raw, _ := json.Marshal(spec)
+	p, err := PrepareSpec(spec, raw, dir, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "out")
+	if err := Save(out, p); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := Load(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, src, err := LoadReproducer(out, got)
+	if err != nil || name != "Repro.java" || string(src) != repro {
+		t.Fatalf("reproducer round trip: %q %q %v", name, src, err)
+	}
+	if err := os.WriteFile(filepath.Join(out, ReproducerDir, name), []byte(repro+"//x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := LoadReproducer(out, got); err == nil || !strings.Contains(err.Error(), "reproducer_sha256") {
+		t.Fatalf("tampered reproducer accepted: %v", err)
+	}
+	old := *got.CVEPackage
+	old.ReproducerName = ""
+	if _, _, err := LoadReproducer(out, &Prepared{CVEPackage: &old}); err == nil || !strings.Contains(err.Error(), "re-run") {
+		t.Fatalf("pre-storage intake: %v", err)
+	}
+	old.ReproducerName = "../x.java"
+	if _, _, err := LoadReproducer(out, &Prepared{CVEPackage: &old}); err == nil {
+		t.Fatal("path in reproducer_name accepted")
+	}
+	if _, _, err := LoadReproducer(out, &Prepared{}); err == nil {
+		t.Fatal("intake without reproducer accepted")
+	}
+}

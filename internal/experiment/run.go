@@ -33,26 +33,30 @@ type CaseJob struct {
 }
 
 type Manifest struct {
-	Schema             string    `json:"schema_version"`
-	Mode               string    `json:"mode"`
-	ParentSHA          string    `json:"parent_snapshot_sha256"`
-	ParentRunID        string    `json:"parent_run_id"`
-	PreparedSHA        string    `json:"prepared_manifest_sha256"`
-	Work               string    `json:"prepared_work"`
-	CandidateID        string    `json:"candidate_id"`
-	CandidateCanonical string    `json:"candidate_canonical"`
-	OccurrenceSHAs     []string  `json:"occurrence_sha256s"`
-	SpecSHA            string    `json:"spec_sha256"`
-	HarnessSHA         string    `json:"harness_sha256"`
-	HarnessName        string    `json:"harness_name"`
-	GeneratedInvoked   string    `json:"generated_invoked,omitempty"` // API a templated harness exercises
-	PatchSHA           string    `json:"patch_sha256,omitempty"`
-	Classpath          []string  `json:"classpath"`
-	Cases              []CaseJob `json:"cases"`
+	Schema             string            `json:"schema_version"`
+	Mode               string            `json:"mode"`
+	ParentSHA          string            `json:"parent_snapshot_sha256"`
+	ParentRunID        string            `json:"parent_run_id"`
+	PreparedSHA        string            `json:"prepared_manifest_sha256"`
+	Work               string            `json:"prepared_work"`
+	CandidateID        string            `json:"candidate_id"`
+	CandidateCanonical string            `json:"candidate_canonical"`
+	OccurrenceSHAs     []string          `json:"occurrence_sha256s"`
+	SpecSHA            string            `json:"spec_sha256"`
+	HarnessSHA         string            `json:"harness_sha256"`
+	HarnessName        string            `json:"harness_name"`
+	GeneratedInvoked   string            `json:"generated_invoked,omitempty"` // API a templated harness exercises
+	PatchSHA           string            `json:"patch_sha256,omitempty"`
+	Intake             *IntakeProvenance `json:"intake,omitempty"`
+	Classpath          []string          `json:"classpath"`
+	Cases              []CaseJob         `json:"cases"`
 }
 
 type Options struct {
 	Hunt, Work, Spec, Candidate, State string
+	// Intake is an optional saved CVE intake; a spec with harness_from intake
+	// or correction.from intake takes the reproducer / patch from it.
+	Intake *Intake
 }
 
 func hash(b []byte) string { v := sha256.Sum256(b); return "sha256:" + hex.EncodeToString(v[:]) }
@@ -91,10 +95,16 @@ func Start(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
+	if spec.usesIntake() && o.Intake == nil {
+		return fmt.Errorf("the spec takes its harness or correction from intake; pass -intake DIR")
+	}
 	var harnessSrc []byte
-	if spec.Template != nil || spec.HarnessFrom == "candidate" {
+	switch {
+	case spec.HarnessFrom == FromIntake:
+		// taken from the intake once the parent Hunt run is checked
+	case spec.Template != nil || spec.HarnessFrom == "candidate":
 		spec.HarnessName = harness.GeneratedHarnessName + ".java" // rendered after the index is verified
-	} else {
+	default:
 		harnessPath := spec.Harness
 		if !filepath.IsAbs(harnessPath) {
 			harnessPath = filepath.Join(filepath.Dir(o.Spec), harnessPath)
@@ -138,7 +148,23 @@ func Start(ctx context.Context, o Options) error {
 	if spec.Property != runProperty.Version {
 		return fmt.Errorf("experiment spec property %q does not match the Hunt run property %q", spec.Property, runProperty.Version)
 	}
-	m := Manifest{Schema: RunSchema, Mode: "checked-in-harness", ParentRunID: snap.Run.ID, PreparedSHA: hm.PreparedSHA, CandidateID: o.Candidate, OccurrenceSHAs: []string{}, HarnessName: spec.HarnessName, Cases: []CaseJob{}}
+	var intakePatch []byte
+	var intakeProv *IntakeProvenance
+	if o.Intake != nil {
+		name, src, patch, prov, err := intakeSources(o.Intake, spec, hm)
+		if err != nil {
+			return err
+		}
+		if src != nil {
+			spec.HarnessName, harnessSrc = name, src
+		}
+		intakePatch, intakeProv = patch, prov
+	}
+	mode := "checked-in-harness"
+	if spec.HarnessFrom == FromIntake {
+		mode = "intake-reproducer"
+	}
+	m := Manifest{Schema: RunSchema, Mode: mode, Intake: intakeProv, ParentRunID: snap.Run.ID, PreparedSHA: hm.PreparedSHA, CandidateID: o.Candidate, OccurrenceSHAs: []string{}, HarnessName: spec.HarnessName, Cases: []CaseJob{}}
 	for _, c := range snap.Candidates {
 		if c.ID == o.Candidate {
 			m.CandidateCanonical = c.Canonical
@@ -218,13 +244,15 @@ func Start(ctx context.Context, o Options) error {
 	m.HarnessSHA = a.SHA
 	tasks := []state.TaskInput{{ID: "capabilities", Stage: "experiment-setup", InputSHA: m.SpecSHA}}
 	if spec.Correction != nil {
-		patchPath := spec.Correction.Patch
-		if !filepath.IsAbs(patchPath) {
-			patchPath = filepath.Join(filepath.Dir(o.Spec), patchPath)
-		}
-		patch, err := os.ReadFile(patchPath)
-		if err != nil {
-			return err
+		patch := intakePatch
+		if spec.Correction.From != FromIntake {
+			patchPath := spec.Correction.Patch
+			if !filepath.IsAbs(patchPath) {
+				patchPath = filepath.Join(filepath.Dir(o.Spec), patchPath)
+			}
+			if patch, err = os.ReadFile(patchPath); err != nil {
+				return err
+			}
 		}
 		if len(patch) == 0 || len(patch) > 256<<10 || !utf8.Valid(patch) {
 			return fmt.Errorf("correction patch must be non-empty UTF-8 of at most 256 KiB")

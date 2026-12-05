@@ -265,9 +265,13 @@ type CVEPackage struct {
 	// patch keeps the supplied patch bytes so Save can store them beside the
 	// package; PatchSHA256 binds them.
 	patch            []byte
-	ReproducerSHA256 string   `json:"reproducer_sha256,omitempty"`
-	Notes            string   `json:"notes,omitempty"`
-	Gaps             []string `json:"gaps"`
+	ReproducerSHA256 string `json:"reproducer_sha256,omitempty"`
+	// ReproducerName is the supplied reproducer's file name; Save stores the
+	// bytes as reproducer/<name> so a later stage can run it as a harness.
+	ReproducerName string `json:"reproducer_name,omitempty"`
+	reproducer     []byte
+	Notes          string   `json:"notes,omitempty"`
+	Gaps           []string `json:"gaps"`
 }
 
 // Prepared is the normalized output of intake preparation, ready to anchor
@@ -424,6 +428,14 @@ func Save(outDir string, p *Prepared) error {
 				return err
 			}
 		}
+		if p.CVEPackage.reproducer != nil {
+			if err := os.MkdirAll(filepath.Join(outDir, ReproducerDir), 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(outDir, ReproducerDir, p.CVEPackage.ReproducerName), p.CVEPackage.reproducer, 0o644); err != nil {
+				return err
+			}
+		}
 	}
 	b, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
@@ -434,6 +446,33 @@ func Save(outDir string, p *Prepared) error {
 
 // PatchFileName is the copy of the supplied patch Save writes beside the package.
 const PatchFileName = "fix.patch"
+
+// ReproducerDir is the directory under a saved intake that holds the supplied
+// reproducer, under its own file name.
+const ReproducerDir = "reproducer"
+
+// LoadReproducer reads the supplied reproducer of a loaded intake from its
+// saved directory, checked against the package's reproducer_sha256. An intake
+// saved before reproducers were stored has a hash but no name: re-run intake.
+func LoadReproducer(dir string, p *Prepared) (name string, src []byte, err error) {
+	if p == nil || p.CVEPackage == nil || p.CVEPackage.ReproducerSHA256 == "" {
+		return "", nil, fmt.Errorf("intake has no supplied reproducer (cve.reproducer)")
+	}
+	name = p.CVEPackage.ReproducerName
+	if name == "" {
+		return "", nil, fmt.Errorf("intake records a reproducer hash but not its file; re-run tekmerion intake to store it")
+	}
+	if name != filepath.Base(name) || name == "." || name == ".." {
+		return "", nil, fmt.Errorf("intake reproducer_name %q is not a plain file name", name)
+	}
+	if src, err = readBounded(filepath.Join(dir, ReproducerDir, name), maxLocalArtifactBytes); err != nil {
+		return "", nil, err
+	}
+	if sha256Prefixed(src) != p.CVEPackage.ReproducerSHA256 {
+		return "", nil, fmt.Errorf("%s/%s does not match the package reproducer_sha256", ReproducerDir, name)
+	}
+	return name, src, nil
+}
 
 // Load reads a saved intake (intake-prepared.json and, when the package names
 // a patch, fix.patch checked against its recorded hash) for a later stage.
@@ -710,6 +749,8 @@ func buildCVEPackage(in *CVEInput, bin *BinaryRecord, coords string, resolve fun
 			pkg.Gaps = append(pkg.Gaps, fmt.Sprintf("supplied reproducer %q unavailable: %v", in.Reproducer, err))
 		} else {
 			pkg.ReproducerSHA256 = sha256Prefixed(b)
+			pkg.ReproducerName = filepath.Base(in.Reproducer)
+			pkg.reproducer = b
 		}
 	}
 
