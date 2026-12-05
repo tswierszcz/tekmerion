@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_spring-cloud-function_3.2.2_spel-routing",
+  "target": "github.com/spring-cloud/spring-cloud-function",
+  "revision": "v3.2.2",
+  "property": "expression-injection-1",
+  "unit": "org.springframework.cloud.function.context.config.RoutingFunction#apply(Ljava/lang/Object;)Ljava/lang/Object;",
+  "verdict": "true_positive",
+  "cve": "CVE-2022-22963",
+  "provenance": "confirmed Wave 2 pilot (held-out pre-fix 3.2.2; fixed in 3.2.3 dc5128b8); recon->hunt->experiment(O4)->validate reached confirmed",
+  "note": "RoutingFunction.route passes the spring.cloud.function.routing-expression message header to functionFromExpression, which parses it with SpelExpressionParser and evaluates it in a StandardEvaluationContext; a T(...) expression instantiated the O4 EvaluationSentinel."
+}

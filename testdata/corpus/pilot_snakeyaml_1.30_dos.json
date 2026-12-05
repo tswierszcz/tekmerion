@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_snakeyaml_1.30_dos",
+  "target": "bitbucket.org/snakeyaml/snakeyaml",
+  "revision": "snakeyaml-1.30",
+  "property": "resource-exhaustion-1",
+  "unit": "org.yaml.snakeyaml.composer.Composer#getNode()Lorg/yaml/snakeyaml/nodes/Node;",
+  "verdict": "true_positive",
+  "cve": "CVE-2022-25857",
+  "provenance": "confirmed Wave 2 pilot (held-out pre-fix 1.30; fixed in 1.31 fc300780); recon->hunt->experiment(O7)->validate reached confirmed",
+  "note": "Composer.composeNode recursively composes nested sequences and mappings without a nesting-depth bound; reproduced with O7 bounded-measurement super-linear scaling (scales 60/120/240) and deep flow-sequence StackOverflowError."
+}

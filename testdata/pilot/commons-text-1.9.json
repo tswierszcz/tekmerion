@@ -1,0 +1,79 @@
+{
+  "schema_version": "tekmerion-project-1",
+  "target": {
+    "repository": "https://github.com/apache/commons-text",
+    "revision": "cb85bed468e99d34b88d0c81fe20eb3b1615660e",
+    "coordinates": "org.apache.commons:commons-text:1.9",
+    "paths": [
+      "pom.xml",
+      "src/main/java"
+    ],
+    "source_roots": [
+      {
+        "path": "src/main/java",
+        "artifact": "commons-text.jar"
+      }
+    ]
+  },
+  "build": {
+    "network": "allowed",
+    "steps": [
+      {
+        "name": "dirs",
+        "argv": [
+          "mkdir",
+          "-p",
+          "${OUT}/deps",
+          "${WORK}/tmp/classes"
+        ]
+      },
+      {
+        "name": "deps",
+        "argv": [
+          "curl",
+          "-fsSL",
+          "https://repo1.maven.org/maven2/org/apache/commons/commons-lang3/3.11/commons-lang3-3.11.jar",
+          "-o",
+          "${OUT}/deps/commons-lang3-3.11.jar"
+        ]
+      },
+      {
+        "name": "compile",
+        "argv": [
+          "sh",
+          "-c",
+          "find src/main/java -name '*.java' | LC_ALL=C sort > \"$$1/files.txt\" && java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -nowarn -Xlint:-options -encoding UTF-8 -cp \"$$2/commons-lang3-3.11.jar\" -d \"$$1/classes\" @\"$$1/files.txt\"",
+          "compile",
+          "${WORK}/tmp",
+          "${OUT}/deps"
+        ]
+      },
+      {
+        "name": "jar",
+        "argv": [
+          "sh",
+          "-c",
+          "java -m jdk.jartool/sun.tools.jar.Main --create --date=\"$$(date -u -d @\"$$SOURCE_DATE_EPOCH\" +%Y-%m-%dT%H:%M:%SZ)\" --file \"$$1\" -C \"$$2\" .",
+          "jar",
+          "${OUT}/commons-text.jar",
+          "${WORK}/tmp/classes"
+        ]
+      }
+    ],
+    "outputs": {
+      "app": "commons-text.jar",
+      "deps": "deps"
+    }
+  },
+  "scenario": {
+    "roots": "api",
+    "profile": "generic"
+  },
+  "property": "outbound-request",
+  "threat_model": {
+    "principal": "An application performs variable interpolation on user-supplied text using Apache Commons Text StringSubstitutor.createInterpolator() or InterpolatorStringLookup.",
+    "lower_trust_input": "The template string passed to StringSubstitutor.replace comes from a lower-trust author than the calling application.",
+    "authority": "The calling application intends to perform safe string interpolation without permitting lower-trust input to trigger arbitrary outbound HTTP/network requests.",
+    "expectation": "Interpolating a lower-trust string with default lookups must not make unauthorized outbound network connections."
+  }
+}

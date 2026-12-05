@@ -423,4 +423,29 @@ func TestCandidateHarnessProposal(t *testing.T) {
 	if o.Candidates[0].Harness == nil || o.Candidates[0].Harness.Setup.Class != "fx.research.Extractor" {
 		t.Fatalf("harness proposal lost in round-trip: %+v", o.Candidates[0].Harness)
 	}
+	// An empty harness object emitted by a structured-output provider normalizes to nil.
+	emptyH := resultFor(c)
+	emptyH.Candidates[0].Harness = &harness.Template{}
+	if err := emptyH.Validate(c); err != nil {
+		t.Fatalf("empty harness object rejected: %v", err)
+	}
+	if emptyH.Candidates[0].Harness != nil {
+		t.Fatalf("empty harness object was not normalized to nil: %+v", emptyH.Candidates[0].Harness)
+	}
+	// ResponseSchema pins input_identity and entry_id as single-value enums.
+	sch := ResponseSchema(fcProperty(), c)
+	var doc map[string]any
+	if err := json.Unmarshal(sch.Schema, &doc); err != nil {
+		t.Fatalf("unmarshal response schema: %v", err)
+	}
+	props := doc["properties"].(map[string]any)
+	idEnum := props["input_identity"].(map[string]any)["enum"].([]any)
+	if len(idEnum) != 1 || idEnum[0] != c.Identity {
+		t.Fatalf("unexpected input_identity enum: %v", idEnum)
+	}
+	candProps := props["candidates"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
+	entryEnum := candProps["entry_id"].(map[string]any)["enum"].([]any)
+	if len(entryEnum) != 1 || entryEnum[0] != c.Entry.ID {
+		t.Fatalf("unexpected entry_id enum: %v", entryEnum)
+	}
 }

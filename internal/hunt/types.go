@@ -221,7 +221,7 @@ func (o Output) Validate(c Context) error {
 	}
 	seen := map[string]bool{}
 	fingerprints := map[string]bool{}
-	for _, v := range o.Candidates {
+	for idx, v := range o.Candidates {
 		if !textOK(v.LocalID) || seen[v.LocalID] || v.EntryID != c.Entry.ID {
 			return fmt.Errorf("invalid candidate entry/local identity")
 		}
@@ -285,7 +285,13 @@ func (o Output) Validate(c Context) error {
 			}
 		}
 		if v.Harness != nil {
-			if err := v.Harness.ValidateStructure(); err != nil {
+			// Some structured-output providers emit an empty {} object for an
+			// optional harness field when no harness is proposed; normalize an
+			// all-zero Template to nil while strictly validating any populated one.
+			h := v.Harness
+			if h.Input == "" && h.Setup.Class == "" && !h.Setup.Static && h.Setup.Factory == "" && len(h.Setup.Args) == 0 && len(h.Setup.Calls) == 0 && h.Call.Method == "" && len(h.Call.Args) == 0 && len(h.Call.Then) == 0 && !h.Call.PrintResult {
+				o.Candidates[idx].Harness = nil
+			} else if err := h.ValidateStructure(); err != nil {
 				return fmt.Errorf("candidate harness proposal: %w", err)
 			}
 		}

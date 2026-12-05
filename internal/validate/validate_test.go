@@ -432,4 +432,23 @@ func TestContradictions(t *testing.T) {
 	if d := run(c, ref, "reproduced", "not_reproduced"); d.Label != "rejected" {
 		t.Errorf("contradiction widened a rejected label: %+v", d)
 	}
+	// O7 (bounded-measurement): individual scaled candidate cases always record
+	// per-case assertion "held" while cross-case scaling decides reproduction.
+	// Citing those candidate cases must confirm when reproduced, and still
+	// contradict when not reproduced.
+	o7 := base()
+	o7.Experiment.Oracle = "bounded-measurement"
+	o7.Experiment.Cases = []CaseEvidence{
+		{ID: "scale-60", Role: "candidate", Outcome: "property_held", Assertion: "held"},
+		{ID: "scale-120", Role: "candidate", Outcome: "property_held", Assertion: "held"},
+		{ID: "scale-240", Role: "candidate", Outcome: "property_held", Assertion: "held"},
+	}
+	o7Sup := clone(sup)
+	o7Sup.Claims[0].Evidence = []string{"scale-60", "scale-120", "scale-240", "reproduction"}
+	if d := run(o7, o7Sup, "reproduced", "reproduced"); d.Label != "confirmed" || len(d.Contradictions) != 0 {
+		t.Errorf("O7 bounded-measurement should confirm when reproduced: %+v", d)
+	}
+	if d := run(o7, o7Sup, "not_reproduced", "not_reproduced"); d.Label != "needs_validation" || len(d.Contradictions) == 0 {
+		t.Errorf("O7 bounded-measurement must still flag contradiction when not reproduced: %+v", d)
+	}
 }

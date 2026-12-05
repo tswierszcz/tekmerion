@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	contract "github.com/tswierszcz/tekmerion/contracts/ariadne"
@@ -214,7 +215,7 @@ func schemaValue(s map[string]any, v any, defs map[string]any, path string) erro
 			return fail("string too short")
 		}
 		if p, ok := s["pattern"].(string); ok {
-			r, err := regexp.Compile(p)
+			r, err := compileSchemaPattern(p)
 			if err != nil || !r.MatchString(str) {
 				return fail("invalid string pattern")
 			}
@@ -233,4 +234,18 @@ func schemaValue(s map[string]any, v any, defs map[string]any, path string) erro
 		}
 	}
 	return nil
+}
+
+var schemaPatternCache sync.Map
+
+func compileSchemaPattern(p string) (*regexp.Regexp, error) {
+	if cached, ok := schemaPatternCache.Load(p); ok {
+		return cached.(*regexp.Regexp), nil
+	}
+	r, err := regexp.Compile(p)
+	if err != nil {
+		return nil, err
+	}
+	actual, _ := schemaPatternCache.LoadOrStore(p, r)
+	return actual.(*regexp.Regexp), nil
 }

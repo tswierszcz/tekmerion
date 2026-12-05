@@ -1,0 +1,88 @@
+{
+  "schema_version": "tekmerion-project-1",
+  "target": {
+    "repository": "https://github.com/spring-cloud/spring-cloud-function",
+    "revision": "8d623af0a81a81d491ff0a67fde4676410b1d531",
+    "coordinates": "org.springframework.cloud:spring-cloud-function-context:3.2.2",
+    "paths": [
+      "pom.xml",
+      "spring-cloud-function-dependencies/pom.xml",
+      "spring-cloud-function-core/pom.xml",
+      "spring-cloud-function-core/src/main",
+      "spring-cloud-function-context/pom.xml",
+      "spring-cloud-function-context/src/main",
+      "spring-cloud-function-web/pom.xml"
+    ],
+    "source_roots": [
+      {
+        "path": "spring-cloud-function-context/src/main/java",
+        "artifact": "spring-cloud-function-context.jar"
+      }
+    ]
+  },
+  "build": {
+    "network": "allowed",
+    "steps": [
+      {
+        "name": "stage",
+        "argv": [
+          "sh",
+          "-c",
+          "mkdir -p \"$$1/deps\" \"$$2/build\" && cp -r pom.xml spring-cloud-function-dependencies spring-cloud-function-core spring-cloud-function-context spring-cloud-function-web \"$$2/build/\" && chmod -R u+w \"$$2/build\" && mkdir -p \"$$2/build/spring-cloud-function-context/src/main/avro\" && sed -i 's/<version>1.6.0<\\/version>/<version>2.1.20<\\/version>/g' \"$$2/build/spring-cloud-function-context/pom.xml\"",
+          "stage",
+          "${OUT}",
+          "${WORK}/tmp"
+        ]
+      },
+      {
+        "name": "mvn-build",
+        "argv": [
+          "mvn",
+          "-B",
+          "-q",
+          "-Dmaven.repo.local=${WORK}/home/m2",
+          "-f",
+          "${WORK}/tmp/build/pom.xml",
+          "-Pcore",
+          "-pl",
+          "spring-cloud-function-context",
+          "-am",
+          "-DskipTests",
+          "-Dmaven.test.skip=true",
+          "-Dmaven.javadoc.skip=true",
+          "-Dcheckstyle.skip=true",
+          "package",
+          "dependency:copy-dependencies",
+          "-DincludeScope=runtime",
+          "-DoutputDirectory=${OUT}/deps"
+        ]
+      },
+      {
+        "name": "copy-jar",
+        "argv": [
+          "sh",
+          "-c",
+          "cp \"$$1/spring-cloud-function-context/target/spring-cloud-function-context-3.2.2.jar\" \"$$2/spring-cloud-function-context.jar\" && mkdir -p \"$$2/deps-core\" && for p in spring-cloud-function-core- spring-core- spring-beans- spring-context- spring-expression- spring-messaging- spring-aop- spring-jcl- jackson-databind- jackson-core- jackson-annotations- reactor-core- reactive-streams- typetools- slf4j-api-; do cp \"$$2/deps/$$p\"*.jar \"$$2/deps-core/\" 2>/dev/null || true; done && rm -rf \"$$2/deps\" && mv \"$$2/deps-core\" \"$$2/deps\"",
+          "copy-jar",
+          "${WORK}/tmp/build",
+          "${OUT}"
+        ]
+      }
+    ],
+    "outputs": {
+      "app": "spring-cloud-function-context.jar",
+      "deps": "deps"
+    }
+  },
+  "scenario": {
+    "roots": "api",
+    "profile": "generic"
+  },
+  "property": "expression-injection",
+  "threat_model": {
+    "principal": "An application routes incoming Spring Messaging messages through Spring Cloud Function RoutingFunction.apply.",
+    "lower_trust_input": "The spring.cloud.function.routing-expression message header comes from a lower-trust external HTTP or messaging caller.",
+    "authority": "The calling application intends header-driven routing to select registered functions without permitting external callers to evaluate arbitrary JVM classes or methods via SpEL.",
+    "expectation": "Evaluating a lower-trust routing-expression header must restrict SpEL evaluation (such as using SimpleEvaluationContext) so arbitrary Java class/method invocation cannot be triggered."
+  }
+}

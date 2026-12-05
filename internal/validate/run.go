@@ -162,7 +162,7 @@ func BuildContext(ctx context.Context, dir string) (Context, *state.Snapshot, er
 	if err != nil {
 		return c, nil, err
 	}
-	c.Experiment = ExperimentEvidence{Reproduction: r.Outcome, Reason: r.Reason, Property: spec.Property, HarnessName: m.HarnessName, Harness: string(harness), Cases: []CaseEvidence{}}
+	c.Experiment = ExperimentEvidence{Reproduction: r.Outcome, Reason: r.Reason, Property: spec.Property, Oracle: spec.Oracle, Scaling: a.Scaling, HarnessName: m.HarnessName, Harness: string(harness), Cases: []CaseEvidence{}}
 	if m.PatchSHA != "" {
 		patch, err := s.Get(ctx, m.PatchSHA)
 		if err != nil {
@@ -175,7 +175,7 @@ func BuildContext(ctx context.Context, dir string) (Context, *state.Snapshot, er
 		if err := decode(ctx, s, cs.ObservationSHA, &o); err != nil {
 			return c, nil, err
 		}
-		e := CaseEvidence{ID: o.Case.ID, Role: o.Case.Role, Variant: o.Case.VariantName(), Description: o.Case.Description, Args: o.Case.Args, Outcome: o.Outcome, Assertion: o.Assertion, Escapes: o.Escapes}
+		e := CaseEvidence{ID: o.Case.ID, Role: o.Case.Role, Variant: o.Case.VariantName(), Description: o.Case.Description, Args: o.Case.Args, Outcome: o.Outcome, Assertion: o.Assertion, Escapes: o.Escapes, Metrics: cs.Metrics}
 		if o.Harness != nil {
 			e.Exception = o.Harness.Exception
 		}

@@ -29,7 +29,7 @@ func TestStageResponseSchemasValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hSchema := hunt.ResponseSchema(p)
+	hSchema := hunt.ResponseSchema(p, hunt.Context{Identity: "sha256:test"})
 	if !strings.Contains(string(hSchema.Schema), `"external-entity-enabled"`) {
 		t.Fatalf("hunt schema did not pin property mechanism_keys: %s", hSchema.Schema)
 	}
