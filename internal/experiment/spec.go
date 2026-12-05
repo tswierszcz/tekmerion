@@ -39,6 +39,7 @@ type Spec struct {
 	HarnessFrom string         `json:"harness_from,omitempty"`
 	HeapMB      int64          `json:"heap_mb"`
 	Limits      sandbox.Limits `json:"limits"`
+	Scaling     *ScalingRule   `json:"scaling,omitempty"`
 	Correction  *Correction    `json:"correction,omitempty"`
 	Cases       []Case         `json:"cases"`
 }
@@ -52,11 +53,13 @@ type Correction struct {
 
 // Case roles: normal input, the candidate's input, and an optional
 // property-preserving control. Variant is "original" (default) or
-// "corrected", the build of the spec's correction.
+// "corrected", the build of the spec's correction. Scale is an optional
+// positive input size (e.g. n, 2n, 4n) used by O7 bounded-measurement.
 type Case struct {
 	ID          string   `json:"id"`
 	Role        string   `json:"role"`
 	Variant     string   `json:"variant,omitempty"`
+	Scale       int      `json:"scale,omitempty"`
 	Description string   `json:"description"`
 	Args        []string `json:"args"`
 }
@@ -189,6 +192,27 @@ func (s Spec) Validate() error {
 	}
 	if s.Correction != nil && (s.Correction.Patch == "" || s.Correction.Description == "" || len(s.Correction.Description) > 1000) {
 		return fmt.Errorf("correction needs a patch path and a description")
+	}
+	if s.Scaling != nil {
+		if err := s.Scaling.Validate(); err != nil {
+			return err
+		}
+	}
+	for _, c := range s.Cases {
+		if c.Scale < 0 {
+			return fmt.Errorf("case %s: scale must be non-negative", c.ID)
+		}
+	}
+	if s.oracleName() == "bounded-measurement" {
+		candScales := map[int]bool{}
+		for _, c := range s.Cases {
+			if c.Role == "candidate" && c.Scale > 0 {
+				candScales[c.Scale] = true
+			}
+		}
+		if len(candScales) < 2 {
+			return fmt.Errorf("bounded-measurement requires at least 2 candidate cases with distinct positive scale values (e.g. n, 2n, 4n)")
+		}
 	}
 	if roles["normal"] == 0 || roles["candidate"] == 0 {
 		return fmt.Errorf("experiment needs at least one normal and one candidate case")

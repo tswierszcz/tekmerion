@@ -83,11 +83,39 @@ func TestCmdCorpusAndScorecard(t *testing.T) {
 		t.Fatalf("cmdCorpusMetrics failed: %v", err)
 	}
 	dir := t.TempDir()
-	if err := cmdScorecard([]string{"-file", filepath.Join(dir, "absent.json"), "-format", "json"}); err != nil {
+	scPath := filepath.Join(dir, "scorecard.json")
+	if err := cmdScorecard([]string{"-file", scPath, "-format", "json"}); err != nil {
 		t.Fatalf("cmdScorecard on absent file failed: %v", err)
+	}
+	if err := cmdScorecard([]string{"-file", scPath, "-observe-model", "cheap/m", "-observe-class", "file-confinement-1/filesystem-escape", "-observe-correct", "true"}); err != nil {
+		t.Fatalf("cmdScorecard observe failed: %v", err)
+	}
+	if _, err := os.Stat(scPath); err != nil {
+		t.Fatalf("expected persisted scorecard file: %v", err)
 	}
 	if err := cmdScorecard([]string{}); err == nil {
 		t.Fatal("scorecard without -file accepted")
+	}
+	if err := cmdIntake([]string{}); err == nil {
+		t.Fatal("intake without -spec accepted")
+	}
+	intakeSpec := filepath.Join(dir, "intake.json")
+	if err := os.WriteFile(intakeSpec, []byte(`{
+		"schema_version": "tekmerion-intake-1",
+		"goal": "confirm_cve",
+		"property": "xml-external-entity",
+		"target": {"source": {"repository": "https://example.invalid/repo", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+		"cve": {"id": "CVE-2020-10683"},
+		"budgets": {"confirmation": {"schema_version": "tekmerion-budget-1", "currency": "USD", "limit_usd": "2", "validation_reserve_usd": "0", "reporting_reserve_usd": "0", "max_requests": 10, "max_tokens": 50000, "wall_time_seconds": 600}}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	intakeOut := filepath.Join(dir, "intake-out")
+	if err := cmdIntake([]string{"-spec", intakeSpec, "-out", intakeOut, "-format", "json"}); err != nil {
+		t.Fatalf("cmdIntake failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(intakeOut, "cve-package.json")); err != nil {
+		t.Fatalf("expected cve-package.json: %v", err)
 	}
 	if err := cmdCorpusHarvest([]string{"-advisories", dir, "-format", "json"}); err != nil {
 		t.Fatalf("cmdCorpusHarvest on empty dir failed: %v", err)

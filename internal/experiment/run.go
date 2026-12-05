@@ -271,6 +271,7 @@ type Observation struct {
 	Escapes      []string       `json:"entries_outside_confinement"`
 	Reason       string         `json:"reason"`
 	Harness      *HarnessReport `json:"harness_report,omitempty"`
+	Metrics      *CaseMetrics   `json:"metrics,omitempty"`
 	SandboxSHA   string         `json:"sandbox_result_sha256,omitempty"`
 	Listing      *Listing       `json:"case_listing,omitempty"`
 	TmpListing   *Listing       `json:"tmp_listing,omitempty"`
@@ -432,9 +433,9 @@ func Resume(ctx context.Context, dir string) error {
 		if err := decode(ctx, s, sha, &o); err != nil {
 			return err
 		}
-		a.Cases = append(a.Cases, CaseSummary{TaskID: job.TaskID, CaseID: o.Case.ID, Role: o.Case.Role, Variant: o.Case.VariantName(), Outcome: o.Outcome, Assertion: o.Assertion, ObservationSHA: sha})
+		a.Cases = append(a.Cases, CaseSummary{TaskID: job.TaskID, CaseID: o.Case.ID, Role: o.Case.Role, Variant: o.Case.VariantName(), Outcome: o.Outcome, Assertion: o.Assertion, Metrics: o.Metrics, ObservationSHA: sha})
 	}
-	assess(&a)
+	assess(&a, spec)
 	claim, err := s.Claim(ctx, snap.Run.ID, "assess", worker(), time.Minute)
 	if err != nil {
 		return err
@@ -544,10 +545,11 @@ func runCase(ctx context.Context, s *state.Store, dir string, m Manifest, spec S
 		{Host: caseDir, Path: "/case", Writable: true},
 	}
 	mounts = append(mounts, plan.Mounts...)
-	r, err := sandbox.Run(ctx, sandbox.Spec{Argv: argv, Dir: "/case", Tmp: tmpDir, Limits: spec.Limits, Mounts: mounts})
+	r, err := sandbox.Run(ctx, sandbox.Spec{Argv: argv, Dir: "/case", Tmp: tmpDir, Limits: spec.Limits, Mounts: mounts, Prelude: plan.Prelude})
 	if err != nil {
 		return o, err
 	}
+	o.Metrics = &CaseMetrics{Scale: c.Scale, DurationMS: r.DurationMS, CPUTimeMS: r.CPUTimeMS, PeakRSSBytes: r.PeakRSSBytes}
 	if o.SandboxSHA, err = put(ctx, s, r); err != nil {
 		return o, err
 	}
@@ -582,9 +584,13 @@ func runCase(ctx context.Context, s *state.Store, dir string, m Manifest, spec S
 	if err != nil {
 		return o, err
 	}
+	conns, err := readLoopbackLog(plan.LoopbackLog)
+	if err != nil {
+		return o, err
+	}
 	o.Listing, o.TmpListing = &listing, &tmp
 	o.Harness, err = harnessReport(r.Stdout)
-	v := oracle.Evaluate(OracleInput{Case: &listing, Tmp: &tmp, Harness: o.Harness, Output: r.Stdout, OutputTruncated: r.StdoutTruncated, Files: promotedFiles, Secrets: plan.Secrets})
+	v := oracle.Evaluate(OracleInput{Case: &listing, Tmp: &tmp, Harness: o.Harness, Output: r.Stdout, OutputTruncated: r.StdoutTruncated, Files: promotedFiles, Connections: conns, Secrets: plan.Secrets})
 	o.Escapes, o.Assertion = v.Violations, v.Assertion
 	o.Outcome, o.Reason = classify(r, o.Harness, err, v)
 	return o, nil
@@ -628,25 +634,27 @@ func classify(r *sandbox.Result, h *HarnessReport, herr error, v Verdict) (strin
 }
 
 type CaseSummary struct {
-	TaskID         string `json:"task_id"`
-	CaseID         string `json:"case_id"`
-	Role           string `json:"role"`
-	Variant        string `json:"variant"`
-	Outcome        string `json:"outcome"`
-	Assertion      string `json:"assertion"`
-	ObservationSHA string `json:"observation_sha256"`
+	TaskID         string       `json:"task_id"`
+	CaseID         string       `json:"case_id"`
+	Role           string       `json:"role"`
+	Variant        string       `json:"variant"`
+	Outcome        string       `json:"outcome"`
+	Assertion      string       `json:"assertion"`
+	Metrics        *CaseMetrics `json:"metrics,omitempty"`
+	ObservationSHA string       `json:"observation_sha256"`
 }
 
 type Assessment struct {
-	Schema          string        `json:"schema_version"`
-	CandidateID     string        `json:"candidate_id"`
-	Outcome         string        `json:"reproduction"`
-	Reason          string        `json:"reason"`
-	Defect          string        `json:"defect"`
-	Novelty         string        `json:"novelty"`
-	CapabilitiesSHA string        `json:"capabilities_sha256"`
-	Cases           []CaseSummary `json:"cases"`
-	Gaps            []string      `json:"gaps"`
+	Schema          string          `json:"schema_version"`
+	CandidateID     string          `json:"candidate_id"`
+	Outcome         string          `json:"reproduction"`
+	Reason          string          `json:"reason"`
+	Defect          string          `json:"defect"`
+	Novelty         string          `json:"novelty"`
+	CapabilitiesSHA string          `json:"capabilities_sha256"`
+	Scaling         *ScalingVerdict `json:"scaling,omitempty"`
+	Cases           []CaseSummary   `json:"cases"`
+	Gaps            []string        `json:"gaps"`
 }
 
 // PendingVerificationGap is true of an experiment run and false inside the
@@ -654,12 +662,14 @@ type Assessment struct {
 const PendingVerificationGap = "independent verification (RH-T5) has not run; defect remains candidate"
 
 // assess derives the reproduction axis with fixed rules: every candidate case
-// must violate the property while every normal and control case holds it.
+// must violate the property while every normal and control case holds it. For
+// O7 (bounded-measurement), reproduction is decided by EvaluateScaling across
+// completed scaled candidate cases (a limit kill alone is never a violation).
 // It never changes the defect or novelty axes.
-func assess(a *Assessment) {
+func assess(a *Assessment, spec Spec) {
 	a.Gaps = []string{
-		"the assertion observes file creation in the worker's only writable locations (/case and /tmp); writes elsewhere are refused by the read-only sandbox and surface as target exceptions, not as violations",
-		"the harness is checked in and supplied by the operator; it is not independently reviewed in this run",
+		"the assertion observes host-collected post-exit evidence for oracle " + spec.oracleName() + "; effects outside that oracle's scope are not observed",
+		"the harness is checked in or rendered from a template; it is not independently reviewed in this run",
 		PendingVerificationGap,
 	}
 	roles := map[string]bool{}
@@ -696,13 +706,40 @@ func assess(a *Assessment) {
 			break
 		}
 	}
+	if spec.oracleName() == "bounded-measurement" {
+		rule := ScalingRule{}
+		if spec.Scaling != nil {
+			rule = *spec.Scaling
+		}
+		sv := EvaluateScaling(a.Cases, rule)
+		a.Scaling = &sv
+		switch {
+		case len(blocked) > 0:
+			a.Outcome, a.Reason = "blocked", "sandbox capabilities were not established; no target code ran"
+		case len(invalid) > 0:
+			a.Outcome, a.Reason = "inconclusive", "prepared target did not match the run for cases: "+strings.Join(invalid, ", ")
+		case !othersHeld:
+			a.Outcome, a.Reason = "inconclusive", "mixed or unclear normal/control outcomes: "+strings.Join(unclear, ", ")
+		case sv.Violated && !sv.ControlViolated:
+			a.Outcome, a.Reason = "reproduced", sv.Reason
+		case allHeld && othersHeld && !sv.ControlViolated:
+			a.Outcome, a.Reason = "not_reproduced", sv.Reason
+		default:
+			if len(unclear) > 0 {
+				a.Outcome, a.Reason = "inconclusive", sv.Reason+"; unclear cases: "+strings.Join(unclear, ", ")
+			} else {
+				a.Outcome, a.Reason = "inconclusive", sv.Reason
+			}
+		}
+		return
+	}
 	switch {
 	case len(blocked) > 0:
 		a.Outcome, a.Reason = "blocked", "sandbox capabilities were not established; no target code ran"
 	case len(invalid) > 0:
 		a.Outcome, a.Reason = "inconclusive", "prepared target did not match the run for cases: "+strings.Join(invalid, ", ")
 	case allViolated && othersHeld:
-		a.Outcome, a.Reason = "reproduced", "every candidate case created entries outside the confinement directory while every normal/control case held the property"
+		a.Outcome, a.Reason = "reproduced", "every candidate case violated the "+spec.oracleName()+" oracle while every normal/control case held the property"
 	case allHeld && othersHeld:
 		a.Outcome, a.Reason = "not_reproduced", "every case held the property within the observed scope; the prediction was not observed"
 	default:
@@ -839,9 +876,9 @@ func Replay(ctx context.Context, s *state.Store, dir string, m Manifest, spec Sp
 		if err != nil {
 			return nil, err
 		}
-		a.Cases = append(a.Cases, CaseSummary{TaskID: claim.TaskID, CaseID: c.ID, Role: c.Role, Variant: c.VariantName(), Outcome: o.Outcome, Assertion: o.Assertion, ObservationSHA: sha})
+		a.Cases = append(a.Cases, CaseSummary{TaskID: claim.TaskID, CaseID: c.ID, Role: c.Role, Variant: c.VariantName(), Outcome: o.Outcome, Assertion: o.Assertion, Metrics: o.Metrics, ObservationSHA: sha})
 	}
-	assess(&a)
+	assess(&a, spec)
 	r.Assessment, r.Cases = a, a.Cases
 	return r, nil
 }

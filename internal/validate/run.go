@@ -15,6 +15,7 @@ import (
 	"github.com/tswierszcz/tekmerion/internal/jsonx"
 	"github.com/tswierszcz/tekmerion/internal/llm"
 	"github.com/tswierszcz/tekmerion/internal/llm/envelope"
+	"github.com/tswierszcz/tekmerion/internal/llm/scorecard"
 	"github.com/tswierszcz/tekmerion/internal/pricing"
 	"github.com/tswierszcz/tekmerion/internal/recon"
 	"github.com/tswierszcz/tekmerion/internal/state"
@@ -33,6 +34,7 @@ type Manifest struct {
 	PromptSHA       string `json:"prompt_sha256"`
 	InstructionsSHA string `json:"instructions_sha256"`
 	Rules           string `json:"rules"`
+	HasSecond       bool   `json:"has_second_verifier,omitempty"`
 }
 
 type Options struct {
@@ -40,8 +42,15 @@ type Options struct {
 	Offline           bool
 	Replay            []byte
 	Model             *Config
-	Prices            []byte
-	Budget            *state.BudgetConfig
+	// Optional OW-10 second verifier (replay or paid model) for multi-model
+	// consensus; disagreement narrows a would-be confirmed label to needs_validation.
+	SecondReplay []byte
+	SecondModel  *Config
+	// Optional OW-10 scorecard cheap-route policy attached to paid verifier tasks.
+	CheapModel *Config
+	ShadowRate *float64
+	Prices     []byte
+	Budget     *state.BudgetConfig
 }
 
 func put(ctx context.Context, s *state.Store, v any) (string, error) {
@@ -192,10 +201,15 @@ func Start(ctx context.Context, o Options) error {
 	if modes != 1 {
 		return fmt.Errorf("select one verifier mode: offline, replay or model")
 	}
-	if o.Model != nil {
-		c := o.Model
+	if o.SecondReplay != nil && o.SecondModel != nil {
+		return fmt.Errorf("select at most one second verifier mode: second replay or second model")
+	}
+	if o.Offline && (o.SecondReplay != nil || o.SecondModel != nil) {
+		return fmt.Errorf("second verifier cannot be combined with offline mode")
+	}
+	checkModelCfg := func(c *Config, label string) error {
 		if c.Schema != "tekmerion-validate-model-1" || !c.AllowSourceContext || o.Budget == nil || c.Model == "" || c.Provider == "" || c.MaxAttempts < 1 || c.MaxAttempts > 5 || c.TimeoutSeconds < 1 || c.TimeoutSeconds > llm.MaxTimeoutSeconds || c.InputTokenBound <= 0 || c.MaxOutputTokens <= 0 {
-			return fmt.Errorf("model validation requires bounded settings, source permission and its own explicit budget")
+			return fmt.Errorf("%s requires bounded settings, source permission and its own explicit budget", label)
 		}
 		if err := llm.CheckReasoning(c.MaxOutputTokens, c.ReasoningMaxTokens, c.ReasoningEffort); err != nil {
 			return err
@@ -205,6 +219,25 @@ func Start(ctx context.Context, o Options) error {
 			return err
 		}
 		if _, _, _, err = pricing.Bound(p, c.Model, c.Provider, c.InputTokenBound, c.MaxOutputTokens, time.Now()); err != nil {
+			return err
+		}
+		return nil
+	}
+	if o.Model != nil {
+		if err := checkModelCfg(o.Model, "model validation"); err != nil {
+			return err
+		}
+	}
+	if o.SecondModel != nil {
+		if err := checkModelCfg(o.SecondModel, "second model validation"); err != nil {
+			return err
+		}
+	}
+	if o.CheapModel != nil {
+		if o.Model == nil {
+			return fmt.Errorf("cheap model routing requires a flagship model configuration")
+		}
+		if err := checkModelCfg(o.CheapModel, "cheap model routing"); err != nil {
 			return err
 		}
 	}
@@ -220,6 +253,11 @@ func Start(ctx context.Context, o Options) error {
 	if o.Replay != nil {
 		if _, err := ParseOutput(o.Replay, c); err != nil {
 			return fmt.Errorf("verifier replay: %w", err)
+		}
+	}
+	if o.SecondReplay != nil {
+		if _, err := ParseOutput(o.SecondReplay, c); err != nil {
+			return fmt.Errorf("second verifier replay: %w", err)
 		}
 	}
 	parent, err := state.Open(ctx, o.Experiment)
@@ -245,7 +283,8 @@ func Start(ctx context.Context, o Options) error {
 			return err
 		}
 	}
-	m := Manifest{Schema: RunSchema, Mode: "validate-offline", ParentRunID: snap.Run.ID, Experiment: exp, CandidateID: c.CandidateID, PromptSHA: hash([]byte(prompt)), Rules: Rules}
+	hasSecond := o.SecondReplay != nil || o.SecondModel != nil
+	m := Manifest{Schema: RunSchema, Mode: "validate-offline", ParentRunID: snap.Run.ID, Experiment: exp, CandidateID: c.CandidateID, PromptSHA: hash([]byte(prompt)), Rules: Rules, HasSecond: hasSecond}
 	if o.Replay != nil {
 		m.Mode = "validate-replay"
 	}
@@ -266,6 +305,30 @@ func Start(ctx context.Context, o Options) error {
 		return err
 	}
 	m.InstructionsSHA = a.SHA
+	var pricesSHA string
+	if o.Model != nil || o.SecondModel != nil {
+		pricesArt, perr := s.Put(ctx, o.Prices, "application/json")
+		if perr != nil {
+			return perr
+		}
+		pricesSHA = pricesArt.SHA
+	}
+	buildModelTask := func(cfg *Config, route *gateway.RoutePolicy) (string, error) {
+		b, _ := json.Marshal(c)
+		if cfg.InputTokenBound < int64(len(prompt)+len(b)+256) {
+			return "", fmt.Errorf("verifier token ceiling must cover context bytes plus framing")
+		}
+		req := llm.Request{Role: "validate", Model: cfg.Model, Provider: cfg.Provider, ExpectedModel: cfg.ExpectedModel, ExpectedProvider: cfg.ExpectedProvider, PromptRevision: PromptRevision, Messages: []llm.Message{{Role: "system", Content: prompt}, {Role: "user", Content: envelope.WrapVerbatim(envelope.Nonce(), "validate-context", string(b))}}, InputTokenBound: cfg.InputTokenBound, MaxOutputTokens: cfg.MaxOutputTokens, ReasoningMaxTokens: cfg.ReasoningMaxTokens, ReasoningEffort: cfg.ReasoningEffort, JSONOutput: true}
+		if cfg.UseJSONSchema {
+			req.ResponseSchema = ResponseSchema(c)
+		}
+		t := gateway.Task{Schema: gateway.TaskSchema, Request: req, PricingSHA: pricesSHA, MaxAttempts: cfg.MaxAttempts, TimeoutSeconds: cfg.TimeoutSeconds, Routing: route}
+		raw, _ := json.Marshal(t)
+		if _, err := gateway.Parse(raw); err != nil {
+			return "", err
+		}
+		return put(ctx, s, t)
+	}
 	var input string
 	switch {
 	case o.Offline:
@@ -276,25 +339,22 @@ func Start(ctx context.Context, o Options) error {
 			input = a.SHA
 		}
 	default:
-		cfg := o.Model
-		b, _ := json.Marshal(c)
-		if cfg.InputTokenBound < int64(len(prompt)+len(b)+256) {
-			return fmt.Errorf("verifier token ceiling must cover context bytes plus framing")
+		var rp *gateway.RoutePolicy
+		if o.CheapModel != nil {
+			oracleName := "unknown"
+			if prop, ok := recon.PropertyByVersion(c.Experiment.Property); ok && prop.Oracle != "" {
+				oracleName = prop.Oracle
+			}
+			rp = &gateway.RoutePolicy{
+				Class:                 c.Experiment.Property + "/" + oracleName,
+				CheapModel:            o.CheapModel.Model,
+				CheapProvider:         o.CheapModel.Provider,
+				CheapExpectedModel:    o.CheapModel.ExpectedModel,
+				CheapExpectedProvider: o.CheapModel.ExpectedProvider,
+				ShadowRate:            o.ShadowRate,
+			}
 		}
-		prices, err := s.Put(ctx, o.Prices, "application/json")
-		if err != nil {
-			return err
-		}
-		req := llm.Request{Role: "validate", Model: cfg.Model, Provider: cfg.Provider, ExpectedModel: cfg.ExpectedModel, ExpectedProvider: cfg.ExpectedProvider, PromptRevision: PromptRevision, Messages: []llm.Message{{Role: "system", Content: prompt}, {Role: "user", Content: envelope.WrapVerbatim(envelope.Nonce(), "validate-context", string(b))}}, InputTokenBound: cfg.InputTokenBound, MaxOutputTokens: cfg.MaxOutputTokens, ReasoningMaxTokens: cfg.ReasoningMaxTokens, ReasoningEffort: cfg.ReasoningEffort, JSONOutput: true}
-		if cfg.UseJSONSchema {
-			req.ResponseSchema = ResponseSchema(c)
-		}
-		t := gateway.Task{Schema: gateway.TaskSchema, Request: req, PricingSHA: prices.SHA, MaxAttempts: cfg.MaxAttempts, TimeoutSeconds: cfg.TimeoutSeconds}
-		raw, _ := json.Marshal(t)
-		if _, err := gateway.Parse(raw); err != nil {
-			return err
-		}
-		input, err = put(ctx, s, t)
+		input, err = buildModelTask(o.Model, rp)
 	}
 	if err != nil {
 		return err
@@ -302,8 +362,24 @@ func Start(ctx context.Context, o Options) error {
 	tasks := []state.TaskInput{
 		{ID: "replay", Stage: "experiment", InputSHA: m.ContextSHA},
 		{ID: "validate", Stage: "validate", InputSHA: input, Paid: o.Model != nil},
-		{ID: "decide", Stage: "decision", InputSHA: m.ContextSHA},
 	}
+	if hasSecond {
+		var input2 string
+		if o.SecondReplay != nil {
+			a2, err := s.Put(ctx, o.SecondReplay, "application/json")
+			if err != nil {
+				return err
+			}
+			input2 = a2.SHA
+		} else {
+			input2, err = buildModelTask(o.SecondModel, nil)
+			if err != nil {
+				return err
+			}
+		}
+		tasks = append(tasks, state.TaskInput{ID: "validate-2", Stage: "validate", InputSHA: input2, Paid: o.SecondModel != nil})
+	}
+	tasks = append(tasks, state.TaskInput{ID: "decide", Stage: "decision", InputSHA: m.ContextSHA})
 	manifestSHA, err := put(ctx, s, m)
 	if err != nil {
 		return err
@@ -368,9 +444,16 @@ func verifierRaw(ctx context.Context, s *state.Store, t state.Task, sha string) 
 	return []byte(ex.Result.Content), sha, nil
 }
 
-// Resume runs the replay, the verifier and the decision. Completed work is
-// never repeated; a paid verifier needs a provider only while unfinished.
+// Resume runs the replay, the verifier (plus optional second verifier) and the
+// decision. Completed work is never repeated; a paid verifier needs a provider
+// only while unfinished.
 func Resume(ctx context.Context, dir string, provider llm.Provider) error {
+	return ResumeWithScorecard(ctx, dir, provider, nil, scorecard.DefaultPolicy())
+}
+
+// ResumeWithScorecard runs validation like Resume while enabling optional OW-10
+// scorecard routing on paid verifier tasks that declare a RoutePolicy.
+func ResumeWithScorecard(ctx context.Context, dir string, provider llm.Provider, sc *scorecard.Scorecard, policy scorecard.Policy) error {
 	s, err := state.Open(ctx, dir)
 	if err != nil {
 		return err
@@ -436,43 +519,63 @@ func Resume(ctx context.Context, dir string, provider llm.Provider) error {
 	if snap, err = s.Snapshot(ctx); err != nil {
 		return err
 	}
-	vt, err := task(snap, "validate")
+	runVerifierTask := func(taskID string, useScorecard bool) (state.Task, error) {
+		vt, err := task(snap, taskID)
+		if err != nil {
+			return vt, err
+		}
+		if vt.Status == "failed" {
+			return vt, fmt.Errorf("verifier task %s failed; inspect its diagnostic", taskID)
+		}
+		if vt.Status != "completed" {
+			if vt.Paid {
+				if provider == nil {
+					return vt, fmt.Errorf("unfinished paid verifier %s needs a model provider", taskID)
+				}
+				var useSC *scorecard.Scorecard
+				if useScorecard {
+					useSC = sc
+				}
+				if _, err := gateway.ExecuteRouted(ctx, s, vt.ID, provider, useSC, policy, func(content string) error { _, err := ParseOutput([]byte(content), c); return err }); err != nil {
+					return vt, err
+				}
+			} else {
+				claim, err := s.Claim(ctx, snap.Run.ID, vt.ID, worker(), time.Minute)
+				if err != nil {
+					return vt, err
+				}
+				raw, err := s.Get(ctx, vt.InputSHA)
+				if err != nil {
+					return vt, err
+				}
+				if _, err := ParseOutput(raw, c); err != nil {
+					if e := s.Finish(ctx, *claim, "failed", vt.InputSHA, err.Error()); e != nil {
+						return vt, e
+					}
+					return vt, err
+				}
+				if err := s.Finish(ctx, *claim, "completed", vt.InputSHA, ""); err != nil {
+					return vt, err
+				}
+			}
+			if snap, err = s.Snapshot(ctx); err != nil {
+				return vt, err
+			}
+			vt, err = task(snap, taskID)
+		}
+		return vt, err
+	}
+	vt, err := runVerifierTask("validate", true)
 	if err != nil {
 		return err
 	}
-	if vt.Status == "failed" {
-		return fmt.Errorf("verifier task failed; inspect its diagnostic")
-	}
-	if vt.Status != "completed" {
-		if vt.Paid {
-			if provider == nil {
-				return fmt.Errorf("unfinished paid verifier needs a model provider")
-			}
-			if _, err := gateway.Execute(ctx, s, vt.ID, provider, func(content string) error { _, err := ParseOutput([]byte(content), c); return err }); err != nil {
-				return err
-			}
-		} else {
-			claim, err := s.Claim(ctx, snap.Run.ID, vt.ID, worker(), time.Minute)
-			if err != nil {
-				return err
-			}
-			raw, err := s.Get(ctx, vt.InputSHA)
-			if err != nil {
-				return err
-			}
-			if _, err := ParseOutput(raw, c); err != nil {
-				if e := s.Finish(ctx, *claim, "failed", vt.InputSHA, err.Error()); e != nil {
-					return e
-				}
-				return err
-			}
-			if err := s.Finish(ctx, *claim, "completed", vt.InputSHA, ""); err != nil {
-				return err
-			}
-		}
-		if snap, err = s.Snapshot(ctx); err != nil {
+	var vt2 *state.Task
+	if m.HasSecond {
+		t2, err := runVerifierTask("validate-2", false)
+		if err != nil {
 			return err
 		}
+		vt2 = &t2
 	}
 	if t, err := task(snap, "decide"); err != nil || t.Status == "completed" {
 		return err
@@ -489,6 +592,23 @@ func Resume(ctx context.Context, dir string, provider llm.Provider) error {
 	if err != nil {
 		return err
 	}
+	var o2 *Output
+	var out2SHA string
+	if vt2 != nil {
+		sha2, ok := experiment.Completed(snap, "validate-2")
+		if !ok {
+			return fmt.Errorf("second verifier has no accepted output")
+		}
+		raw2, resolved2, err := verifierRaw(ctx, s, *vt2, sha2)
+		if err != nil {
+			return err
+		}
+		parsed2, err := ParseOutput(raw2, c)
+		if err != nil {
+			return err
+		}
+		o2, out2SHA = &parsed2, resolved2
+	}
 	replaySHA, _ := experiment.Completed(snap, "replay")
 	var rr experiment.ReplayResult
 	if err := decode(ctx, s, replaySHA, &rr); err != nil {
@@ -498,7 +618,7 @@ func Resume(ctx context.Context, dir string, provider llm.Provider) error {
 	if prop, ok := recon.PropertyByVersion(c.Experiment.Property); ok {
 		d.EvidenceClass = prop.EvidenceClass
 	}
-	decide(&d, c, o)
+	decideConsensus(&d, c, o, o2, out2SHA)
 	claim, err := s.Claim(ctx, snap.Run.ID, "decide", worker(), time.Minute)
 	if err != nil {
 		return err

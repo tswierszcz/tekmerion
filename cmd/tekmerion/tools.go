@@ -10,9 +10,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/tswierszcz/tekmerion/internal/checker"
 	"github.com/tswierszcz/tekmerion/internal/corpus"
+	"github.com/tswierszcz/tekmerion/internal/intake"
 	"github.com/tswierszcz/tekmerion/internal/jsonx"
 	"github.com/tswierszcz/tekmerion/internal/llm/scorecard"
 	"github.com/tswierszcz/tekmerion/internal/sast"
@@ -22,6 +24,9 @@ import (
 func cmdScorecard(args []string) error {
 	fs := flag.NewFlagSet("scorecard", flag.ContinueOnError)
 	file := fs.String("file", "", "scorecard JSON file (an absent file is an empty scorecard)")
+	observeModel := fs.String("observe-model", "", "record one observation for this model (requires -observe-class and -observe-correct)")
+	observeClass := fs.String("observe-class", "", "decision class for -observe-model (e.g. file-confinement-1/filesystem-escape)")
+	observeCorrect := fs.String("observe-correct", "", "true or false for -observe-model")
 	format := fs.String("format", "text", "text or json")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -32,6 +37,15 @@ func cmdScorecard(args []string) error {
 	sc, err := scorecard.Load(*file)
 	if err != nil {
 		return err
+	}
+	if *observeModel != "" || *observeClass != "" || *observeCorrect != "" {
+		if *observeModel == "" || *observeClass == "" || (*observeCorrect != "true" && *observeCorrect != "false") {
+			return fmt.Errorf("scorecard observation requires -observe-model, -observe-class and -observe-correct=true|false")
+		}
+		sc.Observe(*observeModel, *observeClass, *observeCorrect == "true")
+		if err := sc.Save(*file); err != nil {
+			return err
+		}
 	}
 	p := scorecard.DefaultPolicy()
 	if *format == "json" {
@@ -287,6 +301,50 @@ func cmdCorpusHarvest(args []string) error {
 			id += " (" + c.CVE + ")"
 		}
 		fmt.Printf("  %-34s %-38s props=%s fix=%s/commit/%s\n", id, c.Package, strings.Join(c.Properties, ","), c.Repository, c.FixCommit)
+	}
+	return nil
+}
+
+// cmdIntake validates a tekmerion-intake-1 manifest (discovery, confirm_cve or
+// confirm_and_find_variants), inspects supplied binary/source correspondence,
+// builds a content-addressed CVE evidence package, and optionally saves it.
+func cmdIntake(args []string) error {
+	fs := flag.NewFlagSet("intake", flag.ContinueOnError)
+	spec := fs.String("spec", "", "tekmerion-intake-1 JSON manifest")
+	outDir := fs.String("out", "", "optional output directory for intake-prepared.json and cve-package.json")
+	format := fs.String("format", "text", "text or json")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *spec == "" || fs.NArg() != 0 {
+		return fmt.Errorf("intake requires -spec FILE")
+	}
+	prep, err := intake.Prepare(*spec, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	if *outDir != "" {
+		if err := intake.Save(*outDir, prep); err != nil {
+			return err
+		}
+	}
+	if *format == "json" {
+		b, err := json.MarshalIndent(prep, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(b))
+		return nil
+	}
+	fmt.Printf("intake goal=%s property=%s correspondence=%s (%s)\n", prep.Goal, prep.Property, prep.Correspondence.Status, prep.Correspondence.AuthoritativeScope)
+	if prep.Binary != nil {
+		fmt.Printf("  binary       %s (%s, %d classes)\n", prep.Binary.Path, prep.Binary.SHA256, prep.Binary.ClassCount)
+	}
+	if prep.CVEPackage != nil {
+		fmt.Printf("  cve package  %s (%s, %d references)\n", prep.CVEPackage.ID, prep.CVEPackage.PackageSHA256, len(prep.CVEPackage.References))
+	}
+	for _, g := range prep.Gaps {
+		fmt.Printf("  gap          %s\n", g)
 	}
 	return nil
 }

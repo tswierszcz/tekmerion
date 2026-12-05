@@ -169,6 +169,11 @@ func selectProperty(id string) (Property, error) {
 				return Property{}, fmt.Errorf("catalogue property %q has an invalid effect call set", id)
 			}
 		}
+		for _, set := range p.Sanitizers {
+			if set.DeclaredClassPrefix == "" || len(set.Methods) == 0 || slices.Contains(set.Methods, "") {
+				return Property{}, fmt.Errorf("catalogue property %q has an invalid sanitizer call set", id)
+			}
+		}
 		if slices.Contains(p.MechanismKeys, "") || !slices.Contains(p.MechanismKeys, "other") {
 			return Property{}, fmt.Errorf("catalogue property %q needs non-empty mechanism keys including \"other\"", id)
 		}
@@ -207,4 +212,9 @@ func (p Property) sourceGap() string {
 // outsideReason is the coverage reason of an entry the source filter excludes.
 func (p Property) outsideReason() string {
 	return "no static path from this entry to both a declared lower-trust source and a " + p.EffectNoun
+}
+
+// sanitizerCutGap explains the OW-3 vertex-cut ranking signal.
+func (p Property) sanitizerCutGap(cutEntries int) string {
+	return fmt.Sprintf("OW-3 sanitizer vertex cut: %d API entry(s) lost all static paths to %s calls when nodes calling catalogued sanitizers were removed from the Ariadne graph; they are ranked below unguarded entries, never dropped or marked safe (a sanitizer call on a path is not proof of effective sanitization)", cutEntries, p.EffectNoun)
 }

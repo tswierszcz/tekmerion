@@ -12,6 +12,7 @@ import (
 
 	"github.com/tswierszcz/tekmerion/internal/jsonx"
 	"github.com/tswierszcz/tekmerion/internal/llm"
+	"github.com/tswierszcz/tekmerion/internal/llm/scorecard"
 	"github.com/tswierszcz/tekmerion/internal/pricing"
 	"github.com/tswierszcz/tekmerion/internal/state"
 )
@@ -29,19 +30,21 @@ type Manifest struct {
 }
 
 type Task struct {
-	Schema         string      `json:"schema_version"`
-	Request        llm.Request `json:"request"`
-	PricingSHA     string      `json:"pricing_sha256"`
-	MaxAttempts    int         `json:"max_attempts"`
-	TimeoutSeconds int         `json:"timeout_seconds"`
+	Schema         string       `json:"schema_version"`
+	Request        llm.Request  `json:"request"`
+	PricingSHA     string       `json:"pricing_sha256"`
+	MaxAttempts    int          `json:"max_attempts"`
+	TimeoutSeconds int          `json:"timeout_seconds"`
+	Routing        *RoutePolicy `json:"routing,omitempty"`
 }
 type Execution struct {
-	Schema      string      `json:"schema_version"`
-	RequestID   string      `json:"request_id"`
-	RequestSHA  string      `json:"request_sha256"`
-	ResponseSHA string      `json:"response_sha256,omitempty"`
-	Result      *llm.Result `json:"result"`
-	Diagnostic  string      `json:"diagnostic,omitempty"`
+	Schema      string         `json:"schema_version"`
+	RequestID   string         `json:"request_id"`
+	RequestSHA  string         `json:"request_sha256"`
+	ResponseSHA string         `json:"response_sha256,omitempty"`
+	Routing     *RoutingRecord `json:"routing,omitempty"`
+	Result      *llm.Result    `json:"result"`
+	Diagnostic  string         `json:"diagnostic,omitempty"`
 }
 
 func Parse(raw []byte) (Task, error) {
@@ -52,6 +55,11 @@ func Parse(raw []byte) (Task, error) {
 	if t.Schema != TaskSchema || t.MaxAttempts < 1 || t.MaxAttempts > 5 || t.TimeoutSeconds < 1 || t.TimeoutSeconds > llm.MaxTimeoutSeconds || t.PricingSHA == "" {
 		return t, fmt.Errorf("model task requires schema, saved pricing and bounded attempts/deadline")
 	}
+	if t.Routing != nil {
+		if err := t.Routing.Validate(); err != nil {
+			return t, err
+		}
+	}
 	return t, t.Request.Validate()
 }
 
@@ -59,6 +67,14 @@ func Parse(raw []byte) (Task, error) {
 // selected implicitly. validate checks the role-specific structured output;
 // provider-level JSON validation remains in the HTTP adapter as a first layer.
 func Execute(ctx context.Context, s *state.Store, taskID string, provider llm.Provider, validate func(string) error) (*llm.Result, error) {
+	return ExecuteRouted(ctx, s, taskID, provider, nil, scorecard.DefaultPolicy(), validate)
+}
+
+// ExecuteRouted runs the requested model task with optional OW-10 scorecard
+// routing. When both task.Routing and sc are non-nil, the effective model and
+// provider are chosen via sc.Choose under policy, priced and reserved against
+// that exact selected route, and recorded in Execution.Routing.
+func ExecuteRouted(ctx context.Context, s *state.Store, taskID string, provider llm.Provider, sc *scorecard.Scorecard, policy scorecard.Policy, validate func(string) error) (*llm.Result, error) {
 	snapshot, err := s.Snapshot(ctx)
 	if err != nil {
 		return nil, err
@@ -84,8 +100,9 @@ func Execute(ctx context.Context, s *state.Store, taskID string, provider llm.Pr
 	if !queued.Paid || queued.Stage != task.Request.Role {
 		return nil, fmt.Errorf("saved task role differs from paid queue")
 	}
+	effReq, routingRec := resolveRoute(taskID, task.Request, task.Routing, sc, policy)
 	if checker, ok := provider.(interface{ Check(llm.Request) error }); ok {
-		if err := checker.Check(task.Request); err != nil {
+		if err := checker.Check(effReq); err != nil {
 			return nil, err
 		}
 	}
@@ -126,7 +143,7 @@ func Execute(ctx context.Context, s *state.Store, taskID string, provider llm.Pr
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		cost, validUntil, source, err := pricing.Bound(prices, task.Request.Model, task.Request.Provider, task.Request.InputTokenBound, task.Request.MaxOutputTokens, time.Now())
+		cost, validUntil, source, err := pricing.Bound(prices, effReq.Model, effReq.Provider, effReq.InputTokenBound, effReq.MaxOutputTokens, time.Now())
 		if err != nil {
 			return nil, err
 		}
@@ -136,7 +153,7 @@ func Execute(ctx context.Context, s *state.Store, taskID string, provider llm.Pr
 		if source == "snapshot_cache_miss" {
 			boundSource = source
 		}
-		price := state.PriceBound{Schema: state.PriceBoundSchema, Currency: "USD", Source: boundSource, Model: task.Request.Model, Provider: task.Request.Provider, MaxCost: cost, MaxTokens: task.Request.InputTokenBound + task.Request.MaxOutputTokens, ValidUntil: validUntil.UnixNano(), SnapshotSHA: task.PricingSHA}
+		price := state.PriceBound{Schema: state.PriceBoundSchema, Currency: "USD", Source: boundSource, Model: effReq.Model, Provider: effReq.Provider, MaxCost: cost, MaxTokens: effReq.InputTokenBound + effReq.MaxOutputTokens, ValidUntil: validUntil.UnixNano(), SnapshotSHA: task.PricingSHA}
 		priceBytes, err := json.Marshal(price)
 		if err != nil {
 			return nil, err
@@ -145,7 +162,7 @@ func Execute(ctx context.Context, s *state.Store, taskID string, provider llm.Pr
 		if err != nil {
 			return nil, err
 		}
-		requestBytes, err := json.Marshal(task.Request)
+		requestBytes, err := json.Marshal(effReq)
 		if err != nil {
 			return nil, err
 		}
@@ -154,7 +171,7 @@ func Execute(ctx context.Context, s *state.Store, taskID string, provider llm.Pr
 			return nil, err
 		}
 		requestID := "model-" + rand.Text()
-		bound := state.RequestBound{ID: requestID, Model: task.Request.Model, Provider: task.Request.Provider, PricingSHA: priceArtifact.SHA, RequestSHA: requestArtifact.SHA, MaxCost: cost, MaxTokens: price.MaxTokens}
+		bound := state.RequestBound{ID: requestID, Model: effReq.Model, Provider: effReq.Provider, PricingSHA: priceArtifact.SHA, RequestSHA: requestArtifact.SHA, MaxCost: cost, MaxTokens: price.MaxTokens}
 		ttl := time.Duration(task.TimeoutSeconds+15) * time.Second
 		claim, err := s.ClaimRequest(ctx, snapshot.Run.ID, taskID, worker, ttl, bound)
 		if err != nil {
@@ -178,7 +195,7 @@ func Execute(ctx context.Context, s *state.Store, taskID string, provider llm.Pr
 			}
 		}
 		callCtx, cancel := context.WithDeadline(ctx, deadline)
-		result, callErr := provider.Complete(callCtx, task.Request)
+		result, callErr := provider.Complete(callCtx, effReq)
 		cancel()
 		if result == nil {
 			result = &llm.Result{Diagnostic: "provider returned no result; charge uncertain"}
@@ -193,7 +210,7 @@ func Execute(ctx context.Context, s *state.Store, taskID string, provider llm.Pr
 			}
 		}
 		local, saveCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		if result.RouteMismatch || result.PromptTokens != nil && *result.PromptTokens > task.Request.InputTokenBound || result.CompletionTokens != nil && *result.CompletionTokens > task.Request.MaxOutputTokens {
+		if result.RouteMismatch || result.PromptTokens != nil && *result.PromptTokens > effReq.InputTokenBound || result.CompletionTokens != nil && *result.CompletionTokens > effReq.MaxOutputTokens {
 			if err := s.HaltAdmission(local, snapshot.Run.ID, requestID, "returned route or per-dimension token usage exceeds configured bounds"); err != nil {
 				saveCancel()
 				return result, err
@@ -203,7 +220,7 @@ func Execute(ctx context.Context, s *state.Store, taskID string, provider llm.Pr
 			}
 			result.Retryable = false
 		}
-		execution := Execution{Schema: "tekmerion-model-execution-1", RequestID: requestID, RequestSHA: requestArtifact.SHA, Result: result}
+		execution := Execution{Schema: "tekmerion-model-execution-1", RequestID: requestID, RequestSHA: requestArtifact.SHA, Routing: routingRec, Result: result}
 		if callErr != nil {
 			execution.Diagnostic = callErr.Error()
 		}

@@ -86,6 +86,9 @@ func Report(ctx context.Context, s *state.Store, snap *state.Snapshot) (string, 
 			return "", err
 		}
 		fmt.Fprintf(&b, "Label: **%s** (rules `%s`). %s\n\nAxes: verifier **%s**; recorded reproduction **%s**; fresh replay **%s**; defect **%s**; novelty **%s**. [Decision record](%s).\n\n", d.Label, d.Rules, cell(d.Reason), d.Verifier, d.Reproduction, d.Replay, d.Defect, d.Novelty, link(row.PayloadSHA))
+		if d.SecondVerifier != "" {
+			fmt.Fprintf(&b, "Second independent verifier (OW-10): **%s** (disagreement: `%t`). %s [Output](%s).\n\n", d.SecondVerifier, d.VerifierDisagreement, cell(d.SecondVerifierReason), link(d.SecondOutputSHA))
+		}
 		if len(d.Unresolved) > 0 {
 			b.WriteString("Unresolved facts:\n\n")
 			for _, u := range d.Unresolved {

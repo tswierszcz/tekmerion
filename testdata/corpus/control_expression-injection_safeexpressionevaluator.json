@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "control_expression-injection_safeexpressionevaluator",
+  "target": "tekmerion/testdata/controls/expression-injection",
+  "revision": "control-1",
+  "property": "expression-injection-1",
+  "unit": "SafeExpressionEvaluator#evaluate(Ljava/lang/String;)I",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "provenance": "checked-in negative control (testdata/controls/expression-injection/SafeExpressionEvaluator.java); stays held under O4 evaluation-sentinel",
+  "note": "Evaluates only allow-listed variables and integer literals without reflection or arbitrary class invocation."
+}

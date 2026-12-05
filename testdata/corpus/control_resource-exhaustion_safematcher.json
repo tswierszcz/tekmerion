@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "control_resource-exhaustion_safematcher",
+  "target": "tekmerion/testdata/controls/resource-exhaustion",
+  "revision": "control-1",
+  "property": "resource-exhaustion-1",
+  "unit": "SafeMatcher#match(I)Z",
+  "verdict": "false_positive",
+  "fp_category": "no_security_effect",
+  "provenance": "checked-in negative control (testdata/controls/resource-exhaustion/SafeMatcher.java); stays held under O7 bounded-measurement",
+  "note": "Uses a linear-time pattern without nested quantifiers so wall time scales within the O7 bound across input sizes."
+}
