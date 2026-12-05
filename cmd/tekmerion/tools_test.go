@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tswierszcz/tekmerion/internal/sast"
@@ -116,6 +117,34 @@ func TestCmdCorpusAndScorecard(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(intakeOut, "cve-package.json")); err != nil {
 		t.Fatalf("expected cve-package.json: %v", err)
+	}
+	// Hunt -intake: the confirmation budget comes from the intake; a CVE
+	// package without a patch is loaded, and selection later refuses it.
+	in, b, err := loadIntake(intakeOut)
+	if err != nil || in.CVE != "CVE-2020-10683" || in.Patch != nil || b == nil || b.MaxRequests != 10 {
+		t.Fatalf("loadIntake: %+v %+v %v", in, b, err)
+	}
+	if err := cmdHunt(context.Background(), []string{"-recon", dir, "-work", dir, "-ariadne", "x", "-state", filepath.Join(dir, "h"), "-offline", "-intake", intakeOut, "-budget", "b.json"}); err == nil || !strings.Contains(err.Error(), "confirmation budget") {
+		t.Fatalf("hunt -intake with -budget accepted: %v", err)
+	}
+	if err := cmdHunt(context.Background(), []string{"-recon", dir, "-work", dir, "-ariadne", "x", "-state", filepath.Join(dir, "h"), "-offline", "-intake", intakeOut, "-unit", "u"}); err == nil || !strings.Contains(err.Error(), "selects units itself") {
+		t.Fatalf("hunt -intake with -unit accepted: %v", err)
+	}
+	discSpec := filepath.Join(dir, "discovery.json")
+	if err := os.WriteFile(discSpec, []byte(`{
+		"schema_version": "tekmerion-intake-1",
+		"goal": "discovery",
+		"target": {"source": {"repository": "https://example.invalid/repo", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+		"budgets": {"discovery": {"schema_version": "tekmerion-budget-1", "currency": "USD", "limit_usd": "2", "validation_reserve_usd": "0", "reporting_reserve_usd": "0", "max_requests": 10, "max_tokens": 50000, "wall_time_seconds": 600}}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	discOut := filepath.Join(dir, "discovery-out")
+	if err := cmdIntake([]string{"-spec", discSpec, "-out", discOut}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := loadIntake(discOut); err == nil || !strings.Contains(err.Error(), "no confirmation stage") {
+		t.Fatalf("discovery intake accepted for confirmation: %v", err)
 	}
 	if err := cmdCorpusHarvest([]string{"-advisories", dir, "-format", "json"}); err != nil {
 		t.Fatalf("cmdCorpusHarvest on empty dir failed: %v", err)

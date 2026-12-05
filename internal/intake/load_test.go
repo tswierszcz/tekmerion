@@ -1,0 +1,57 @@
+package intake
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestSaveLoadPatchAndPreparedBuild(t *testing.T) {
+	dir := t.TempDir()
+	makePreparedWork(t, filepath.Join(dir, "work"), map[string][]byte{"pkg/Demo.class": {0xCA, 0xFE, 0x01}})
+	patch := "--- a/src/pkg/Demo.java\n+++ b/src/pkg/Demo.java\n@@ -1 +1 @@\n-package pkg; public class Demo {}\n+package pkg; public final class Demo {}\n"
+	if err := os.WriteFile(filepath.Join(dir, "fix.diff"), []byte(patch), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	spec := Spec{
+		Schema: SpecSchema, Goal: GoalConfirmCVE, Property: "file-confinement",
+		Target:  TargetInput{Source: &SourceInput{Repository: "https://example.invalid/demo", Revision: strings.Repeat("a", 40), PreparedWork: "work"}},
+		CVE:     &CVEInput{ID: "CVE-2024-12345", PatchFile: "fix.diff"},
+		Budgets: StageBudgets{Confirmation: testBudget("1")},
+	}
+	raw, _ := json.Marshal(spec)
+	p, err := PrepareSpec(spec, raw, dir, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(p.PreparedManifestSHA256, "sha256:") {
+		t.Fatalf("prepared build hash not recorded: %+v", p)
+	}
+	out := filepath.Join(dir, "out")
+	if err := Save(out, p); err != nil {
+		t.Fatal(err)
+	}
+	got, gotPatch, err := Load(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotPatch) != patch || got.PreparedManifestSHA256 != p.PreparedManifestSHA256 || got.CVEPackage.PatchSHA256 != p.CVEPackage.PatchSHA256 {
+		t.Fatalf("round trip lost data: %+v", got)
+	}
+	if b, err := AllowedStageBudget(got, "confirmation", false); err != nil || b.Limit != p.Budgets.Confirmation.Limit {
+		t.Fatalf("confirmation budget: %v %v", b, err)
+	}
+	// A patch changed after intake is refused.
+	if err := os.WriteFile(filepath.Join(out, PatchFileName), []byte(patch+"+x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Load(out); err == nil || !strings.Contains(err.Error(), "patch_sha256") {
+		t.Fatalf("tampered patch accepted: %v", err)
+	}
+	if _, _, err := Load(dir); err == nil {
+		t.Fatal("directory without intake-prepared.json accepted")
+	}
+}

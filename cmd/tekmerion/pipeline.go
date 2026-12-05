@@ -11,12 +11,14 @@ import (
 	"github.com/tswierszcz/tekmerion/internal/experiment"
 	"github.com/tswierszcz/tekmerion/internal/export"
 	"github.com/tswierszcz/tekmerion/internal/hunt"
+	"github.com/tswierszcz/tekmerion/internal/intake"
 	"github.com/tswierszcz/tekmerion/internal/jsonx"
 	"github.com/tswierszcz/tekmerion/internal/llm"
 	"github.com/tswierszcz/tekmerion/internal/llm/scorecard"
 	"github.com/tswierszcz/tekmerion/internal/recon"
 	"github.com/tswierszcz/tekmerion/internal/sast"
 	"github.com/tswierszcz/tekmerion/internal/semgrep"
+	"github.com/tswierszcz/tekmerion/internal/state"
 	"github.com/tswierszcz/tekmerion/internal/validate"
 	"os"
 )
@@ -84,6 +86,7 @@ func cmdHunt(ctx context.Context, args []string) error {
 	semgrepRules := fs.String("semgrep-rules", "", "local Semgrep rule file/dir; scans prepared src/ offline and feeds the SAST selector (mutually exclusive with -sast)")
 	semgrepBin := fs.String("semgrep-bin", "", "explicit Semgrep binary path for -semgrep-rules")
 	reopen := fs.String("reopen", "", "earlier -sast Hunt state; its dormant sinks this Recon graph now reaches are reported as reopened (needs -sast)")
+	intakeDir := fs.String("intake", "", "saved intake (tekmerion intake -out DIR) with goal confirm_cve or confirm_and_find_variants: its patch selects the units and its confirmation budget applies")
 	var units multiFlag
 	fs.Var(&units, "unit", "planned Recon unit ID to Hunt (repeatable); other planned units are deferred")
 	if err := fs.Parse(args); err != nil {
@@ -94,6 +97,12 @@ func cmdHunt(ctx context.Context, args []string) error {
 	}
 	if *sarif != "" && *semgrepRules != "" {
 		return fmt.Errorf("hunt accepts at most one of -sast and -semgrep-rules")
+	}
+	if *intakeDir != "" && (*sarif != "" || *semgrepRules != "" || *reopen != "" || len(units) > 0) {
+		return fmt.Errorf("-intake selects units itself; it excludes -sast, -semgrep-rules, -unit and -reopen")
+	}
+	if *intakeDir != "" && *budget != "" {
+		return fmt.Errorf("-intake supplies the confirmation budget; do not also pass -budget")
 	}
 	o := hunt.Options{Recon: *parent, Work: *work, State: *dir, Binary: *binary, MaxUnits: *maxUnits, Units: units, Offline: *offline}
 	var err error
@@ -119,6 +128,11 @@ func cmdHunt(ctx context.Context, args []string) error {
 	}
 	if o.Budget, err = loadBudget(*budget); err != nil {
 		return err
+	}
+	if *intakeDir != "" {
+		if o.Intake, o.Budget, err = loadIntake(*intakeDir); err != nil {
+			return err
+		}
 	}
 	var provider llm.Provider
 	if *model != "" {
@@ -280,4 +294,35 @@ func cmdExport(ctx context.Context, args []string) error {
 	}
 	fmt.Println("export written and verified:", *out)
 	return nil
+}
+
+// loadIntake turns a saved intake into Hunt's confirmation-stage input and the
+// intake's confirmation budget.
+func loadIntake(dir string) (*hunt.Intake, *state.BudgetConfig, error) {
+	p, patch, err := intake.Load(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if p.Goal != intake.GoalConfirmCVE && p.Goal != intake.GoalConfirmAndFindVariants {
+		return nil, nil, fmt.Errorf("intake goal %s has no confirmation stage; -intake needs confirm_cve or confirm_and_find_variants", p.Goal)
+	}
+	if p.CVEPackage == nil {
+		return nil, nil, fmt.Errorf("intake has no CVE package")
+	}
+	b, err := intake.AllowedStageBudget(p, "confirmation", false)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &hunt.Intake{
+		CVE:                 p.CVEPackage.ID,
+		Goal:                p.Goal,
+		Property:            p.Property,
+		PackageSHA:          p.CVEPackage.PackageSHA256,
+		PatchSHA:            p.CVEPackage.PatchSHA256,
+		PreparedSHA:         p.PreparedManifestSHA256,
+		Correspondence:      p.Correspondence.Status,
+		CorrespondenceScope: p.Correspondence.AuthoritativeScope,
+		Gaps:                p.Gaps,
+		Patch:               patch,
+	}, b, nil
 }
