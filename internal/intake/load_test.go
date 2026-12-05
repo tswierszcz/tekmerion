@@ -104,3 +104,31 @@ func TestSaveLoadReproducer(t *testing.T) {
 		t.Fatal("intake without reproducer accepted")
 	}
 }
+
+func TestPackageHashIgnoresDefaultedRetrievedAt(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "note.json"), []byte(`{"a":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	build := func(now time.Time, retrieved string) string {
+		spec := Spec{
+			Schema: SpecSchema, Goal: GoalConfirmCVE,
+			Target:  TargetInput{Source: &SourceInput{Repository: "https://example.invalid/demo", Revision: strings.Repeat("a", 40)}},
+			CVE:     &CVEInput{ID: "CVE-2024-1234", References: []ReferenceInput{{File: "note.json", RetrievedAt: retrieved}}},
+			Budgets: StageBudgets{Confirmation: testBudget("1")},
+		}
+		raw, _ := json.Marshal(spec)
+		p, err := PrepareSpec(spec, raw, dir, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.CVEPackage.PackageSHA256
+	}
+	t1, t2 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	if a, b := build(t1, ""), build(t2, ""); a != b {
+		t.Fatalf("package hash depends on the intake time: %s vs %s", a, b)
+	}
+	if a, b := build(t1, "2025-01-01T00:00:00Z"), build(t1, "2025-02-01T00:00:00Z"); a == b {
+		t.Fatal("a stated retrieved_at must stay part of the package hash")
+	}
+}

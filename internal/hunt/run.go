@@ -252,8 +252,15 @@ func Start(ctx context.Context, o Options) error {
 			return err
 		}
 		if o.Intake != nil {
-			if _, err := s.Put(ctx, o.Intake.Patch, "text/x-diff"); err != nil {
-				return err
+			if o.Intake.Patch != nil {
+				if _, err := s.Put(ctx, o.Intake.Patch, "text/x-diff"); err != nil {
+					return err
+				}
+			}
+			if o.Intake.VariantSARIF != nil {
+				if _, err := s.Put(ctx, o.Intake.VariantSARIF, "application/sarif+json"); err != nil {
+					return err
+				}
 			}
 			bundle, analysisID := filepath.Join(o.Work, "bundle"), rc.AnalysisID
 			g := &intakeGraph{Index: ix, Classes: classes, Callers: func() (map[ariadne.GraphMethod][]ariadne.GraphMethod, error) {

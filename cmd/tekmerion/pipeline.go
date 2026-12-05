@@ -87,6 +87,9 @@ func cmdHunt(ctx context.Context, args []string) error {
 	semgrepBin := fs.String("semgrep-bin", "", "explicit Semgrep binary path for -semgrep-rules")
 	reopen := fs.String("reopen", "", "earlier -sast Hunt state; its dormant sinks this Recon graph now reaches are reported as reopened (needs -sast)")
 	intakeDir := fs.String("intake", "", "saved intake (tekmerion intake -out DIR) with goal confirm_cve or confirm_and_find_variants: its patch selects the units and its confirmation budget applies")
+	variants := fs.Bool("variants", false, "with -intake: the variant_hunting stage (goal confirm_and_find_variants, its variant_hunting budget); needs -confirmed and -variant-sarif")
+	confirmed := fs.String("confirmed", "", "with -variants: validation state that confirmed a candidate from an experiment run with this -intake")
+	variantSARIF := fs.String("variant-sarif", "", "with -variants: SARIF 2.1.0 variant leads (tekmerion sweep, semgrep); the units they fall inside are planned, minus the confirmed candidate's")
 	var units multiFlag
 	fs.Var(&units, "unit", "planned Recon unit ID to Hunt (repeatable); other planned units are deferred")
 	if err := fs.Parse(args); err != nil {
@@ -102,7 +105,10 @@ func cmdHunt(ctx context.Context, args []string) error {
 		return fmt.Errorf("-intake selects units itself; it excludes -sast, -semgrep-rules, -unit and -reopen")
 	}
 	if *intakeDir != "" && *budget != "" {
-		return fmt.Errorf("-intake supplies the confirmation budget; do not also pass -budget")
+		return fmt.Errorf("-intake supplies the stage budget; do not also pass -budget")
+	}
+	if *variants != (*confirmed != "") || *variants != (*variantSARIF != "") || (*variants && *intakeDir == "") {
+		return fmt.Errorf("-variants needs -intake, -confirmed and -variant-sarif, and they need -variants")
 	}
 	o := hunt.Options{Recon: *parent, Work: *work, State: *dir, Binary: *binary, MaxUnits: *maxUnits, Units: units, Offline: *offline}
 	var err error
@@ -130,8 +136,20 @@ func cmdHunt(ctx context.Context, args []string) error {
 		return err
 	}
 	if *intakeDir != "" {
-		if o.Intake, o.Budget, err = loadIntake(*intakeDir); err != nil {
+		stage := hunt.StageConfirmation
+		if *variants {
+			stage = hunt.StageVariantHunting
+		}
+		if o.Intake, o.Budget, err = loadIntake(*intakeDir, stage); err != nil {
 			return err
+		}
+		if *variants {
+			if o.Intake.Confirmation, err = loadConfirmation(ctx, *confirmed); err != nil {
+				return fmt.Errorf("-confirmed: %w", err)
+			}
+			if o.Intake.VariantSARIF, err = os.ReadFile(*variantSARIF); err != nil {
+				return err
+			}
 		}
 	}
 	var provider llm.Provider
@@ -305,9 +323,9 @@ func cmdExport(ctx context.Context, args []string) error {
 	return nil
 }
 
-// loadIntake turns a saved intake into Hunt's confirmation-stage input and the
-// intake's confirmation budget.
-func loadIntake(dir string) (*hunt.Intake, *state.BudgetConfig, error) {
+// loadIntake turns a saved intake into Hunt's input for one stage
+// (confirmation or variant_hunting) and that stage's budget from the intake.
+func loadIntake(dir, stage string) (*hunt.Intake, *state.BudgetConfig, error) {
 	p, patch, err := intake.Load(dir)
 	if err != nil {
 		return nil, nil, err
@@ -318,7 +336,12 @@ func loadIntake(dir string) (*hunt.Intake, *state.BudgetConfig, error) {
 	if p.CVEPackage == nil {
 		return nil, nil, fmt.Errorf("intake has no CVE package")
 	}
-	b, err := intake.AllowedStageBudget(p, "confirmation", false)
+	if stage == hunt.StageVariantHunting && p.Goal != intake.GoalConfirmAndFindVariants {
+		return nil, nil, fmt.Errorf("intake goal %s has no variant_hunting stage; -variants needs confirm_and_find_variants", p.Goal)
+	}
+	// The variant budget opens only after confirmation; loadConfirmation and
+	// Hunt check that a validation actually confirmed this intake.
+	b, err := intake.AllowedStageBudget(p, stage, stage == hunt.StageVariantHunting)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -333,7 +356,75 @@ func loadIntake(dir string) (*hunt.Intake, *state.BudgetConfig, error) {
 		CorrespondenceScope: p.Correspondence.AuthoritativeScope,
 		Gaps:                p.Gaps,
 		Patch:               patch,
+		Stage:               stage,
 	}, b, nil
+}
+
+// loadConfirmation reads the gate for variant hunting from a validation
+// state: its decision, and the experiment it validated (archived in the
+// validation state), which must have been fed from a CVE intake. The
+// confirmed candidate's occurrence units are returned for exclusion.
+func loadConfirmation(ctx context.Context, dir string) (*hunt.Confirmation, error) {
+	s, err := state.Open(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	snap, err := s.Snapshot(ctx)
+	if err == nil {
+		err = s.Verify(ctx, snap)
+	}
+	if err != nil {
+		return nil, err
+	}
+	_, sum, err := validate.Summarize(ctx, s)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read validation run %s: %w", dir, err)
+	}
+	if sum.Decision == nil {
+		return nil, fmt.Errorf("validation %s has no decision yet", snap.Run.ID)
+	}
+	parent := &state.Snapshot{}
+	if err := getJSON(ctx, s, sum.Manifest.ParentSHA, parent); err != nil {
+		return nil, err
+	}
+	var em experiment.Manifest
+	if err := getJSON(ctx, s, parent.Run.ManifestSHA, &em); err != nil {
+		return nil, err
+	}
+	if em.Schema != experiment.RunSchema {
+		return nil, fmt.Errorf("validation %s does not derive from an experiment run", snap.Run.ID)
+	}
+	if em.Intake == nil {
+		return nil, fmt.Errorf("experiment %s was not fed from a CVE intake (experiment -intake), so it confirms no intake", parent.Run.ID)
+	}
+	c := &hunt.Confirmation{
+		ValidationRunID: snap.Run.ID, ExperimentRunID: parent.Run.ID, HuntRunID: em.ParentRunID,
+		CandidateID: sum.Decision.CandidateID, Label: sum.Decision.Label,
+		CVE: em.Intake.CVE, PackageSHA: em.Intake.PackageSHA, PreparedSHA: em.PreparedSHA,
+		HuntSelection: em.Intake.HuntSelection, ConfirmedUnits: []string{},
+	}
+	seen := map[string]bool{}
+	for _, sha := range em.OccurrenceSHAs {
+		var occ hunt.Occurrence
+		if err := getJSON(ctx, s, sha, &occ); err != nil {
+			return nil, fmt.Errorf("confirmed candidate occurrence: %w", err)
+		}
+		if !seen[occ.UnitID] {
+			seen[occ.UnitID] = true
+			c.ConfirmedUnits = append(c.ConfirmedUnits, occ.UnitID)
+		}
+	}
+	return c, nil
+}
+
+// getJSON reads and strictly decodes one stored artifact.
+func getJSON(ctx context.Context, s *state.Store, sha string, v any) error {
+	b, err := s.Get(ctx, sha)
+	if err != nil {
+		return err
+	}
+	return jsonx.Decode(b, v, false)
 }
 
 // loadExperimentIntake turns a saved intake into the experiment's corrected

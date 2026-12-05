@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/tswierszcz/tekmerion/internal/hunt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,15 +121,29 @@ func TestCmdCorpusAndScorecard(t *testing.T) {
 	}
 	// Hunt -intake: the confirmation budget comes from the intake; a CVE
 	// package without a patch is loaded, and selection later refuses it.
-	in, b, err := loadIntake(intakeOut)
+	in, b, err := loadIntake(intakeOut, hunt.StageConfirmation)
 	if err != nil || in.CVE != "CVE-2020-10683" || in.Patch != nil || b == nil || b.MaxRequests != 10 {
 		t.Fatalf("loadIntake: %+v %+v %v", in, b, err)
 	}
-	if err := cmdHunt(context.Background(), []string{"-recon", dir, "-work", dir, "-ariadne", "x", "-state", filepath.Join(dir, "h"), "-offline", "-intake", intakeOut, "-budget", "b.json"}); err == nil || !strings.Contains(err.Error(), "confirmation budget") {
+	if err := cmdHunt(context.Background(), []string{"-recon", dir, "-work", dir, "-ariadne", "x", "-state", filepath.Join(dir, "h"), "-offline", "-intake", intakeOut, "-budget", "b.json"}); err == nil || !strings.Contains(err.Error(), "stage budget") {
 		t.Fatalf("hunt -intake with -budget accepted: %v", err)
 	}
 	if err := cmdHunt(context.Background(), []string{"-recon", dir, "-work", dir, "-ariadne", "x", "-state", filepath.Join(dir, "h"), "-offline", "-intake", intakeOut, "-unit", "u"}); err == nil || !strings.Contains(err.Error(), "selects units itself") {
 		t.Fatalf("hunt -intake with -unit accepted: %v", err)
+	}
+	// The variant stage needs its three flags together, and a confirm_cve
+	// intake has no variant_hunting stage.
+	if err := cmdHunt(context.Background(), []string{"-recon", dir, "-work", dir, "-ariadne", "x", "-state", filepath.Join(dir, "h"), "-offline", "-intake", intakeOut, "-variants"}); err == nil || !strings.Contains(err.Error(), "-variants needs") {
+		t.Fatalf("hunt -variants without -confirmed accepted: %v", err)
+	}
+	if err := cmdHunt(context.Background(), []string{"-recon", dir, "-work", dir, "-ariadne", "x", "-state", filepath.Join(dir, "h"), "-offline", "-intake", intakeOut, "-confirmed", dir}); err == nil || !strings.Contains(err.Error(), "-variants needs") {
+		t.Fatalf("hunt -confirmed without -variants accepted: %v", err)
+	}
+	if _, _, err := loadIntake(intakeOut, hunt.StageVariantHunting); err == nil || !strings.Contains(err.Error(), "no variant_hunting stage") {
+		t.Fatalf("variant stage on a confirm_cve intake: %v", err)
+	}
+	if _, err := loadConfirmation(context.Background(), filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("missing validation state accepted")
 	}
 	discSpec := filepath.Join(dir, "discovery.json")
 	if err := os.WriteFile(discSpec, []byte(`{
@@ -143,7 +158,7 @@ func TestCmdCorpusAndScorecard(t *testing.T) {
 	if err := cmdIntake([]string{"-spec", discSpec, "-out", discOut}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := loadIntake(discOut); err == nil || !strings.Contains(err.Error(), "no confirmation stage") {
+	if _, _, err := loadIntake(discOut, hunt.StageConfirmation); err == nil || !strings.Contains(err.Error(), "no confirmation stage") {
 		t.Fatalf("discovery intake accepted for confirmation: %v", err)
 	}
 	if err := cmdCorpusHarvest([]string{"-advisories", dir, "-format", "json"}); err != nil {

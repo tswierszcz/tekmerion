@@ -247,3 +247,76 @@ func TestCallerTierRelaxesSameClassHops(t *testing.T) {
 		t.Fatalf("%+v", ct)
 	}
 }
+
+func TestSelectVariants(t *testing.T) {
+	prop, err := recon.SelectProperty("resource-exhaustion")
+	if err != nil {
+		t.Fatal(err)
+	}
+	leads := []sast.Finding{
+		{Tool: "checker", RuleID: "cve-x-variant", Sink: sast.Loc{Path: "src/main/java/p/Composer.java", Line: 12}},
+		{Tool: "checker", RuleID: "cve-x-variant", Sink: sast.Loc{Path: "src/main/java/p/Other.java", Line: 50}},
+		{Tool: "checker", RuleID: "cve-x-variant", Sink: sast.Loc{Path: "src/main/java/p/Gone.java", Line: 3}},
+	}
+	sarif, err := sast.MarshalSARIF("tekmerion-checker", leads)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spans := []sast.UnitSpan{
+		{UnitID: "u-confirmed", Spans: []sast.Span{{Path: "src/main/java/p/Composer.java", Start: 5, End: 20}}},
+		{UnitID: "u-other", Spans: []sast.Span{{Path: "src/main/java/p/Other.java", Start: 1, End: 99}}},
+		{UnitID: "u-quiet", Spans: []sast.Span{{Path: "src/main/java/p/Quiet.java", Start: 1, End: 99}}},
+	}
+	conf := Confirmation{ValidationRunID: "run-v", ExperimentRunID: "run-e", CandidateID: "sha256:c", Label: "confirmed", CVE: "CVE-X", PackageSHA: "sha256:pkg", PreparedSHA: "sha256:prep", HuntSelection: "intake", ConfirmedUnits: []string{"u-confirmed"}}
+	base := Intake{CVE: "CVE-X", Goal: "confirm_and_find_variants", PackageSHA: "sha256:pkg", PreparedSHA: "sha256:prep", Stage: StageVariantHunting, VariantSARIF: sarif, Gaps: []string{"g"}}
+	in := base
+	c := conf
+	in.Confirmation = &c
+	units, prov, err := selectIntake(&in, prop, spans, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := prov.Variants
+	if !reflect.DeepEqual(units, []string{"u-other"}) || prov.Stage != StageVariantHunting || v == nil || !reflect.DeepEqual(v.Selected, units) ||
+		!reflect.DeepEqual(v.ExcludedConfirmed, []string{"u-confirmed"}) || v.Findings != 3 || !reflect.DeepEqual(v.RuleIDs, []string{"cve-x-variant"}) ||
+		len(v.Unreached) != 1 || v.Unreached[0].Path != "src/main/java/p/Gone.java" || prov.CallerTier != nil || len(prov.ChangedLines) != 0 {
+		t.Fatalf("units %v prov %+v variants %+v", units, prov, v)
+	}
+	if g := strings.Join(prov.Gaps, "|"); !strings.Contains(g, "confirmation does not carry over") || !strings.Contains(g, "dormant") || strings.Contains(g, "not selected by this intake") {
+		t.Fatalf("gaps %v", prov.Gaps)
+	}
+
+	for label, tc := range map[string]struct {
+		change func(*Intake, *Confirmation)
+		want   string
+	}{
+		"no confirmation": {func(i *Intake, c *Confirmation) { i.Confirmation = nil }, "gated on confirmation"},
+		"not confirmed":   {func(i *Intake, c *Confirmation) { c.Label = "needs_validation" }, "not confirmed"},
+		"other cve":       {func(i *Intake, c *Confirmation) { c.CVE = "CVE-Y" }, "confirmed intake CVE-Y"},
+		"other package":   {func(i *Intake, c *Confirmation) { c.PackageSHA = "sha256:other" }, "package"},
+		"other build":     {func(i *Intake, c *Confirmation) { c.PreparedSHA = "sha256:else" }, "prepared build"},
+		"confirm only":    {func(i *Intake, c *Confirmation) { i.Goal = "confirm_cve" }, "confirm_and_find_variants"},
+		"no leads":        {func(i *Intake, c *Confirmation) { i.VariantSARIF = nil }, "variant leads"},
+		"bad leads":       {func(i *Intake, c *Confirmation) { i.VariantSARIF = []byte("{}") }, "variant SARIF"},
+		"bad stage":       {func(i *Intake, c *Confirmation) { i.Stage = "discovery" }, "unknown intake stage"},
+	} {
+		i, c := base, conf
+		i.Confirmation = &c
+		tc.change(&i, &c)
+		if _, _, err := selectIntake(&i, prop, spans, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v (want %q)", label, err, tc.want)
+		}
+	}
+
+	// An independent confirmation and an empty checker sweep are recorded.
+	i, c := base, conf
+	c.HuntSelection = "independent"
+	i.Confirmation = &c
+	if i.VariantSARIF, err = sast.MarshalSARIF("tekmerion-checker", []sast.Finding{}); err != nil {
+		t.Fatal(err)
+	}
+	units, prov, err = selectIntake(&i, prop, spans, nil)
+	if g := strings.Join(prov.Gaps, "|"); err != nil || len(units) != 0 || !strings.Contains(g, "not selected by this intake") || !strings.Contains(g, "no findings") {
+		t.Fatalf("independent/empty: %v %v %v", units, prov.Gaps, err)
+	}
+}

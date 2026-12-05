@@ -4,6 +4,11 @@
 // ledgers only; it never runs target code or contacts a model.
 package export
 
+import (
+	"github.com/tswierszcz/tekmerion/internal/experiment"
+	"github.com/tswierszcz/tekmerion/internal/hunt"
+)
+
 const (
 	ReportSchema = "tekmerion-report-1"
 	IndexSchema  = "tekmerion-evidence-index-1"
@@ -96,7 +101,10 @@ type Reproduction struct {
 	Harness       string   `json:"harness_sha256"`
 	Spec          string   `json:"spec_sha256"`
 	Patch         string   `json:"correction_patch_sha256,omitempty"`
-	Gaps          []string `json:"gaps"`
+	// Intake is set when the experiment took its harness or correction from a
+	// saved CVE intake (experiment -intake).
+	Intake *experiment.IntakeProvenance `json:"intake,omitempty"`
+	Gaps   []string                     `json:"gaps"`
 }
 
 type Review struct {
@@ -163,10 +171,13 @@ type Report struct {
 	Coverage    []Unit      `json:"coverage"`
 	Costs       Costs       `json:"costs"`
 	SAST        *SASTReport `json:"sast,omitempty"`
-	Dark        *Dark       `json:"dark,omitempty"`
-	Leads       []Lead      `json:"negative_space_leads,omitempty"`
-	Gaps        []string    `json:"gaps"`
-	Limits      []string    `json:"limits"`
+	// Intake is the Hunt run's CVE intake provenance (hunt -intake): the
+	// stage, and how the patch, the caller tier or variant leads selected units.
+	Intake *hunt.IntakeProvenance `json:"intake,omitempty"`
+	Dark   *Dark                  `json:"dark,omitempty"`
+	Leads  []Lead                 `json:"negative_space_leads,omitempty"`
+	Gaps   []string               `json:"gaps"`
+	Limits []string               `json:"limits"`
 }
 
 // SASTReport records how a SARIF file drove this run's unit selection and which

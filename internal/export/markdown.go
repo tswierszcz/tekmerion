@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/tswierszcz/tekmerion/internal/hunt"
 	"github.com/tswierszcz/tekmerion/internal/recon"
 )
 
@@ -87,6 +88,16 @@ func Markdown(r *Report) string {
 			for _, c := range e.Cases {
 				fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s |\n", c.ID, c.Role, c.Variant, c.Outcome, c.Assertion, cell(strings.Join(c.Escapes, ", ")), linkTo("observation", c.Evidence))
 			}
+			if in := e.Intake; in != nil {
+				fmt.Fprintf(&b, "\nFed from CVE intake %s (package `%s`); Hunt selection **%s**.", cell(in.CVE), in.PackageSHA, in.HuntSelection)
+				if in.ReproducerSHA != "" {
+					fmt.Fprintf(&b, " Harness: the supplied reproducer `%s`, run unchanged.", in.ReproducerSHA)
+				}
+				if in.PatchSHA != "" {
+					fmt.Fprintf(&b, " Corrected variant: the intake's patch `%s`.", in.PatchSHA)
+				}
+				b.WriteString("\n")
+			}
 		}
 		for _, v := range f.Reviews {
 			fmt.Fprintf(&b, "\n### Review (validation %s, %s)\n\nVerifier **%s**; fresh replay **%s**; label **%s** (rules `%s`). %s %s\n\n", v.ValidationRun, v.Mode, v.Verifier, v.Replay, v.Label, v.Rules, sentence(v.Reason), linkTo("decision", v.Evidence))
@@ -147,6 +158,9 @@ func Markdown(r *Report) string {
 			}
 		}
 	}
+	if in := r.Intake; in != nil {
+		writeIntake(&b, in)
+	}
 	if len(r.Leads) > 0 {
 		b.WriteString("\n## Negative-space leads\n\nRecon answers to catalogue questions about controls that should exist on the path but may be absent (A06). Leads are not findings and are not counted as coverage: **dormant** — the cited place appears to lack the control; **dark** — the supplied context cannot show it.\n\n| Status | Entry | Question | Observation | Citations |\n|---|---|---|---|---|\n")
 		for _, l := range r.Leads {
@@ -186,4 +200,31 @@ func counts(m map[string]int) string {
 		}
 	}
 	return strings.Join(parts, ", ")
+}
+
+// writeIntake renders the Hunt run's CVE intake provenance.
+func writeIntake(b *strings.Builder, in *hunt.IntakeProvenance) {
+	fmt.Fprintf(b, "\n## CVE intake\n\n%s, goal %s, **%s** stage. Package `%s`; binary-to-source correspondence %s (%s). %d unit(s) selected.", cell(in.CVE), in.Goal, in.Stage, in.PackageSHA, in.Correspondence, in.CorrespondenceScope, len(in.Selected))
+	switch {
+	case in.Variants != nil:
+		v := in.Variants
+		c := v.Confirmation
+		fmt.Fprintf(b, " Gated on validation %s, which labelled candidate `%s` **%s** (experiment %s, Hunt selection %s). Variant leads: SARIF `%s`, %d finding(s), rules %s; %d unit(s) planned, %d excluded as the confirmed candidate's own, %d lead(s) on no unit.\n", c.ValidationRunID, short(c.CandidateID), c.Label, c.ExperimentRunID, c.HuntSelection, v.SARIFSHA, v.Findings, cell(strings.Join(v.RuleIDs, ", ")), len(v.Selected), len(v.ExcludedConfirmed), len(v.Unreached))
+	default:
+		fmt.Fprintf(b, " Patch-guided: %d unit(s) contain a patched line.", len(in.Direct))
+		if ct := in.CallerTier; ct != nil {
+			if ct.SelectedHops > 0 {
+				fmt.Fprintf(b, " Caller tier (%s): %d unit(s) cross a class %d class hop(s) up the call graph from a patched method.", ct.Basis, len(ct.Selected), ct.SelectedHops)
+			} else {
+				fmt.Fprintf(b, " Caller tier (%s) selected no unit within %d class hops.", ct.Basis, ct.MaxHops)
+			}
+		}
+		b.WriteString(" The patch only steers selection; it is never shown to the model.\n")
+	}
+	if len(in.Gaps) > 0 {
+		b.WriteString("\n")
+		for _, g := range in.Gaps {
+			fmt.Fprintf(b, "- %s\n", cell(g))
+		}
+	}
 }

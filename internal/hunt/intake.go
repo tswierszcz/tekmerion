@@ -30,6 +30,48 @@ type Intake struct {
 	CorrespondenceScope string
 	Gaps                []string
 	Patch               []byte
+	// Stage is StageConfirmation (default) or StageVariantHunting. A variant
+	// stage needs Confirmation (evidence the CVE was confirmed on this build)
+	// and VariantSARIF (variant leads, e.g. from tekmerion sweep or semgrep).
+	Stage        string
+	Confirmation *Confirmation
+	VariantSARIF []byte
+}
+
+// Intake stages.
+const (
+	StageConfirmation   = "confirmation"
+	StageVariantHunting = "variant_hunting"
+)
+
+// Confirmation is the evidence that gates variant hunting: a completed
+// validation whose decision confirmed a candidate, reproduced by an
+// experiment fed from the same intake (experiment -intake). The CLI loads it
+// from the validation state; Hunt checks it against the intake.
+type Confirmation struct {
+	ValidationRunID string `json:"validation_run_id"`
+	ExperimentRunID string `json:"experiment_run_id"`
+	HuntRunID       string `json:"hunt_run_id"`
+	CandidateID     string `json:"candidate_id"`
+	Label           string `json:"label"`
+	CVE             string `json:"cve"`
+	PackageSHA      string `json:"cve_package_sha256"`
+	PreparedSHA     string `json:"prepared_manifest_sha256"`
+	HuntSelection   string `json:"hunt_selection"`
+	// ConfirmedUnits are the units of the confirmed candidate's occurrences;
+	// variant hunting excludes them, since they are the finding itself.
+	ConfirmedUnits []string `json:"confirmed_unit_ids"`
+}
+
+// VariantProvenance records how a variant-hunting stage selected its units.
+type VariantProvenance struct {
+	Confirmation      Confirmation       `json:"confirmation"`
+	SARIFSHA          string             `json:"sarif_sha256"`
+	Findings          int                `json:"findings"`
+	RuleIDs           []string           `json:"rule_ids"`
+	Selected          []string           `json:"selected_unit_ids"`
+	ExcludedConfirmed []string           `json:"excluded_confirmed_unit_ids"`
+	Unreached         []UnreachedFinding `json:"unreached,omitempty"`
 }
 
 // IntakeProvenance records how an intake selected this run's units.
@@ -48,7 +90,9 @@ type IntakeProvenance struct {
 	// source). Selected is Direct plus CallerTier.Selected: the units run.
 	Direct     []string    `json:"direct_unit_ids"`
 	CallerTier *CallerTier `json:"caller_tier,omitempty"`
-	Gaps       []string    `json:"gaps"`
+	// Variants is set in the variant_hunting stage instead of patch selection.
+	Variants *VariantProvenance `json:"variants,omitempty"`
+	Gaps     []string           `json:"gaps"`
 }
 
 // CallerTierBasis labels the second, weaker intake selection tier.
@@ -283,6 +327,13 @@ func selectIntake(in *Intake, property recon.Property, spans []sast.UnitSpan, g 
 			return nil, IntakeProvenance{}, fmt.Errorf("intake is for property %s, but the Recon run is for %s", p.ID, property.ID)
 		}
 	}
+	switch in.Stage {
+	case "", StageConfirmation:
+	case StageVariantHunting:
+		return selectVariants(in, spans)
+	default:
+		return nil, IntakeProvenance{}, fmt.Errorf("unknown intake stage %q", in.Stage)
+	}
 	if in.Patch == nil {
 		return nil, IntakeProvenance{}, fmt.Errorf("intake %s has no patch_file: patch-guided unit selection needs the corrective patch", in.CVE)
 	}
@@ -304,7 +355,7 @@ func selectIntake(in *Intake, property recon.Property, spans []sast.UnitSpan, g 
 		unreached[f.Sink.Path] = append(unreached[f.Sink.Path], f.Sink.Line)
 	}
 	prov := IntakeProvenance{
-		CVE: in.CVE, Goal: in.Goal, Stage: "confirmation",
+		CVE: in.CVE, Goal: in.Goal, Stage: StageConfirmation,
 		PackageSHA: in.PackageSHA, PatchSHA: in.PatchSHA,
 		Correspondence: in.Correspondence, CorrespondenceScope: in.CorrespondenceScope,
 		ChangedLines: changed, Direct: sel.Units, Gaps: append([]string{}, in.Gaps...),
@@ -506,4 +557,75 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// selectVariants is the variant_hunting stage (CVE-4): gated on a confirmed
+// validation of this intake on this build, it plans the units a variant lead
+// (a SARIF finding from a dual-control-validated checker, tekmerion sweep, or
+// a Semgrep rule written from the fix) falls inside, minus the confirmed
+// candidate's own units. Every finding counts whatever its rule id: the leads
+// are specific to this CVE, not catalogue rules. The patch does not select.
+func selectVariants(in *Intake, spans []sast.UnitSpan) ([]string, IntakeProvenance, error) {
+	c := in.Confirmation
+	if in.Goal != "confirm_and_find_variants" {
+		return nil, IntakeProvenance{}, fmt.Errorf("intake goal %s has no variant_hunting stage; it needs confirm_and_find_variants", in.Goal)
+	}
+	if c == nil {
+		return nil, IntakeProvenance{}, fmt.Errorf("variant hunting is gated on confirmation: supply the confirmed validation run")
+	}
+	if c.Label != "confirmed" {
+		return nil, IntakeProvenance{}, fmt.Errorf("validation %s labelled candidate %s %q, not confirmed: variant hunting stays closed", c.ValidationRunID, c.CandidateID, c.Label)
+	}
+	if c.CVE != in.CVE || c.PackageSHA != in.PackageSHA {
+		return nil, IntakeProvenance{}, fmt.Errorf("validation %s confirmed intake %s (package %s), not %s (package %s)", c.ValidationRunID, c.CVE, c.PackageSHA, in.CVE, in.PackageSHA)
+	}
+	if in.PreparedSHA != "" && c.PreparedSHA != in.PreparedSHA {
+		return nil, IntakeProvenance{}, fmt.Errorf("the confirmation ran on prepared build %s, but intake inspected %s", c.PreparedSHA, in.PreparedSHA)
+	}
+	if in.VariantSARIF == nil {
+		return nil, IntakeProvenance{}, fmt.Errorf("variant hunting needs variant leads as SARIF (tekmerion sweep or semgrep)")
+	}
+	findings, err := sast.Parse(in.VariantSARIF)
+	if err != nil {
+		return nil, IntakeProvenance{}, fmt.Errorf("variant SARIF: %w", err)
+	}
+	sel := sast.SelectUnits(findings, spans)
+	confirmed := map[string]bool{}
+	for _, u := range c.ConfirmedUnits {
+		confirmed[u] = true
+	}
+	v := &VariantProvenance{Confirmation: *c, SARIFSHA: hash(in.VariantSARIF), Findings: len(findings), RuleIDs: []string{}, Selected: []string{}, ExcludedConfirmed: []string{}}
+	rules := map[string]bool{}
+	for _, f := range findings {
+		rules[f.RuleID] = true
+	}
+	v.RuleIDs = sortedKeys(rules)
+	for _, u := range sel.Units {
+		if confirmed[u] {
+			v.ExcludedConfirmed = append(v.ExcludedConfirmed, u)
+		} else {
+			v.Selected = append(v.Selected, u)
+		}
+	}
+	for _, f := range sel.Unreached {
+		v.Unreached = append(v.Unreached, UnreachedFinding{RuleID: f.RuleID, Path: f.Sink.Path, Line: f.Sink.Line})
+	}
+	prov := IntakeProvenance{
+		CVE: in.CVE, Goal: in.Goal, Stage: StageVariantHunting,
+		PackageSHA: in.PackageSHA, PatchSHA: in.PatchSHA,
+		Correspondence: in.Correspondence, CorrespondenceScope: in.CorrespondenceScope,
+		ChangedLines: []PatchLines{}, Selected: v.Selected, Direct: []string{}, Variants: v,
+		Gaps: append([]string{}, in.Gaps...),
+	}
+	prov.Gaps = append(prov.Gaps, "variant units are leads from a checker or rule written from the confirmed finding; each must be hunted, reproduced and validated on its own, and the confirmation does not carry over")
+	if c.HuntSelection != "intake" {
+		prov.Gaps = append(prov.Gaps, "the confirmed candidate came from a Hunt run not selected by this intake's patch")
+	}
+	if len(v.Unreached) > 0 {
+		prov.Gaps = append(prov.Gaps, fmt.Sprintf("%d variant lead(s) lie on no planned unit's entry or witness path (dormant: a Recon graph boundary, not evidence of safety)", len(v.Unreached)))
+	}
+	if len(findings) == 0 {
+		prov.Gaps = append(prov.Gaps, "the variant SARIF has no findings: the checker found no variant on this build, which bounds this checker, not the codebase")
+	}
+	return v.Selected, prov, nil
 }
