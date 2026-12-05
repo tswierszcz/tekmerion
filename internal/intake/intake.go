@@ -223,15 +223,15 @@ type BinaryRecord struct {
 
 // Correspondence records the verified relationship between a supplied binary
 // and source. A version string or repository URL alone never proves
-// correspondence.
+// correspondence. MatchedClasses counts classes matched at the level Status
+// names: identical bytecode for build_verified, normalized structure
+// otherwise. BytecodeDiffClasses counts classes whose bytes differ from the
+// prepared build.
 type Correspondence struct {
-	Status             string `json:"status"` // build_verified | structure_matched | declared | unavailable | conflicting
-	AuthoritativeScope string `json:"authoritative_scope"`
-	PreparedAppSHA256  string `json:"prepared_app_sha256,omitempty"`
-	// MatchedClasses counts classes matched at the level the status names:
-	// identical bytecode for build_verified, normalized structure otherwise.
-	MatchedClasses int `json:"matched_classes"`
-	// BytecodeDiffClasses counts structurally matched classes whose bytes differ.
+	Status              string   `json:"status"` // build_verified | structure_matched | declared | unavailable | conflicting
+	AuthoritativeScope  string   `json:"authoritative_scope"`
+	PreparedAppSHA256   string   `json:"prepared_app_sha256,omitempty"`
+	MatchedClasses      int      `json:"matched_classes"`
 	BytecodeDiffClasses int      `json:"bytecode_diff_classes,omitempty"`
 	ConflictingClasses  []string `json:"conflicting_classes,omitempty"`
 	Reason              string   `json:"reason"`
@@ -568,16 +568,16 @@ func evaluateCorrespondence(bin *BinaryRecord, src *SourceInput, resolve func(st
 		}
 	}
 	if len(conflicts) == 0 && structMatched > 0 {
-		return Correspondence{
+		corr := Correspondence{
 			Status:              CorrespondenceStructureMatched,
 			AuthoritativeScope:  "supplied_binary",
 			PreparedAppSHA256:   appRec.SHA256,
 			MatchedClasses:      structMatched,
 			BytecodeDiffClasses: bytecodeDiff,
 			Reason:              fmt.Sprintf("bytecode of %d classes differs from the TM1 prepared build, but all %d non-synthetic classes match in members, referenced members and string constants after normalizing compiler idioms", bytecodeDiff, structMatched),
-		}, []string{
-			"binary-to-source correspondence is structural only: the supplied bytecode differs from the TM1 build, so an instruction-level difference that adds or removes no member, member reference or string constant is not excluded; confirm behaviour against the supplied binary",
-		}, nil
+		}
+		gap := "binary-to-source correspondence is structural only: the supplied bytecode differs from the TM1 build, so an instruction-level difference that adds or removes no member, member reference or string constant is not excluded; confirm behaviour against the supplied binary"
+		return corr, []string{gap}, nil
 	}
 	total := len(conflicts)
 	if total > 32 {
