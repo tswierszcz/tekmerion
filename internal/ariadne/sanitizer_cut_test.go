@@ -75,4 +75,19 @@ func TestLoadVerifiedGraphFromContractFixture(t *testing.T) {
 	if len(g.Roots) == 0 || len(g.Edges) == 0 {
 		t.Fatalf("expected non-empty roots and edges in fixture bundle, got roots=%d edges=%d", len(g.Roots), len(g.Edges))
 	}
+	roots := make([]string, 0, len(g.Roots))
+	for r := range g.Roots {
+		roots = append(roots, r)
+	}
+	cut, err := SanitizerCutForBundle(dir, b.AnalysisID,
+		[]CallMatcher{{DeclaredClassPrefix: "java.io.File", Methods: []string{"<init>"}}},
+		[]CallMatcher{{DeclaredClassPrefix: "java.nio.file.Path", Methods: []string{"normalize"}}},
+		roots,
+	)
+	if err != nil {
+		t.Fatalf("SanitizerCutForBundle: %v", err)
+	}
+	if cut == nil {
+		t.Fatal("expected non-nil cut map")
+	}
 }

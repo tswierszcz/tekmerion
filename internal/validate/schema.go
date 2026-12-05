@@ -50,13 +50,17 @@ func ResponseSchema(c Context) *llm.JSONSchema {
 			"citations": map[string]any{"type": "array", "items": citation},
 		},
 	}
+	identityProp := map[string]any{"type": "string"}
+	if c.Identity != "" {
+		identityProp["enum"] = []string{c.Identity}
+	}
 	doc := map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
 		"required":             []string{"schema_version", "input_identity", "decision", "reason", "claims", "controls", "unresolved_facts", "gaps"},
 		"properties": map[string]any{
 			"schema_version":   map[string]any{"type": "string", "enum": []string{ResultSchema}},
-			"input_identity":   map[string]any{"type": "string"},
+			"input_identity":   identityProp,
 			"decision":         map[string]any{"type": "string", "enum": []string{"supported", "refuted", "unresolved"}},
 			"reason":           map[string]any{"type": "string"},
 			"claims":           map[string]any{"type": "array", "items": assessment},

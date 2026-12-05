@@ -1,0 +1,68 @@
+{
+  "schema_version": "tekmerion-project-1",
+  "target": {
+    "repository": "https://bitbucket.org/snakeyaml/snakeyaml",
+    "revision": "49227c24d741dafe3b519a0d5f9d8413d803d9f3",
+    "coordinates": "org.yaml:snakeyaml:1.30",
+    "paths": [
+      "pom.xml",
+      "src/main/java"
+    ],
+    "source_roots": [
+      {
+        "path": "src/main/java",
+        "artifact": "snakeyaml.jar"
+      }
+    ]
+  },
+  "build": {
+    "network": "none",
+    "steps": [
+      {
+        "name": "dirs",
+        "argv": [
+          "mkdir",
+          "-p",
+          "${OUT}/deps",
+          "${WORK}/tmp/classes"
+        ]
+      },
+      {
+        "name": "compile",
+        "argv": [
+          "sh",
+          "-c",
+          "find src/main/java -name '*.java' | LC_ALL=C sort > \"$$1/files.txt\" && java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -nowarn -Xlint:-options -encoding UTF-8 -d \"$$1/classes\" @\"$$1/files.txt\"",
+          "compile",
+          "${WORK}/tmp"
+        ]
+      },
+      {
+        "name": "jar",
+        "argv": [
+          "sh",
+          "-c",
+          "java -m jdk.jartool/sun.tools.jar.Main --create --date=\"$$(date -u -d @\"$$SOURCE_DATE_EPOCH\" +%Y-%m-%dT%H:%M:%SZ)\" --file \"$$1\" -C \"$$2\" .",
+          "jar",
+          "${OUT}/snakeyaml.jar",
+          "${WORK}/tmp/classes"
+        ]
+      }
+    ],
+    "outputs": {
+      "app": "snakeyaml.jar",
+      "deps": "deps"
+    }
+  },
+  "scenario": {
+    "roots": "api",
+    "profile": "generic"
+  },
+  "property": "resource-exhaustion",
+  "threat_model": {
+    "principal": "An application parses YAML documents supplied by external users using SnakeYAML Yaml.load or Yaml.compose.",
+    "lower_trust_input": "The YAML document string or stream passed to Yaml.load comes from a lower-trust author than the calling application.",
+    "authority": "The calling application intends to parse bounded YAML configuration or data documents without permitting compact inputs to trigger unbounded CPU, stack, or memory exhaustion.",
+    "expectation": "Parsing a lower-trust YAML document must enforce nesting depth and resource bounds so processing scales within bounded growth rather than exhibiting super-linear or exponential exhaustion."
+  }
+}

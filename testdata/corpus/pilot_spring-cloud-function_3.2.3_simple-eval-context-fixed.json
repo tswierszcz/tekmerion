@@ -1,0 +1,13 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_spring-cloud-function_3.2.3_simple-eval-context-fixed",
+  "target": "github.com/spring-cloud/spring-cloud-function",
+  "revision": "v3.2.3",
+  "property": "expression-injection-1",
+  "unit": "org.springframework.cloud.function.context.config.RoutingFunction#apply(Ljava/lang/Object;)Ljava/lang/Object;",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "cve": "CVE-2022-22963",
+  "provenance": "corrected control in Wave 2 spring-cloud-function pilot (docs/pilots/export-wave2-owasp-metrics.md); stays held under O4 evaluation-sentinel",
+  "note": "3.2.3 fix (dc5128b8) evaluates header-supplied routing expressions in a read-only SimpleEvaluationContext, so T(...) type references are rejected before any sentinel code runs."
+}

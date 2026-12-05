@@ -212,19 +212,30 @@ func (a querier) rootPaths(label string, sets []CallSet) (map[string][][]string,
 		MethodID string `json:"method_id"`
 	}
 	targets := []target{}
+	appTargets := []target{}
 	for _, raw := range records {
 		var n struct {
 			ID     string `json:"node_id"`
 			Method *struct {
 				MethodID string `json:"method_id"`
 			} `json:"method"`
+			Source *struct {
+				SHA string `json:"source_sha256"`
+			} `json:"source"`
 		}
 		if err := jsonx.Decode(raw, &n, true); err != nil {
 			return nil, err
 		}
 		if n.Method != nil && n.Method.MethodID != "" && callers[n.ID] {
-			targets = append(targets, target{n.ID, n.Method.MethodID})
+			t := target{n.ID, n.Method.MethodID}
+			targets = append(targets, t)
+			if n.Source != nil && n.Source.SHA != "" {
+				appTargets = append(appTargets, t)
+			}
 		}
+	}
+	if len(appTargets) > 0 {
+		targets = appTargets
 	}
 	sort.Slice(targets, func(i, j int) bool { return targets[i].ID < targets[j].ID })
 	incomplete := false
@@ -426,13 +437,6 @@ func sanitizerCutForBundle(bundleDir, analysisID string, property Property, effe
 	if len(property.Sanitizers) == 0 || len(effect) == 0 {
 		return nil, nil
 	}
-	g, err := ariadne.LoadVerifiedGraph(bundleDir, analysisID)
-	if err != nil {
-		if err == ariadne.ErrNoGraphDatasets {
-			return nil, nil
-		}
-		return nil, err
-	}
 	toMatchers := func(sets []CallSet) []ariadne.CallMatcher {
 		out := make([]ariadne.CallMatcher, 0, len(sets))
 		for _, s := range sets {
@@ -440,12 +444,17 @@ func sanitizerCutForBundle(bundleDir, analysisID string, property Property, effe
 		}
 		return out
 	}
-	sinks := g.MatchingCallers(toMatchers(property.EffectCalls))
-	sanitizers := g.MatchingCallers(toMatchers(property.Sanitizers))
 	effectRoots := make([]string, 0, len(effect))
 	for root := range effect {
 		effectRoots = append(effectRoots, root)
 	}
 	sort.Strings(effectRoots)
-	return g.SanitizerCutRoots(effectRoots, sinks, sanitizers), nil
+	cut, err := ariadne.SanitizerCutForBundle(bundleDir, analysisID, toMatchers(property.EffectCalls), toMatchers(property.Sanitizers), effectRoots)
+	if err != nil {
+		if err == ariadne.ErrNoGraphDatasets {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return cut, nil
 }

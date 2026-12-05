@@ -1,0 +1,13 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_snakeyaml_1.31_nesting-depth-fixed",
+  "target": "bitbucket.org/snakeyaml/snakeyaml",
+  "revision": "snakeyaml-1.31",
+  "property": "resource-exhaustion-1",
+  "unit": "org.yaml.snakeyaml.composer.Composer#getNode()Lorg/yaml/snakeyaml/nodes/Node;",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "cve": "CVE-2022-25857",
+  "provenance": "corrected control in Wave 2 snakeyaml pilot (docs/pilots/export-wave2-owasp-metrics.md); stays held under O7 bounded-measurement",
+  "note": "1.31 fix (fc300780) enforces LoaderOptions.nestingDepthLimit (default 50) in Composer.composeNode, rejecting deeply nested collections with controlled YAMLException in constant time."
+}

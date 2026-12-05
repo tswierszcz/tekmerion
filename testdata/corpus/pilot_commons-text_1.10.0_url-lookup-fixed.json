@@ -1,0 +1,13 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_commons-text_1.10.0_url-lookup-fixed",
+  "target": "github.com/apache/commons-text",
+  "revision": "rel/commons-text-1.10.0",
+  "property": "outbound-request-1",
+  "unit": "org.apache.commons.text.StringSubstitutor#replace(Ljava/lang/String;)Ljava/lang/String;",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "cve": "CVE-2022-42889",
+  "provenance": "corrected control in Wave 2 commons-text pilot (docs/pilots/export-wave2-owasp-metrics.md); stays held under O3 loopback-listener",
+  "note": "1.10.0 fix (b9b40b90) removes DNS, URL, and SCRIPT lookups from StringLookupFactory.addDefaultStringLookups so default interpolation no longer opens outbound URLs."
+}

@@ -8,10 +8,11 @@ import (
 )
 
 // ResponseSchema returns a provider-side JSON Schema for tekmerion-hunt-result-1
-// parameterized by the investigated property's mechanism_keys. Strict is false
-// because Candidate.Harness is optional and contains polymorphic value tokens;
-// local ParseOutput remains the authoritative gate.
-func ResponseSchema(p recon.Property) *llm.JSONSchema {
+// parameterized by the investigated property's mechanism_keys and the unit
+// context's input_identity, entry_id and excerpt IDs. Strict is false because
+// Candidate.Harness is optional and contains polymorphic value tokens; local
+// ParseOutput remains the authoritative gate.
+func ResponseSchema(p recon.Property, c Context) *llm.JSONSchema {
 	citation := map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
@@ -47,6 +48,14 @@ func ResponseSchema(p recon.Property) *llm.JSONSchema {
 	if len(p.MechanismKeys) > 0 {
 		mechProp["enum"] = p.MechanismKeys
 	}
+	entryProp := map[string]any{"type": "string"}
+	if c.Entry.ID != "" {
+		entryProp["enum"] = []string{c.Entry.ID}
+	}
+	identityProp := map[string]any{"type": "string"}
+	if c.Identity != "" {
+		identityProp["enum"] = []string{c.Identity}
+	}
 	candidate := map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
@@ -58,7 +67,7 @@ func ResponseSchema(p recon.Property) *llm.JSONSchema {
 		},
 		"properties": map[string]any{
 			"local_id":            map[string]any{"type": "string"},
-			"entry_id":            map[string]any{"type": "string"},
+			"entry_id":            entryProp,
 			"target_id":           map[string]any{"type": "string"},
 			"mechanism_key":       mechProp,
 			"root_cause":          citation,
@@ -82,7 +91,7 @@ func ResponseSchema(p recon.Property) *llm.JSONSchema {
 		"required":             []string{"schema_version", "input_identity", "conclusion", "reason", "checks", "candidates", "gaps"},
 		"properties": map[string]any{
 			"schema_version": map[string]any{"type": "string", "enum": []string{ResultSchema}},
-			"input_identity": map[string]any{"type": "string"},
+			"input_identity": identityProp,
 			"conclusion":     map[string]any{"type": "string", "enum": []string{"candidates", "no_candidate", "blocked", "deferred"}},
 			"reason":         map[string]any{"type": "string"},
 			"checks":         map[string]any{"type": "array", "items": check},

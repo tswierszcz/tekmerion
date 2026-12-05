@@ -204,7 +204,12 @@ func contradictions(d *Decision, c Context, o Output) []string {
 			if e == "reproduction" && d.Reproduction != "reproduced" {
 				bad = "cites the reproduction, which is " + d.Reproduction
 			} else if ce, ok := cases[e]; ok && ce.Role == "candidate" && ce.Assertion == "held" {
-				bad = "cites candidate case " + e + ", whose assertion held"
+				// For O7 (bounded-measurement), individual scaled candidate runs
+				// always record per-case assertion "held" while cross-case
+				// scaling establishes reproduction.
+				if !(c.Experiment.Oracle == "bounded-measurement" && d.Reproduction == "reproduced") {
+					bad = "cites candidate case " + e + ", whose assertion held"
+				}
 			}
 			if bad != "" {
 				x := "evidence-contradicts-claim: supported claim " + a.Claim + " " + bad

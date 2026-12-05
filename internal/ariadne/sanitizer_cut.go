@@ -1,9 +1,11 @@
 package ariadne
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -30,47 +32,93 @@ type CallGraph struct {
 	Roots map[string]bool
 }
 
-// LoadVerifiedGraph loads and hash-verifies a frozen Ariadne bundle's graph
-// datasets and returns its CallGraph projection. It returns ErrNoGraphDatasets
-// when the bundle directory does not carry a real Ariadne bundle schema or
-// datasets (for example a synthetic metadata-only test fixture).
-func LoadVerifiedGraph(dir, analysisID string) (*CallGraph, error) {
+type graphDatasetRecord struct {
+	RecordType    string `json:"record_type"`
+	From          string `json:"from"`
+	To            string `json:"to"`
+	DeclaredClass string `json:"declared_class"`
+	DeclaredName  string `json:"declared_name"`
+	Site          *struct {
+		CallerNodeID string `json:"caller_node_id"`
+	} `json:"site"`
+}
+
+func loadVerifiedIdentityDatasets(dir, analysisID string) (*verifiedBundle, []bundleDataset, error) {
 	rawM, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, ErrNoGraphDatasets
+			return nil, nil, ErrNoGraphDatasets
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	var head struct {
 		SchemaVersion string `json:"schema_version"`
 	}
 	if err := json.Unmarshal(rawM, &head); err != nil {
-		return nil, fmt.Errorf("bundle manifest: %w", err)
+		return nil, nil, fmt.Errorf("bundle manifest: %w", err)
 	}
 	if head.SchemaVersion == "" {
-		return nil, ErrNoGraphDatasets
+		return nil, nil, ErrNoGraphDatasets
 	}
 	b, err := LoadBundle(dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if analysisID != "" && b.AnalysisID != analysisID {
-		return nil, fmt.Errorf("bundle analysis_id %q does not match %q", b.AnalysisID, analysisID)
+		return nil, nil, fmt.Errorf("bundle analysis_id %q does not match %q", b.AnalysisID, analysisID)
 	}
 	if sha256Of(b.RawIdentity) != b.AnalysisID {
-		return nil, fmt.Errorf("bundle identity hash mismatch")
+		return nil, nil, fmt.Errorf("bundle identity hash mismatch")
 	}
 	var identity struct {
 		Datasets []bundleDataset `json:"datasets"`
 	}
 	if err := json.Unmarshal(b.RawIdentity, &identity); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(identity.Datasets) == 0 {
-		return nil, ErrNoGraphDatasets
+		return nil, nil, ErrNoGraphDatasets
 	}
 	vb, err := verifiedDatasets(dir, b.AnalysisID, identity.Datasets)
+	if err != nil {
+		return nil, nil, err
+	}
+	return vb, identity.Datasets, nil
+}
+
+func streamDatasetRecords(dir, rel string, fn func(graphDatasetRecord)) error {
+	f, err := openBundleMember(dir, rel)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	br := bufio.NewReaderSize(f, 256*1024)
+	for {
+		line, readErr := br.ReadBytes('\n')
+		if len(line) == 0 && readErr == io.EOF {
+			break
+		}
+		if readErr != nil && readErr != io.EOF {
+			return readErr
+		}
+		var rec graphDatasetRecord
+		if err := json.Unmarshal(line, &rec); err != nil {
+			return err
+		}
+		fn(rec)
+		if readErr == io.EOF {
+			break
+		}
+	}
+	return nil
+}
+
+// LoadVerifiedGraph loads and hash-verifies a frozen Ariadne bundle's graph
+// datasets and returns its CallGraph projection. It returns ErrNoGraphDatasets
+// when the bundle directory does not carry a real Ariadne bundle schema or
+// datasets (for example a synthetic metadata-only test fixture).
+func LoadVerifiedGraph(dir, analysisID string) (*CallGraph, error) {
+	vb, datasets, err := loadVerifiedIdentityDatasets(dir, analysisID)
 	if err != nil {
 		return nil, err
 	}
@@ -84,28 +132,109 @@ func LoadVerifiedGraph(dir, analysisID string) (*CallGraph, error) {
 			g.Roots[s] = true
 		}
 	}
-	for _, r := range vb.records {
-		switch r["record_type"] {
-		case "edge":
-			from, _ := r["from"].(string)
-			to, _ := r["to"].(string)
-			if from != "" && to != "" {
-				g.Edges[from] = append(g.Edges[from], to)
+	for _, ds := range datasets {
+		if err := streamDatasetRecords(dir, ds.Path, func(r graphDatasetRecord) {
+			switch r.RecordType {
+			case "edge":
+				if r.From != "" && r.To != "" {
+					g.Edges[r.From] = append(g.Edges[r.From], r.To)
+				}
+			case "call":
+				if r.Site != nil && r.Site.CallerNodeID != "" && r.DeclaredClass != "" && r.DeclaredName != "" {
+					g.Calls[r.Site.CallerNodeID] = append(g.Calls[r.Site.CallerNodeID], DeclaredCall{
+						DeclaredClass: r.DeclaredClass,
+						DeclaredName:  r.DeclaredName,
+					})
+				}
 			}
-		case "call":
-			site := object(r["site"])
-			caller, _ := site["caller_node_id"].(string)
-			cls, _ := r["declared_class"].(string)
-			name, _ := r["declared_name"].(string)
-			if caller != "" && cls != "" && name != "" {
-				g.Calls[caller] = append(g.Calls[caller], DeclaredCall{DeclaredClass: cls, DeclaredName: name})
-			}
+		}); err != nil {
+			return nil, err
 		}
 	}
 	for from := range g.Edges {
 		sort.Strings(g.Edges[from])
 	}
 	return g, nil
+}
+
+// SanitizerCutForBundle computes the OW-3 sanitizer vertex cut directly by
+// streaming the hash-verified bundle datasets without retaining all calls or
+// edges in heap. When no sanitizer-calling vertices exist in the bundle, it
+// skips streaming edges entirely.
+func SanitizerCutForBundle(dir, analysisID string, sinkMatchers, sanitizerMatchers []CallMatcher, effectRoots []string) (map[string]bool, error) {
+	if len(effectRoots) == 0 || len(sinkMatchers) == 0 || len(sanitizerMatchers) == 0 {
+		return map[string]bool{}, nil
+	}
+	_, datasets, err := loadVerifiedIdentityDatasets(dir, analysisID)
+	if err != nil {
+		return nil, err
+	}
+	sinks := map[string]bool{}
+	sanitizers := map[string]bool{}
+	edgeDatasets := make([]string, 0, len(datasets))
+	for _, ds := range datasets {
+		hasEdge := false
+		if err := streamDatasetRecords(dir, ds.Path, func(r graphDatasetRecord) {
+			switch r.RecordType {
+			case "edge":
+				hasEdge = true
+			case "call":
+				if r.Site == nil || r.Site.CallerNodeID == "" || r.DeclaredClass == "" || r.DeclaredName == "" {
+					return
+				}
+				c := DeclaredCall{DeclaredClass: r.DeclaredClass, DeclaredName: r.DeclaredName}
+				if matchDeclaredCall(c, sinkMatchers) {
+					sinks[r.Site.CallerNodeID] = true
+				}
+				if matchDeclaredCall(c, sanitizerMatchers) {
+					sanitizers[r.Site.CallerNodeID] = true
+				}
+			}
+		}); err != nil {
+			return nil, err
+		}
+		if hasEdge {
+			edgeDatasets = append(edgeDatasets, ds.Path)
+		}
+	}
+	if len(sinks) == 0 || len(sanitizers) == 0 {
+		return map[string]bool{}, nil
+	}
+	rev := map[string][]string{}
+	for _, rel := range edgeDatasets {
+		if err := streamDatasetRecords(dir, rel, func(r graphDatasetRecord) {
+			if r.RecordType == "edge" && r.From != "" && r.To != "" && !sanitizers[r.From] && !sanitizers[r.To] {
+				rev[r.To] = append(rev[r.To], r.From)
+			}
+		}); err != nil {
+			return nil, err
+		}
+	}
+	unguarded := map[string]bool{}
+	queue := make([]string, 0, len(sinks))
+	for sink := range sinks {
+		if !sanitizers[sink] {
+			unguarded[sink] = true
+			queue = append(queue, sink)
+		}
+	}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, prev := range rev[cur] {
+			if !unguarded[prev] {
+				unguarded[prev] = true
+				queue = append(queue, prev)
+			}
+		}
+	}
+	cut := map[string]bool{}
+	for _, root := range effectRoots {
+		if !unguarded[root] {
+			cut[root] = true
+		}
+	}
+	return cut, nil
 }
 
 // CallMatcher matches a declared call by class prefix and method names.

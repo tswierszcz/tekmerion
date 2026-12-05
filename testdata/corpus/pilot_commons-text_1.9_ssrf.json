@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_commons-text_1.9_ssrf",
+  "target": "github.com/apache/commons-text",
+  "revision": "rel/commons-text-1.9",
+  "property": "outbound-request-1",
+  "unit": "org.apache.commons.text.StringSubstitutor#replace(Ljava/lang/String;)Ljava/lang/String;",
+  "verdict": "true_positive",
+  "cve": "CVE-2022-42889",
+  "provenance": "confirmed Wave 2 pilot (held-out pre-fix 1.9; fixed in 1.10.0 b9b40b90); recon->hunt->experiment(O3)->validate reached confirmed",
+  "note": "StringSubstitutor.createInterpolator() registers UrlStringLookup by default, allowing untrusted ${url:UTF-8:...} templates to issue arbitrary outbound requests via URL.openStream(); reproduced under O3 loopback-listener."
+}

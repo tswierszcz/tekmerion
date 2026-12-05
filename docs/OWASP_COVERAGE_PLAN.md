@@ -1,6 +1,6 @@
 # OWASP coverage and RAPTOR-derived practices — implementation plan
 
-Status: active implementation (updated 2026-12-05). P0–P3 infrastructure is implemented: OW-0 through OW-11, Wave 1 confirmed end-to-end on real pilots, Wave 2 oracles/properties/negative controls (`O3` loopback listener, `O7` bounded measurement, `expression-injection`, `outbound-request`, `resource-exhaustion`), `OW-3` Ariadne graph sanitizer vertex cut, CVE/JAR intake (`tekmerion intake`, `confirm_cve` / `confirm_and_find_variants`), and `OW-10` gateway scorecard routing + optional second verifier consensus. Wave 2 live held-out pilots and Wave 3/4 oracles (`O5`, `O6`) remain next. See `docs/SOLUTION_AUDIT.md` for audit history.
+Status: active implementation (updated 2026-12-05, Wave 2 pilots). P0–P3 infrastructure is implemented: OW-0 through OW-11, Wave 1 confirmed end-to-end on real pilots, Wave 2 oracles/properties/negative controls (`O3` loopback listener, `O7` bounded measurement, `expression-injection`, `outbound-request`, `resource-exhaustion`), `OW-3` Ariadne graph sanitizer vertex cut, CVE/JAR intake (`tekmerion intake`, `confirm_cve` / `confirm_and_find_variants`), and `OW-10` gateway scorecard routing + optional second verifier consensus. Wave 2 is confirmed end-to-end on held-out pilots (`commons-text 1.9`, `snakeyaml 1.30`, `spring-cloud-function 3.2.2`; see `docs/pilots/export-wave2-owasp-metrics.md`). Wave 3/4 oracles (`O5`, `O6`) remain next. See `docs/SOLUTION_AUDIT.md` for audit history.
 
 Tekmerion is a defensive research harness: it confirms security defects in
 open-source JVM libraries with reproducible, source-grounded evidence so that
@@ -83,9 +83,9 @@ column points at §4.
 | A01 Access control | `file-read-confinement` ✅ | 22, 73 | O2 | high | done (Wave 1) |
 | A05 / A02 | `xml-external-entity` ✅ | 611, 776 | O2, O3, O7 | high | done (Wave 1) |
 | A08 Integrity | `unsafe-deserialization` ✅ | 502 | O4, O1 | high | done (Wave 1) |
-| A05 Injection | `expression-injection` (catalogued + O4/control) | 917, 94, 1336 | O4 | high | 2 (pilot pending) |
-| A01 (SSRF) | `outbound-request` (catalogued + O3/control) | 918, 441 | O3 | high | 2 (pilot pending) |
-| A10 Resource | `resource-exhaustion` (catalogued + O7/control) | 400, 1333, 674, 770 | O7 | high | 2 (pilot pending) |
+| A05 Injection | `expression-injection` ✅ | 917, 94, 1336 | O4 | high | done (Wave 2) |
+| A01 (SSRF) | `outbound-request` ✅ | 918, 441 | O3 | high | done (Wave 2) |
+| A10 Resource | `resource-exhaustion` ✅ | 400, 1333, 674, 770 | O7 | high | done (Wave 2) |
 | A05 Injection | `query-injection` | 89, 90, 643, 943 | O5 | medium | 3 |
 | A05 Injection | `markup-injection` | 79, 116 | O5 | medium | 3 |
 | A09 Logging | `log-and-header-injection` | 117, 93, 113 | O5 | medium | 3 |
