@@ -81,8 +81,9 @@ type Oracle interface {
 
 // selectOracle maps an oracle name to its implementation. Ships O1
 // (filesystem-escape), O2 (canary-disclosure), O3 (loopback-listener), O4
-// (evaluation-sentinel), and O7 (bounded-measurement); Wave 3/4 oracles remain
-// reserved by the catalogue and resolve in their own increments.
+// (evaluation-sentinel), O5 structural parse (markup-structure,
+// line-structure, query-structure) and O7 (bounded-measurement); O6 resolves
+// in its own increment.
 func selectOracle(name string) (Oracle, error) {
 	switch name {
 	case "filesystem-escape":
@@ -95,6 +96,12 @@ func selectOracle(name string) (Oracle, error) {
 		return evaluationSentinelOracle{}, nil
 	case "bounded-measurement":
 		return boundedMeasurementOracle{}, nil
+	case markupStructureOracle.name:
+		return markupStructureOracle, nil
+	case lineStructureOracle.name:
+		return lineStructureOracle, nil
+	case queryStructureOracle.name:
+		return queryStructureOracle, nil
 	case "":
 		return nil, fmt.Errorf("no oracle named")
 	default:
