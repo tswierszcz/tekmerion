@@ -776,9 +776,18 @@ func buildCVEPackage(in *CVEInput, bin *BinaryRecord, coords string, resolve fun
 
 	// Deterministic content hash excludes PreparedAt so identical inputs yield
 	// identical package hashes across runs.
+	// A retrieved_at that intake filled in (the input gave none) is the
+	// time of this run, not a property of the reference, so it stays out
+	// of the hash too; one the input states is part of the claim.
 	hashable := *pkg
 	hashable.PackageSHA256 = ""
 	hashable.PreparedAt = ""
+	hashable.References = append([]ReferenceSnapshot{}, pkg.References...)
+	for i := range hashable.References {
+		if i < len(in.References) && in.References[i].RetrievedAt == "" {
+			hashable.References[i].RetrievedAt = ""
+		}
+	}
 	b, err := json.Marshal(hashable)
 	if err != nil {
 		return nil, err

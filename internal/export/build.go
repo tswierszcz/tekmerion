@@ -589,7 +589,7 @@ func (b *builder) finding(c state.Candidate) (Finding, error) {
 
 func (b *builder) reproduction(f Finding, e *expSource) (Reproduction, error) {
 	ctx, s := b.ctx, e.s
-	rep := Reproduction{ExperimentRun: e.snap.Run.ID, Outcome: "not_assessed", Cases: []Case{}, Harness: e.m.HarnessSHA, Spec: e.m.SpecSHA, Patch: e.m.PatchSHA, Gaps: []string{}}
+	rep := Reproduction{ExperimentRun: e.snap.Run.ID, Outcome: "not_assessed", Cases: []Case{}, Harness: e.m.HarnessSHA, Spec: e.m.SpecSHA, Patch: e.m.PatchSHA, Intake: e.m.Intake, Gaps: []string{}}
 	if len(e.snap.Reproductions) == 1 {
 		row := e.snap.Reproductions[0]
 		var a experiment.Assessment
@@ -784,6 +784,10 @@ func (b *builder) summarize(r *Report) {
 		if n := len(sr.UnmappedRules); n > 0 {
 			r.Gaps = append(r.Gaps, fmt.Sprintf("%d SAST rule(s) map to no catalogue property", n))
 		}
+	}
+	if in := b.hm.Intake; in != nil {
+		r.Intake = in
+		r.Gaps = append(r.Gaps, fmt.Sprintf("units were selected by CVE intake %s (%s stage); see the intake section for how, and its own gaps", in.CVE, in.Stage))
 	}
 	if property, err := recon.SelectProperty(b.hm.Property); err == nil {
 		if d := darkCoverage(property); d != nil {
