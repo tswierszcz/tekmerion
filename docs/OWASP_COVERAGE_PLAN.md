@@ -457,3 +457,51 @@ A free live check of `tekmerion intake` on real artifacts (Maven Central `common
 - **Caller selection tier (CVE-2):** when the direct tier selects no unit, `hunt -intake` falls back to a second tier labelled `patched-method-caller-class`. It resolves the build-verified methods enclosing the unreached changed lines, walks their callers up the hash-verified Ariadne graph (`ariadne.MethodCallers`, method-level reverse graph) in *class hops* — a same-class caller costs no hop, so constructor/overload delegation stays one step — and selects the planned units whose entry or witness path crosses a class of the nearest ring (≤3 hops) that selects any unit. The patched methods' own classes are ring 0 and never select. Provenance (`intake.caller_tier`) records the patched methods with their direct callers, every ring walked (classes, method count, units), the selecting hop, lines in no indexed method (`unresolved`) and gaps; `intake.direct_unit_ids` keeps the direct tier apart from the union in `selected_unit_ids`. It is a fallback only: when a patched line already lies on a unit's path, the caller tier does not run (recorded as a gap), so a precise selection is never diluted. Offline on real data: commons-text 1.9 + Text4Shell fix now selects 16 units at 2 hops (`StringLookupFactory.addDefaultStringLookups` ← `InterpolatorStringLookup.<init>` (1) ← … `StringSubstitutor` (2)); the first max-units wave includes unit `6b5052fdc302` (`StringSubstitutor#replace(String)`), which Wave 2 confirmed. snakeyaml 1.30 is unchanged (2 direct units, caller tier skipped).
 - **Experiment from intake (CVE-3):** `tekmerion intake -out DIR` now also stores the supplied reproducer (`reproducer/<name>`, bound by `reproducer_sha256`, name in `reproducer_name`; `intake.LoadReproducer`). An experiment spec may take `harness_from: "intake"` (the reproducer runs unchanged as the harness, mode `intake-reproducer`) and/or `correction: {"from": "intake", ...}` (the intake's `fix.patch` builds the corrected control variant); `tekmerion experiment -intake DIR` supplies both, checked against the CVE package hashes. Start refuses an intake for another prepared build, property or a non-confirmation goal, and a Hunt run selected by a different intake. The experiment manifest records `intake` provenance (CVE, package, reproducer and patch hashes, `hunt_selection`: `intake` when the Hunt run was selected by this intake's patch, otherwise `independent` with a gap that reproduction then confirms the CVE's behaviour on the build, not that the candidate is its root cause); the experiment report shows it. The host-side oracle, never the reproducer's own output, decides each case. Real check (no model calls): commons-text 1.9 Text4Shell intake + Wave 2 candidate `fe060638` (independent Hunt) → **reproduced**: the reproducer violated the loopback-listener oracle on the original build and both controls held on the build corrected by the intake's patch; `validate -print-context` accepts the run. An intake-selected Hunt with that candidate needs a paid Hunt (replay requires outputs for every unit of the wave, and `-intake` excludes `-unit`).
 - **Variant hunting and export (CVE-4):** `tekmerion hunt -intake DIR -variants -confirmed VALIDATION_STATE -variant-sarif FILE` is the `variant_hunting` stage of a `confirm_and_find_variants` intake, with the intake's separate `variant_hunting` budget. It is gated on confirmation: the validation state must carry a decision labelled `confirmed`, for an experiment fed from the same intake package (`experiment -intake`) on the same prepared build. Variant leads are SARIF from a dual-control-validated checker (`tekmerion sweep`) or a Semgrep rule written from the fix; every finding counts whatever its rule id, the units they fall inside are planned, the confirmed candidate's own units are excluded, and leads on no unit are recorded as dormant. Provenance `intake.variants` records the confirmation (validation, experiment, Hunt run, candidate, label, Hunt selection), the SARIF hash, rule ids, selected / excluded units and unreached leads. Export now carries the Hunt run's `intake` provenance (report.json `intake`, report.md "CVE intake" section: stage, patch-guided / caller-tier / variant selection, gaps) and each reproduction's experiment `intake` provenance. Also fixed: `package_sha256` included a `retrieved_at` that intake defaulted to the current time, so re-running intake changed the package hash; a defaulted timestamp is now excluded (a stated one still counts). Real check (no model calls), commons-text 1.9 Text4Shell: `sweep` with pattern `\.openStream\(\)|getEngineByName\(|InetAddress\.getBy`, pre-fix `UrlStringLookup.java`, the patched `StringLookupFactory.java` as fix and `UrlEncoderStringLookup.java` as control finds exactly the three lookups the fix disables (DNS, Script, URL); the experiment on the `confirm_and_find_variants` intake reproduced; the gate refuses an offline validation (`needs_validation`) and an old-protocol Wave 2 validation. **Live e2e (2026-12-05, $0.12):** paid validation of that experiment — GLM 5.3 failed twice (answer left in the reasoning channel, $0.099), Gemini 3.8 Flash **confirmed** ($0.020; verifier supported, fresh replay reproduced) — opened the gate: `hunt -intake -variants` planned 15 units (all 16 URL-lookup units minus the confirmed `6b5052fdc302`), recorded the DNS and Script leads as dormant (no witness path reaches them in this Recon graph), and ran under the intake's own `variant_hunting` budget (checked with a distinct 0.5 USD / 3-request budget on a re-run intake whose package hash matched). Both exports verify: the confirmed finding's reproduction shows the intake (reproducer harness, intake patch, Hunt selection independent), and the variant Hunt's report has the "CVE intake" section. States: `/opt/src/tekmerion-pilot/intake-live/cve4-e2e`.
+
+## 12. Wave 3 execution plan (2026-12-05)
+
+The intake track (CVE-1..CVE-4) is complete and confirmed live. Wave 3 opens
+three injection properties on one new oracle family, O5 structural parse, and
+then the forgery oracle O6. One PR per increment.
+
+**O5 contract (all three parsers).** Prepare mints a per-case marker `M`
+(`tkm` + 16 lowercase hex: valid as an HTML tag/attribute name, a SQL
+identifier and a log token) and passes it to the harness as one extra argument
+(template ref `nonce`, as O4). The harness builds the candidate payload around
+`M` and lets the target produce its output. The host-side reference parser reads
+the worker stdout **minus the harness-result line** (so an exception message
+echoing the payload never counts) and every promoted file under `/case` and
+`/tmp` (log files). The property is violated only when `M` appears **as
+structure**, never when it appears as data: escaped or quoted `M` holds. A
+truncated capture with no violation is `not_evaluated`.
+
+| Oracle | Property | Violation (reference parser) |
+|---|---|---|
+| `markup-structure` (O5a) | `markup-injection` (CWE-79, 116) | an HTML5 tag-open state yields a start/end tag whose name contains `M`, or an attribute whose name contains `M` |
+| `line-structure` (O5b) | `log-and-header-injection` (CWE-117, 93, 113) | after splitting on CR, LF, CRLF, NEL, U+2028/2029, a line begins (after spaces/tabs) with `M`: the input forged a new record/header |
+| `query-structure` (O5c) | `query-injection` (CWE-89, 943) | a SQL lexer finds `M` in a token that is not a string literal, quoted identifier or comment: the input left the literal it was bound to |
+
+Increments:
+
+- **W3-0 — O5 oracle family.** The three oracles above in
+  `internal/experiment/o5.go`, registered in `selectOracle`, with
+  table-driven parser tests (escaped/quoted/commented forms hold; breakout
+  forms violate; truncation is `not_evaluated`; the harness-result line is
+  ignored). No catalogue change yet.
+- **W3-1 — catalogue properties-5.** `markup-injection`,
+  `log-and-header-injection`, `query-injection` with boundary, invariant,
+  effect calls, sanitizers, SAST rules, negative-space questions, exemplars,
+  mechanism keys and OWASP mapping; negative controls under
+  `testdata/controls/<property>/` and a real-Java weak-fixture-vs-control test
+  per property (as `wave2_controls_test.go`).
+- **W3-2 — generated harness for O5.** Template support for building the
+  payload around the marker, so Hunt-proposed harnesses (OW-6b) work for the
+  three properties.
+- **W3-3 — held-out pilots.** One public-advisory pilot per property with a
+  fix commit (pre-fix target, fix as corrected control), confirmed end to end
+  like Waves 1–2; corpus entries and an export metrics note.
+- **W3-4 — O6 forgery acceptance + `trust-verification`** (loopback TLS with a
+  forged certificate, reusing O3), then its pilot.
+
+Query injection into LDAP filters (CWE-90) and XPath (CWE-643) needs its own
+lexers; it is deferred until the SQL parser is proven on a pilot.

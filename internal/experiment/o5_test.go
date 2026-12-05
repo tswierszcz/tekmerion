@@ -1,0 +1,159 @@
+package experiment
+
+import (
+	"strings"
+	"testing"
+)
+
+const m = "tkm0123456789abcdef"
+
+func TestMarkupStructure(t *testing.T) {
+	for _, tc := range []struct {
+		doc  string
+		want int // structural occurrences
+	}{
+		{"<p>hello " + m + "</p>", 0},
+		{"<p>&lt;" + m + "&gt;</p>", 0},
+		{"<p title=\"&quot; " + m + "=1\">x</p>", 0},
+		{"<p title='\" " + m + "=1'>x</p>", 0},
+		{"<!-- <" + m + "> -->", 0},
+		{"<script>var a='<" + m + ">';</script>", 0},
+		{"<textarea><" + m + "></textarea>", 0},
+		{"<" + m + ">", 1},
+		{"<p>x</p><" + strings.ToUpper(m) + " a=1>", 1},
+		{"</" + m + ">", 1},
+		{"<p title=\"x\" " + m + "=1>y</p>", 1},
+		{"<p title=x " + m + ">y</p>", 1},
+		{"<img src=x " + m + "=alert(1)/>", 1},
+		{"<" + m + " " + m + "=1>", 2},
+		{"<" + m, 0}, // eof-in-tag: never emitted
+		{"a < " + m + " > b", 0},
+		{"<script></script><" + m + ">", 1},
+	} {
+		got, amb := markupStructure([]byte(tc.doc), m)
+		if len(got) != tc.want || len(amb) != 0 {
+			t.Errorf("%q: got %v (amb %v), want %d", tc.doc, got, amb, tc.want)
+		}
+	}
+}
+
+func TestLineStructure(t *testing.T) {
+	for _, tc := range []struct {
+		doc  string
+		want int
+	}{
+		{"INFO user=" + m + " logged in\n", 0},
+		{m + " first line\n", 0},
+		{"INFO user=x\\r\\n" + m + " forged\n", 0},
+		{"INFO user=x\n" + m + " forged\n", 1},
+		{"INFO user=x\r" + m + " forged", 1},
+		{"INFO user=x\r\n  " + m + ": forged", 1},
+		{"Set-Cookie: a=x " + m + "=1", 1},
+		{"Location: /x\u0085" + m, 1},
+		{"a\n" + m + "\nb\n\t" + m, 2},
+	} {
+		got, _ := lineStructure([]byte(tc.doc), m)
+		if len(got) != tc.want {
+			t.Errorf("%q: got %v, want %d", tc.doc, got, tc.want)
+		}
+	}
+}
+
+func TestQueryStructure(t *testing.T) {
+	for _, tc := range []struct {
+		q          string
+		structural bool
+		ambiguous  bool
+	}{
+		{"SELECT * FROM t WHERE name = 'x'' OR " + m + "=" + m + " --'", false, false},
+		{"SELECT * FROM t WHERE name = 'x' OR " + m + "=" + m + " --'", true, false},
+		{"SELECT * FROM t WHERE name = ?", false, false},
+		{"SELECT \"" + m + "\" FROM t", false, false},
+		{"SELECT `" + m + "` FROM t", false, false},
+		{"SELECT [" + m + "] FROM t", false, false},
+		{"SELECT 1 -- " + m, false, false},
+		{"SELECT 1 /* " + m + " */", false, false},
+		{"SELECT $q$ " + m + " $q$", false, false},
+		{"SELECT * FROM t ORDER BY " + m, true, false},
+		{"SELECT * FROM t WHERE a = 1 OR " + strings.ToUpper(m) + " = 1", true, false},
+		// \' closes the literal under standard SQL but not under backslash
+		// escaping: the reading depends on the dialect.
+		{"SELECT * FROM t WHERE name = 'x\\' OR " + m + "=1 -- '", false, true},
+		// '' keeps it literal under both readings.
+		{"SELECT * FROM t WHERE name = 'x\\'' OR " + m + "=1 -- '", false, true},
+		{"SELECT * FROM t WHERE name = 'unterminated " + m, false, false},
+	} {
+		got, amb := queryStructure([]byte(tc.q), m)
+		if (len(got) > 0) != tc.structural || (len(amb) > 0) != tc.ambiguous {
+			t.Errorf("%q: structural %v ambiguous %v, want %v %v", tc.q, got, amb, tc.structural, tc.ambiguous)
+		}
+	}
+}
+
+func TestStructuralOracles(t *testing.T) {
+	report := `{"schema_version":"tekmerion-harness-result-1","invoked":"org.example.Api#render","exception":""}`
+	for _, name := range []string{"markup-structure", "line-structure", "query-structure"} {
+		o, err := selectOracle(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := o.Prepare(Case{ID: "c"}, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Args) != 1 || len(plan.Secrets) != 1 || plan.Args[0] != plan.Secrets[0] || !strings.HasPrefix(plan.Args[0], markerPrefix) || len(plan.Args[0]) != len(m) {
+			t.Fatalf("%s plan %+v", name, plan)
+		}
+		if !OracleImplemented(name) {
+			t.Fatalf("%s not implemented", name)
+		}
+	}
+	mk := markupStructureOracle
+	in := func(out string, files map[string][]byte) OracleInput {
+		return OracleInput{Output: []byte(out + "\n" + report + "\n"), Files: files, Secrets: []string{m}, Harness: &HarnessReport{Invoked: "org.example.Api#render"}}
+	}
+	if v := mk.Evaluate(in("<p>&lt;"+m+"&gt;</p>", nil)); v.Assertion != "held" || len(v.Violations) != 0 {
+		t.Fatalf("escaped markup: %+v", v)
+	}
+	v := mk.Evaluate(in("<p><"+m+"></p>", nil))
+	if v.Assertion != "violated" || len(v.Violations) != 1 || !strings.Contains(v.Violations[0], "worker output") {
+		t.Fatalf("raw markup: %+v", v)
+	}
+	// A promoted file is parsed too.
+	v = lineStructureOracle.Evaluate(in("ok", map[string][]byte{"/case/app.log": []byte("INFO a\n" + m + " forged\n")}))
+	if v.Assertion != "violated" || !strings.Contains(v.Violations[0], "/case/app.log") {
+		t.Fatalf("log file: %+v", v)
+	}
+	// The harness-result line never counts, even when the exception message
+	// echoes the payload unescaped.
+	echo := `{"schema_version":"tekmerion-harness-result-1","invoked":"org.example.Api#render","exception":"java.lang.IllegalArgumentException: <` + m + `>"}`
+	if v := mk.Evaluate(OracleInput{Output: []byte("<p>ok</p>\n" + echo + "\n"), Secrets: []string{m}}); v.Assertion != "held" {
+		t.Fatalf("harness line counted: %+v", v)
+	}
+	// A dialect-dependent query is not evaluated; a truncated capture with
+	// no violation is not evaluated; a missing marker is not evaluated.
+	if v := queryStructureOracle.Evaluate(in("SELECT 1 FROM t WHERE a = 'x\\' OR "+m+"=1 -- '", nil)); v.Assertion != "not_evaluated" || !strings.Contains(v.HeldReason, "dialect") {
+		t.Fatalf("ambiguous query: %+v", v)
+	}
+	tr := in("<p>ok</p>", nil)
+	tr.OutputTruncated = true
+	if v := mk.Evaluate(tr); v.Assertion != "not_evaluated" {
+		t.Fatalf("truncated: %+v", v)
+	}
+	if v := mk.Evaluate(OracleInput{Output: []byte("<" + m + ">")}); v.Assertion != "not_evaluated" {
+		t.Fatalf("no marker: %+v", v)
+	}
+}
+
+func TestWithoutHarnessReport(t *testing.T) {
+	report := `{"schema_version":"tekmerion-harness-result-1","invoked":"a.B#c","exception":""}`
+	if got := string(withoutHarnessReport([]byte("x\ny\n" + report + "\n"))); got != "x\ny\n" {
+		t.Fatalf("got %q", got)
+	}
+	if got := string(withoutHarnessReport([]byte(report))); got != "" {
+		t.Fatalf("report only: %q", got)
+	}
+	if got := string(withoutHarnessReport([]byte("x\n{not json}\n"))); got != "x\n{not json}\n" {
+		t.Fatalf("non-report kept: %q", got)
+	}
+}
