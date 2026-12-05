@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 
 	"github.com/tswierszcz/tekmerion/internal/recon"
 	"github.com/tswierszcz/tekmerion/internal/sast"
@@ -165,4 +166,25 @@ func reopened(prior []UnreachedFinding, hits []sast.Finding, spans []sast.UnitSp
 		}
 	}
 	return out
+}
+
+// plannedSpans builds the source spans (entry and build-verified witness-path
+// methods) of every planned Recon unit, for the SAST and intake selectors.
+func plannedSpans(ctx context.Context, s *state.Store, work string, coverage []state.CoverageUnit) ([]sast.UnitSpan, error) {
+	ix, err := sourceindex.Load(filepath.Join(work, "source-index.json"))
+	if err != nil {
+		return nil, err
+	}
+	spans := []sast.UnitSpan{}
+	for _, u := range coverage {
+		if u.Status != "planned" {
+			continue
+		}
+		var unit recon.UnitPayload
+		if err := decode(ctx, s, u.PayloadSHA, &unit); err != nil {
+			return nil, err
+		}
+		spans = append(spans, unitSpan(u.ID, unit.Entry, ix))
+	}
+	return spans, nil
 }

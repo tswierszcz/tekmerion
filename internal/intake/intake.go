@@ -262,24 +262,31 @@ type CVEPackage struct {
 	VersionConflicts []string            `json:"version_conflicts,omitempty"`
 	FixCommit        string              `json:"fix_commit,omitempty"`
 	PatchSHA256      string              `json:"patch_sha256,omitempty"`
-	ReproducerSHA256 string              `json:"reproducer_sha256,omitempty"`
-	Notes            string              `json:"notes,omitempty"`
-	Gaps             []string            `json:"gaps"`
+	// patch keeps the supplied patch bytes so Save can store them beside the
+	// package; PatchSHA256 binds them.
+	patch            []byte
+	ReproducerSHA256 string   `json:"reproducer_sha256,omitempty"`
+	Notes            string   `json:"notes,omitempty"`
+	Gaps             []string `json:"gaps"`
 }
 
 // Prepared is the normalized output of intake preparation, ready to anchor
 // confirmation, variant hunting, and discovery runs under separate budgets.
 type Prepared struct {
-	Schema         string         `json:"schema_version"`
-	SpecSHA256     string         `json:"spec_sha256"`
-	Goal           string         `json:"goal"`
-	Property       string         `json:"property,omitempty"`
-	Binary         *BinaryRecord  `json:"binary,omitempty"`
-	Source         *SourceInput   `json:"source,omitempty"`
-	Correspondence Correspondence `json:"correspondence"`
-	CVEPackage     *CVEPackage    `json:"cve_package,omitempty"`
-	Budgets        StageBudgets   `json:"budgets"`
-	Gaps           []string       `json:"gaps"`
+	Schema     string        `json:"schema_version"`
+	SpecSHA256 string        `json:"spec_sha256"`
+	Goal       string        `json:"goal"`
+	Property   string        `json:"property,omitempty"`
+	Binary     *BinaryRecord `json:"binary,omitempty"`
+	Source     *SourceInput  `json:"source,omitempty"`
+	// PreparedManifestSHA256 identifies the verified TM1 build named by
+	// source.prepared_work; Recon/Hunt states record the same hash, so a
+	// stage can check it runs on the build intake inspected.
+	PreparedManifestSHA256 string         `json:"prepared_manifest_sha256,omitempty"`
+	Correspondence         Correspondence `json:"correspondence"`
+	CVEPackage             *CVEPackage    `json:"cve_package,omitempty"`
+	Budgets                StageBudgets   `json:"budgets"`
+	Gaps                   []string       `json:"gaps"`
 }
 
 // Prepare loads an intake manifest file, inspects any supplied binary JAR,
@@ -337,6 +344,14 @@ func PrepareSpec(spec Spec, specRaw []byte, baseDir string, now time.Time) (*Pre
 				return nil, fmt.Errorf("supplied binary SHA-256 %s does not match expected_sha256 %s", rec.SHA256, want)
 			}
 		}
+	}
+
+	if src := spec.Target.Source; src != nil && src.PreparedWork != "" {
+		v, err := prepare.Verify(resolvePath(src.PreparedWork))
+		if err != nil {
+			return nil, fmt.Errorf("prepared_work %s: %w", src.PreparedWork, err)
+		}
+		p.PreparedManifestSHA256 = sha256Prefixed(v.RawManifest)
 	}
 
 	corr, corrGaps, err := evaluateCorrespondence(p.Binary, spec.Target.Source, resolvePath)
@@ -404,12 +419,53 @@ func Save(outDir string, p *Prepared) error {
 		if err := os.WriteFile(filepath.Join(outDir, "cve-package.json"), append(b, '\n'), 0o644); err != nil {
 			return err
 		}
+		if p.CVEPackage.patch != nil {
+			if err := os.WriteFile(filepath.Join(outDir, PatchFileName), p.CVEPackage.patch, 0o644); err != nil {
+				return err
+			}
+		}
 	}
 	b, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(outDir, "intake-prepared.json"), append(b, '\n'), 0o644)
+}
+
+// PatchFileName is the copy of the supplied patch Save writes beside the package.
+const PatchFileName = "fix.patch"
+
+// Load reads a saved intake (intake-prepared.json and, when the package names
+// a patch, fix.patch checked against its recorded hash) for a later stage.
+func Load(dir string) (*Prepared, []byte, error) {
+	raw, err := readBounded(filepath.Join(dir, "intake-prepared.json"), 64<<20)
+	if err != nil {
+		return nil, nil, err
+	}
+	var p Prepared
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, nil, fmt.Errorf("intake-prepared.json: %w", err)
+	}
+	if p.Schema != PreparedSchema {
+		return nil, nil, fmt.Errorf("intake-prepared.json schema_version %q, want %q", p.Schema, PreparedSchema)
+	}
+	for name, b := range map[string]*state.BudgetConfig{"confirmation": p.Budgets.Confirmation, "variant_hunting": p.Budgets.VariantHunting, "discovery": p.Budgets.Discovery} {
+		if b != nil {
+			if err := b.Validate(); err != nil {
+				return nil, nil, fmt.Errorf("intake budgets.%s: %w", name, err)
+			}
+		}
+	}
+	var patch []byte
+	if p.CVEPackage != nil && p.CVEPackage.PatchSHA256 != "" {
+		if patch, err = readBounded(filepath.Join(dir, PatchFileName), maxLocalArtifactBytes); err != nil {
+			return nil, nil, err
+		}
+		if sha256Prefixed(patch) != p.CVEPackage.PatchSHA256 {
+			return nil, nil, fmt.Errorf("%s does not match the package patch_sha256", PatchFileName)
+		}
+	}
+	return &p, patch, nil
 }
 
 func inspectJAR(path, coordinates string) (*BinaryRecord, error) {
@@ -645,6 +701,7 @@ func buildCVEPackage(in *CVEInput, bin *BinaryRecord, coords string, resolve fun
 			pkg.Gaps = append(pkg.Gaps, fmt.Sprintf("supplied patch_file %q unavailable: %v", in.PatchFile, err))
 		} else {
 			pkg.PatchSHA256 = sha256Prefixed(b)
+			pkg.patch = b
 		}
 	}
 	if in.Reproducer != "" {

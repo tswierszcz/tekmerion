@@ -20,7 +20,6 @@ import (
 	"github.com/tswierszcz/tekmerion/internal/prepare"
 	"github.com/tswierszcz/tekmerion/internal/pricing"
 	"github.com/tswierszcz/tekmerion/internal/recon"
-	"github.com/tswierszcz/tekmerion/internal/sast"
 	"github.com/tswierszcz/tekmerion/internal/sourceindex"
 	"github.com/tswierszcz/tekmerion/internal/state"
 )
@@ -31,20 +30,21 @@ type Job struct {
 	ContextSHA string `json:"context_sha256"`
 }
 type Manifest struct {
-	Schema        string          `json:"schema_version"`
-	Mode          string          `json:"mode"`
-	Property      string          `json:"property"`
-	ParentSHA     string          `json:"parent_snapshot_sha256"`
-	ParentRunID   string          `json:"parent_run_id"`
-	PreparedSHA   string          `json:"prepared_manifest_sha256"`
-	PromptSHA     string          `json:"prompt_sha256"`
-	Work          string          `json:"prepared_work"`
-	Binary        string          `json:"ariadne_binary"`
-	SeedsSHA      string          `json:"coverage_seeds_sha256"`
-	Jobs          []Job           `json:"jobs"`
-	DeferredUnits []string        `json:"deferred_unit_ids"`
-	SelectedUnits []string        `json:"selected_unit_ids,omitempty"`
-	SAST          *SASTProvenance `json:"sast,omitempty"`
+	Schema        string            `json:"schema_version"`
+	Mode          string            `json:"mode"`
+	Property      string            `json:"property"`
+	ParentSHA     string            `json:"parent_snapshot_sha256"`
+	ParentRunID   string            `json:"parent_run_id"`
+	PreparedSHA   string            `json:"prepared_manifest_sha256"`
+	PromptSHA     string            `json:"prompt_sha256"`
+	Work          string            `json:"prepared_work"`
+	Binary        string            `json:"ariadne_binary"`
+	SeedsSHA      string            `json:"coverage_seeds_sha256"`
+	Jobs          []Job             `json:"jobs"`
+	DeferredUnits []string          `json:"deferred_unit_ids"`
+	SelectedUnits []string          `json:"selected_unit_ids,omitempty"`
+	SAST          *SASTProvenance   `json:"sast,omitempty"`
+	Intake        *IntakeProvenance `json:"intake,omitempty"`
 }
 type Config recon.Config
 
@@ -65,6 +65,7 @@ type Options struct {
 	Budget                     *state.BudgetConfig
 	SAST                       []byte     // optional SARIF 2.1.0; selects planned units whose source a mapped sink hits
 	Prior                      *PriorSAST // optional earlier -sast Hunt run; its dormant sinks reached now are reported as reopened
+	Intake                     *Intake    // optional CVE intake; its corrective patch selects the units (confirmation stage)
 }
 
 func put(ctx context.Context, s *state.Store, v any) (string, error) {
@@ -205,6 +206,12 @@ func Start(ctx context.Context, o Options) error {
 			return err
 		}
 	}
+	if o.Intake != nil && (o.SAST != nil || len(o.Units) > 0 || o.Prior != nil) {
+		return fmt.Errorf("-intake selects units itself; it excludes -sast, -semgrep-rules, -unit and -reopen")
+	}
+	if o.Intake != nil && o.Intake.PreparedSHA != "" && o.Intake.PreparedSHA != rm.PreparedSHA {
+		return fmt.Errorf("intake inspected prepared build %s, but this Recon run is on %s", o.Intake.PreparedSHA, rm.PreparedSHA)
+	}
 	s, err := state.Create(ctx, o.State)
 	if err != nil {
 		return err
@@ -235,41 +242,43 @@ func Start(ctx context.Context, o Options) error {
 	if o.Prior != nil && o.SAST == nil {
 		return fmt.Errorf("-reopen requires -sast")
 	}
-	if o.SAST != nil {
+	var intakeProv *IntakeProvenance
+	if o.SAST != nil || o.Intake != nil {
 		if len(o.Units) > 0 {
 			return fmt.Errorf("-sast and -unit are mutually exclusive")
 		}
-		ix, err := sourceindex.Load(filepath.Join(o.Work, "source-index.json"))
+		spans, err := plannedSpans(ctx, s, o.Work, snap.Coverage)
 		if err != nil {
 			return err
 		}
-		spans := []sast.UnitSpan{}
-		for _, u := range snap.Coverage {
-			if u.Status != "planned" {
-				continue
-			}
-			var unit recon.UnitPayload
-			if err := decode(ctx, s, u.PayloadSHA, &unit); err != nil {
+		if o.Intake != nil {
+			if _, err := s.Put(ctx, o.Intake.Patch, "text/x-diff"); err != nil {
 				return err
 			}
-			spans = append(spans, unitSpan(u.ID, unit.Entry, ix))
+			units, prov, err := selectIntake(o.Intake, property, spans)
+			if err != nil {
+				return err
+			}
+			o.Units = units
+			intakeProv = &prov
+		} else {
+			sarifSHA := hash(o.SAST)
+			if _, err := s.Put(ctx, o.SAST, "application/sarif+json"); err != nil {
+				return err
+			}
+			units, prov, err := selectSAST(o.SAST, sarifSHA, property, spans, o.Prior)
+			if err != nil {
+				return err
+			}
+			o.Units = units
+			sastProv = &prov
 		}
-		sarifSHA := hash(o.SAST)
-		if _, err := s.Put(ctx, o.SAST, "application/sarif+json"); err != nil {
-			return err
-		}
-		units, prov, err := selectSAST(o.SAST, sarifSHA, property, spans, o.Prior)
-		if err != nil {
-			return err
-		}
-		o.Units = units
-		sastProv = &prov
 	}
 	// restrict is true when a filter (-unit or -sast) is active, so an active
 	// but empty selection defers every unit instead of taking the first wave.
-	restrict := len(o.Units) > 0 || o.SAST != nil
+	restrict := len(o.Units) > 0 || o.SAST != nil || o.Intake != nil
 
-	m := Manifest{Schema: RunSchema, Mode: "hunt-offline", ParentSHA: parentSHA, ParentRunID: snap.Run.ID, PreparedSHA: rm.PreparedSHA, PromptSHA: hash([]byte(promptFor(property))), Property: property.ID, Work: o.Work, Binary: o.Binary, SeedsSHA: seedsSHA, Jobs: []Job{}, DeferredUnits: []string{}, SAST: sastProv}
+	m := Manifest{Schema: RunSchema, Mode: "hunt-offline", ParentSHA: parentSHA, ParentRunID: snap.Run.ID, PreparedSHA: rm.PreparedSHA, PromptSHA: hash([]byte(promptFor(property))), Property: property.ID, Work: o.Work, Binary: o.Binary, SeedsSHA: seedsSHA, Jobs: []Job{}, DeferredUnits: []string{}, SAST: sastProv, Intake: intakeProv}
 	if o.Replay != nil {
 		m.Mode = "hunt-replay"
 	}
