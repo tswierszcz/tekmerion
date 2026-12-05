@@ -129,6 +129,10 @@ func SelectUnits(findings []Finding, units []UnitSpan) Selection {
 	return sel
 }
 
+// SamePath reports whether two source paths name the same file under the
+// prefix-tolerant rule the selector uses (see samePath).
+func SamePath(a, b string) bool { return samePath(a, b) }
+
 // samePath matches a SARIF uri against a Recon source path. They often differ
 // only by a leading directory prefix (a repository-relative uri versus a
 // prepared-tree-relative path), so equality or a path-component suffix match on

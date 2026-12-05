@@ -38,7 +38,13 @@ type graphDatasetRecord struct {
 	To            string `json:"to"`
 	DeclaredClass string `json:"declared_class"`
 	DeclaredName  string `json:"declared_name"`
-	Site          *struct {
+	NodeID        string `json:"node_id"`
+	Method        *struct {
+		Class      string `json:"class"`
+		Name       string `json:"name"`
+		Descriptor string `json:"descriptor"`
+	} `json:"method"`
+	Site *struct {
 		CallerNodeID string `json:"caller_node_id"`
 	} `json:"site"`
 }

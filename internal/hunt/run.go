@@ -247,7 +247,7 @@ func Start(ctx context.Context, o Options) error {
 		if len(o.Units) > 0 {
 			return fmt.Errorf("-sast and -unit are mutually exclusive")
 		}
-		spans, err := plannedSpans(ctx, s, o.Work, snap.Coverage)
+		spans, classes, ix, err := plannedUnits(ctx, s, o.Work, snap.Coverage)
 		if err != nil {
 			return err
 		}
@@ -255,7 +255,11 @@ func Start(ctx context.Context, o Options) error {
 			if _, err := s.Put(ctx, o.Intake.Patch, "text/x-diff"); err != nil {
 				return err
 			}
-			units, prov, err := selectIntake(o.Intake, property, spans)
+			bundle, analysisID := filepath.Join(o.Work, "bundle"), rc.AnalysisID
+			g := &intakeGraph{Index: ix, Classes: classes, Callers: func() (map[ariadne.GraphMethod][]ariadne.GraphMethod, error) {
+				return ariadne.MethodCallers(bundle, analysisID)
+			}}
+			units, prov, err := selectIntake(o.Intake, property, spans, g)
 			if err != nil {
 				return err
 			}
