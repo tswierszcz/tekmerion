@@ -106,7 +106,11 @@ func TestClassificationFieldsOutOfCanonicalUnit(t *testing.T) {
 
 func TestNegativeSpacePresentAndValidated(t *testing.T) {
 	// Every shipped property documents its A06 negative-space angle.
-	for _, id := range []string{"file-confinement", "command-execution", "file-read-confinement", "xml-external-entity", "unsafe-deserialization"} {
+	for _, id := range []string{
+		"file-confinement", "command-execution",
+		"file-read-confinement", "xml-external-entity", "unsafe-deserialization",
+		"expression-injection", "outbound-request", "resource-exhaustion",
+	} {
 		p, err := selectProperty(id)
 		if err != nil {
 			t.Fatal(err)
@@ -127,6 +131,9 @@ func TestWave1PropertiesCatalogued(t *testing.T) {
 		"file-read-confinement":  {"file-read-confinement-1", "A01", "canary-disclosure"},
 		"xml-external-entity":    {"xml-external-entity-1", "A05", "canary-disclosure"},
 		"unsafe-deserialization": {"unsafe-deserialization-1", "A08", "evaluation-sentinel"},
+		"expression-injection":   {"expression-injection-1", "A05", "evaluation-sentinel"},
+		"outbound-request":       {"outbound-request-1", "A01", "loopback-listener"},
+		"resource-exhaustion":    {"resource-exhaustion-1", "A10", "bounded-measurement"},
 	}
 	for id, w := range want {
 		p, err := selectProperty(id)

@@ -64,6 +64,10 @@ type Spec struct {
 	Dir    string
 	Tmp    string
 	Limits Limits
+	// Prelude is an optional trusted host-generated shell snippet executed
+	// inside the sandbox after adjusting oom_score_adj instead of the default
+	// `exec "$@"`. It receives Argv as "$@" and must preserve its exit code.
+	Prelude string
 }
 
 // Result is what the host observed after the whole worker had terminated.
@@ -75,6 +79,8 @@ type Result struct {
 	Signal          string   `json:"signal,omitempty"`
 	TimedOut        bool     `json:"timed_out"`
 	DurationMS      int64    `json:"duration_ms"`
+	CPUTimeMS       int64    `json:"cpu_time_ms,omitempty"`
+	PeakRSSBytes    int64    `json:"peak_rss_bytes,omitempty"`
 	Stdout          []byte   `json:"stdout"`
 	Stderr          []byte   `json:"stderr"`
 	StdoutTruncated bool     `json:"stdout_truncated"`
@@ -208,7 +214,11 @@ func command(s Spec, unit string) ([]string, error) {
 	}
 	// Raise the worker's OOM score so the kernel never picks the wrapper
 	// processes (bubblewrap) as the victim inside the memory-limited scope.
-	w = append(w, "--remount-ro", "/dev", "--remount-ro", "/", "--chdir", s.Dir, "--", "/bin/sh", "-c", oomPrelude, "worker")
+	prelude := oomPrelude
+	if s.Prelude != "" {
+		prelude = "echo 500 > /proc/self/oom_score_adj && " + s.Prelude
+	}
+	w = append(w, "--remount-ro", "/dev", "--remount-ro", "/", "--chdir", s.Dir, "--", "/bin/sh", "-c", prelude, "worker")
 	return append(w, s.Argv...), nil
 }
 
@@ -291,6 +301,14 @@ func run(ctx context.Context, s Spec, unit string, during func(unit string)) (*R
 	}
 	stop(unit)
 	r.DurationMS = time.Since(start).Milliseconds()
+	if cmd.ProcessState != nil {
+		if ru, ok := cmd.ProcessState.SysUsage().(*syscall.Rusage); ok && ru != nil {
+			r.CPUTimeMS = (ru.Utime.Sec+ru.Stime.Sec)*1000 + (ru.Utime.Usec+ru.Stime.Usec)/1000
+			if ru.Maxrss > 0 {
+				r.PeakRSSBytes = ru.Maxrss * 1024
+			}
+		}
+	}
 	r.Stdout, r.Stderr = stdout.buf.Bytes(), stderr.buf.Bytes()
 	r.StdoutTruncated, r.StderrTruncated = stdout.truncated, stderr.truncated
 	var ee *exec.ExitError

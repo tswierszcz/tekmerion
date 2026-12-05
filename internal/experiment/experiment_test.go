@@ -96,12 +96,12 @@ func TestFilesystemEscapeOracle(t *testing.T) {
 		t.Fatalf("truncated listing must not evaluate, got %+v", trunc)
 	}
 
-	for _, ok := range []string{"filesystem-escape", "canary-disclosure", "evaluation-sentinel"} {
+	for _, ok := range []string{"filesystem-escape", "canary-disclosure", "loopback-listener", "evaluation-sentinel", "bounded-measurement"} {
 		if _, err := selectOracle(ok); err != nil {
 			t.Errorf("%s not selectable: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "loopback-listener", "nope"} {
+	for _, bad := range []string{"", "structural-parse", "nope"} {
 		if _, err := selectOracle(bad); err == nil {
 			t.Errorf("selectOracle(%q) accepted an unimplemented oracle", bad)
 		}
@@ -281,7 +281,7 @@ func TestClassifyAndAssess(t *testing.T) {
 	}
 	run := func(cases ...CaseSummary) Assessment {
 		a := Assessment{Cases: cases}
-		assess(&a)
+		assess(&a, Spec{Property: "file-confinement-1"})
 		return a
 	}
 	n := func(outcome string) CaseSummary { return CaseSummary{CaseID: "n", Role: "normal", Outcome: outcome} }

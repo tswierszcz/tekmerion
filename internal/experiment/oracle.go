@@ -35,19 +35,23 @@ type OracleInput struct {
 	Output          []byte
 	OutputTruncated bool
 	Files           map[string][]byte
+	Connections     []LoopbackConnection
 	Secrets         []string
 }
 
 // OraclePlan is an oracle's per-case contribution to the worker: extra
 // read-only mounts, extra read-only classpath entries, extra harness arguments
-// appended after the case arguments, and the secrets it planted (handed back
-// to Evaluate as OracleInput.Secrets). The filesystem-escape oracle contributes
-// nothing, so its runs are unchanged.
+// appended after the case arguments, an optional sandbox prelude/log path for
+// loopback listeners, and the secrets it planted (handed back to Evaluate as
+// OracleInput.Secrets). The filesystem-escape oracle contributes nothing, so
+// its runs are unchanged.
 type OraclePlan struct {
-	Mounts    []sandbox.Mount
-	Classpath []string
-	Args      []string
-	Secrets   []string
+	Mounts      []sandbox.Mount
+	Classpath   []string
+	Args        []string
+	Secrets     []string
+	Prelude     string
+	LoopbackLog string
 }
 
 // Verdict is an oracle's decision about one case: whether the security
@@ -75,18 +79,22 @@ type Oracle interface {
 	Evaluate(obs OracleInput) Verdict
 }
 
-// selectOracle maps an oracle name to its implementation. OW-1 ships the
-// filesystem-escape (O1), canary-disclosure (O2) and evaluation-sentinel (O4)
-// oracles; the remaining names are reserved by the catalogue and resolve in
-// their own increments, so a spec that pins one of them is rejected here.
+// selectOracle maps an oracle name to its implementation. Ships O1
+// (filesystem-escape), O2 (canary-disclosure), O3 (loopback-listener), O4
+// (evaluation-sentinel), and O7 (bounded-measurement); Wave 3/4 oracles remain
+// reserved by the catalogue and resolve in their own increments.
 func selectOracle(name string) (Oracle, error) {
 	switch name {
 	case "filesystem-escape":
 		return filesystemEscapeOracle{}, nil
 	case "canary-disclosure":
 		return canaryDisclosureOracle{}, nil
+	case "loopback-listener":
+		return loopbackListenerOracle{}, nil
 	case "evaluation-sentinel":
 		return evaluationSentinelOracle{}, nil
+	case "bounded-measurement":
+		return boundedMeasurementOracle{}, nil
 	case "":
 		return nil, fmt.Errorf("no oracle named")
 	default:

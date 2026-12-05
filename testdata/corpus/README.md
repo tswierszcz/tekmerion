@@ -50,13 +50,15 @@ go run ./cmd/tekmerion corpus-metrics -format json
 
 ## Status
 
-20 labelled entries spanning all five catalogued properties (`file-confinement-1`,
+23 labelled entries spanning all eight catalogued properties (`file-confinement-1`,
 `command-execution-1`, `file-read-confinement-1`, `xml-external-entity-1`,
-`unsafe-deserialization-1`): 7 confirmed pre-fix true positives, 11 false
-positives (post-fix controls, checked-in negative controls, and reviewed pilot
-FPs across `missing_sanitizer`, `intended_api`, and `no_security_effect`), and 2
-`unknown` entries. Offline advisory-pair harvesting from a local clone of
-`github/advisory-database` is available via `tekmerion corpus-harvest -advisories DIR`.
+`unsafe-deserialization-1`, `expression-injection-1`, `outbound-request-1`,
+`resource-exhaustion-1`): 7 confirmed pre-fix true positives, 14 false
+positives (post-fix controls, checked-in Wave 1 & Wave 2 negative controls, and
+reviewed pilot FPs across `missing_sanitizer`, `intended_api`, and
+`no_security_effect`), and 2 `unknown` entries. Offline advisory-pair harvesting
+from a local clone of `github/advisory-database` is available via
+`tekmerion corpus-harvest -advisories DIR`.
 
 ## Adding an entry
 

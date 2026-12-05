@@ -60,6 +60,11 @@ type Entry struct {
 	EffectPathNodes int `json:"effect_path_nodes,omitempty"`
 	// SourcePathNodes is the same for a declared lower-trust source call.
 	SourcePathNodes int `json:"source_path_nodes,omitempty"`
+	// SanitizerCut (OW-3) is true when every static path from this entry's
+	// effect-reaching roots to catalogued effect calls passes through a node
+	// declaring a catalogued sanitizer call. It is a ranking signal only, never
+	// a proof of safety.
+	SanitizerCut bool `json:"sanitizer_cut,omitempty"`
 	// Witness holds the Ariadne call paths behind the selection, resolved to
 	// methods. Only units carry it (the Recon model context does not); Hunt
 	// uses it to admit the cross-class methods on those paths.

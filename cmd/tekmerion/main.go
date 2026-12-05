@@ -46,6 +46,8 @@ func main() {
 		err = cmdEstimate(ctx, os.Args[2:])
 	case "prepare":
 		err = cmdPrepare(ctx, os.Args[2:])
+	case "intake":
+		err = cmdIntake(os.Args[2:])
 	case "locate":
 		err = cmdLocate(os.Args[2:])
 	case "corpus-metrics":
@@ -71,19 +73,20 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
   tekmerion export -hunt HUNT_STATE [-run EXPERIMENT_OR_VALIDATION_STATE ...] -provenance control|real -out NEW_DIR [-generated-at RFC3339]
   tekmerion export -verify DIR
-  tekmerion validate -experiment EXPERIMENT_STATE (-print-context | -state NEW_DIR (-offline | -replay FILE | -model FILE -prices FILE -budget FILE))
+  tekmerion validate -experiment EXPERIMENT_STATE (-print-context | -state NEW_DIR (-offline | -replay FILE | -model FILE -prices FILE -budget FILE) [-second-replay FILE | -second-model FILE] [-scorecard FILE -cheap-model FILE [-shadow-rate F]])
   tekmerion experiment -hunt HUNT_STATE -work DIR -spec FILE -candidate ID -state NEW_DIR
   tekmerion hunt -recon RECON_STATE -work DIR -ariadne BIN -state NEW_DIR [-sast SARIF | -semgrep-rules PATH | -unit ID ...] (-offline | -replay FILE | -model FILE -prices FILE -budget FILE)
   tekmerion recon -work DIR -ariadne BIN -state NEW_DIR (-offline | -replay FILE | -model FILE -prices FILE -budget FILE)
   tekmerion infer -request FILE -prices FILE -budget FILE -state NEW_DIR [-attempts N] [-timeout-seconds N]
   tekmerion estimate -plan FILE -prices FILE [-budget FILE] [-state DIR] [-at RFC3339]
   tekmerion prepare -project FILE -checkout DIR -work DIR [-ariadne BIN] [-allow-network] [-sources auto|always|never]
+  tekmerion intake  -spec FILE [-out DIR] [-format text|json]
   tekmerion locate  -work DIR CLASS NAME DESCRIPTOR
   tekmerion semgrep -rules PATH -target DIR [-bin PATH] [-out SARIF]
   tekmerion sweep   -id RULE_ID -property PROP -pattern REGEX -prefix FILE ... [-fix FILE ...] [-control FILE ...] -target DIR [-out SARIF]
   tekmerion corpus-metrics [-dir testdata/corpus] [-flagged FILE] [-format text|json]
   tekmerion corpus-harvest -advisories DIR [-property PROP] [-limit N] [-format text|json]
-  tekmerion scorecard -file PATH [-format text|json]
+  tekmerion scorecard -file PATH [-observe-model M -observe-class C -observe-correct true|false] [-format text|json]
   tekmerion audit   -fixture -state NEW_DIR [-contract DIR] [-budget FILE]
   tekmerion resume  -state DIR
   tekmerion status  -state DIR
