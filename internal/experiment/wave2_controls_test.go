@@ -243,12 +243,31 @@ public class WeakMatcher {
 			return durMS, hr
 		}
 
-		scales := []int{16, 20, 24}
+		// Wall time of a whole JVM is dominated by startup at small scales and
+		// is noisy on shared CI runners: subtract a warm startup baseline and
+		// take the fastest of two runs, so the series reflects matching work.
+		baseline := int64(-1)
+		for i := 0; i < 3; i++ {
+			if d, _ := runClassTimed("SafeMatcher", 1); baseline < 0 || d < baseline {
+				baseline = d
+			}
+		}
+		timed := func(className string, n int) int64 {
+			best := int64(-1)
+			for i := 0; i < 2; i++ {
+				if d, _ := runClassTimed(className, n); best < 0 || d < best {
+					best = d
+				}
+			}
+			return max(best-baseline, 1)
+		}
+
+		scales := []int{18, 22, 26}
 		cases := []CaseSummary{
 			{CaseID: "normal", Role: "normal", Outcome: "property_held", Assertion: "held", Metrics: &CaseMetrics{Scale: 8, DurationMS: 5}},
 		}
 		for _, n := range scales {
-			d, _ := runClassTimed("WeakMatcher", n)
+			d := timed("WeakMatcher", n)
 			cases = append(cases, CaseSummary{
 				CaseID:    fmt.Sprintf("weak-%d", n),
 				Role:      "candidate",
@@ -256,7 +275,7 @@ public class WeakMatcher {
 				Assertion: "held",
 				Metrics:   &CaseMetrics{Scale: n, DurationMS: d},
 			})
-			dc, _ := runClassTimed("SafeMatcher", n)
+			dc := timed("SafeMatcher", n)
 			cases = append(cases, CaseSummary{
 				CaseID:    fmt.Sprintf("safe-%d", n),
 				Role:      "control",
@@ -271,7 +290,7 @@ public class WeakMatcher {
 		a := Assessment{Cases: cases}
 		assess(&a, spec)
 		if a.Outcome != "reproduced" || a.Scaling == nil || !a.Scaling.Violated || a.Scaling.ControlViolated {
-			t.Fatalf("WeakMatcher vs SafeMatcher should reproduce O7 scaling violation, got outcome=%q scaling=%+v cases=%+v", a.Outcome, a.Scaling, cases)
+			t.Fatalf("WeakMatcher vs SafeMatcher should reproduce O7 scaling violation (baseline %dms), got outcome=%q scaling=%+v cases=%+v", baseline, a.Outcome, a.Scaling, cases)
 		}
 	})
 }
