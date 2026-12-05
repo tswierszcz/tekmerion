@@ -128,3 +128,46 @@ func TestMapRulesMatchesSemgrepNamespacedID(t *testing.T) {
 		t.Fatalf("unexpected unmapped: %v", m.UnmappedRules)
 	}
 }
+
+func TestMapRulesWave1Properties(t *testing.T) {
+	findings := []Finding{
+		{Tool: "codeql", RuleID: "java/path-traversal-read", Sink: Loc{Path: "a/R.java", Line: 10}},
+		{Tool: "codeql", RuleID: "java/xxe", Sink: Loc{Path: "a/X.java", Line: 20}},
+		{Tool: "codeql", RuleID: "java/unsafe-deserialization", Sink: Loc{Path: "a/D.java", Line: 30}},
+	}
+	m, err := MapRules(findings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prop := range []string{"file-read-confinement", "xml-external-entity", "unsafe-deserialization"} {
+		if len(m.ByProperty[prop]) != 1 {
+			t.Errorf("property %s got %d findings, want 1", prop, len(m.ByProperty[prop]))
+		}
+	}
+	if len(m.UnmappedRules) != 0 {
+		t.Errorf("unexpected unmapped rules: %v", m.UnmappedRules)
+	}
+}
+
+func TestMarshalSARIFRoundTrip(t *testing.T) {
+	in := []Finding{
+		{
+			Tool:    "tekmerion-checker",
+			RuleID:  "java/xxe",
+			Message: "variant lead",
+			Sink:    Loc{Path: "src/main/java/A.java", Line: 42},
+			Flow:    []Loc{{Path: "src/main/java/Entry.java", Line: 10}, {Path: "src/main/java/A.java", Line: 42}},
+		},
+	}
+	raw, err := MarshalSARIF("tekmerion-checker", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Tool != "tekmerion-checker" || got[0].RuleID != "java/xxe" || got[0].Sink != in[0].Sink || len(got[0].Flow) != 2 {
+		t.Fatalf("round-trip mismatch: %+v", got)
+	}
+}

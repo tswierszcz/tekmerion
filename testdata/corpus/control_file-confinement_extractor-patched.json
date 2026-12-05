@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "control_file-confinement_extractor-patched",
+  "target": "tekmerion/testdata/experiments/extractor",
+  "revision": "contain-entry.patch",
+  "property": "file-confinement-1",
+  "unit": "fx.research.Extractor#extract (with canonical containment patch)",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "provenance": "checked-in negative control (testdata/experiments/extractor/contain-entry.patch); stays held under O1 filesystem-escape",
+  "note": "Corrected Extractor canonicalizes both base and output file and refuses paths outside base."
+}

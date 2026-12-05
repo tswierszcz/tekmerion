@@ -1,0 +1,13 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_dom4j_2.1.1_parsetext-fixed",
+  "target": "github.com/dom4j/dom4j",
+  "revision": "version-2.1.1",
+  "property": "xml-external-entity-1",
+  "unit": "org.dom4j.DocumentHelper#parseText(Ljava/lang/String;)Lorg/dom4j/Document;",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "cve": "CVE-2020-10683",
+  "provenance": "corrected control in Wave 1 dom4j pilot (docs/pilots/export-wave1-owasp-metrics.md); stays held under O2 canary-disclosure",
+  "note": "2.1.1 patch disables load-external-dtd, external-general-entities and external-parameter-entities before parsing."
+}

@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "control_xml-external-entity_safexmlparser",
+  "target": "tekmerion/testdata/controls/xml-external-entity",
+  "revision": "control-1",
+  "property": "xml-external-entity-1",
+  "unit": "SafeXmlParser#parseText(Ljava/lang/String;)Ljava/lang/String;",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "provenance": "checked-in negative control (testdata/controls/xml-external-entity/SafeXmlParser.java); stays held under O2 canary-disclosure",
+  "note": "Disables DOCTYPE declarations and external general/parameter entities on DocumentBuilderFactory before parsing."
+}

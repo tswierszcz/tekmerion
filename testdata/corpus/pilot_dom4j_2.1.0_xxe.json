@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_dom4j_2.1.0_xxe",
+  "target": "github.com/dom4j/dom4j",
+  "revision": "version-2.1.0",
+  "property": "xml-external-entity-1",
+  "unit": "org.dom4j.DocumentHelper#parseText(Ljava/lang/String;)Lorg/dom4j/Document;",
+  "verdict": "true_positive",
+  "cve": "CVE-2020-10683",
+  "provenance": "confirmed Wave 1 pilot (held-out pre-fix 2.1.0; fixed in 2.1.1 #28); recon->hunt->experiment(O2)->validate reached confirmed",
+  "note": "DocumentHelper.parseText constructs a default SAXReader without disabling external entities or external DTD loading; reproduced with a generated static harness under O2 canary-disclosure."
+}

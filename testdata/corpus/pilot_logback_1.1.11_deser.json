@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_logback_1.1.11_deser",
+  "target": "github.com/qos-ch/logback",
+  "revision": "v_1.1.11",
+  "property": "unsafe-deserialization-1",
+  "unit": "ch.qos.logback.classic.net.SocketNode#run()V",
+  "verdict": "true_positive",
+  "cve": "CVE-2017-5929",
+  "provenance": "confirmed Wave 1 pilot (held-out pre-fix 1.1.11; fixed in 1.2.0 HardenedLoggingEventInputStream); recon->hunt->experiment(O4)->validate reached confirmed",
+  "note": "SocketNode.run calls ObjectInputStream.readObject without a class allow-list; reproduced via tekmerion.sentinel.EvaluationSentinel under O4 evaluation-sentinel and blocked by the 1.2.0 fix."
+}

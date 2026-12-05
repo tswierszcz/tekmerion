@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "control_unsafe-deserialization_safedeserializer",
+  "target": "tekmerion/testdata/controls/unsafe-deserialization",
+  "revision": "control-1",
+  "property": "unsafe-deserialization-1",
+  "unit": "SafeDeserializer#deserialize(Ljava/io/InputStream;)Ljava/lang/Object;",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "provenance": "checked-in negative control (testdata/controls/unsafe-deserialization/SafeDeserializer.java); stays held under O4 evaluation-sentinel",
+  "note": "Installs an ObjectInputFilter allowing only java.lang.String before ObjectInputStream.readObject."
+}

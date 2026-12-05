@@ -58,7 +58,7 @@ func New(config Config) (*Client, error) {
 		config.Timeout = 30 * time.Second
 	}
 	if config.Timeout < 0 || config.Timeout > llm.MaxTimeoutSeconds*time.Second {
-		return nil, fmt.Errorf("model timeout must be bounded to two minutes")
+		return nil, fmt.Errorf("model timeout must be bounded to %d seconds", llm.MaxTimeoutSeconds)
 	}
 	if config.MaxResponseBytes == 0 {
 		config.MaxResponseBytes = 1 << 20
@@ -94,7 +94,16 @@ func (c *Client) Complete(ctx context.Context, input llm.Request) (*llm.Result, 
 	} else if input.ReasoningEffort != "" {
 		body["reasoning"] = map[string]any{"effort": input.ReasoningEffort}
 	}
-	if input.JSONOutput {
+	if input.ResponseSchema != nil {
+		body["response_format"] = map[string]any{
+			"type": "json_schema",
+			"json_schema": map[string]any{
+				"name":   input.ResponseSchema.Name,
+				"strict": input.ResponseSchema.Strict,
+				"schema": input.ResponseSchema.Schema,
+			},
+		}
+	} else if input.JSONOutput {
 		body["response_format"] = map[string]string{"type": "json_object"}
 	}
 	payload, err := json.Marshal(body)

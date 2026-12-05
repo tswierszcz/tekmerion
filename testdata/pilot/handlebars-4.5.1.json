@@ -1,0 +1,80 @@
+{
+  "schema_version": "tekmerion-project-1",
+  "target": {
+    "repository": "https://github.com/jknack/handlebars.java",
+    "revision": "95a42d01466775d27d4de079efa46a05e8f0c065",
+    "coordinates": "com.github.jknack:handlebars:4.5.1",
+    "paths": [
+      "pom.xml",
+      "handlebars/pom.xml",
+      "handlebars/src/main/antlr4",
+      "handlebars/src/main/java",
+      "handlebars/src/main/resources"
+    ],
+    "source_roots": [
+      {
+        "path": "handlebars/src/main/java",
+        "artifact": "handlebars.jar"
+      }
+    ]
+  },
+  "build": {
+    "network": "allowed",
+    "steps": [
+      {
+        "name": "stage",
+        "argv": [
+          "sh",
+          "-c",
+          "mkdir -p \"$$1/deps\" \"$$2/build\" && cp -r pom.xml handlebars \"$$2/build/\" && chmod -R u+w \"$$2/build\" && sed -i '/maven.compiler.release/d' \"$$2/build/pom.xml\"",
+          "stage",
+          "${OUT}",
+          "${WORK}/tmp"
+        ]
+      },
+      {
+        "name": "mvn-build",
+        "argv": [
+          "mvn",
+          "-B",
+          "-q",
+          "-Dmaven.repo.local=${WORK}/home/m2",
+          "-f",
+          "${WORK}/tmp/build/handlebars/pom.xml",
+          "-DskipTests",
+          "-Dmaven.test.skip=true",
+          "-Dexec.skip=true",
+          "-Dspotless.check.skip=true",
+          "-Dmaven.javadoc.skip=true",
+          "package",
+          "dependency:copy-dependencies",
+          "-DincludeScope=runtime",
+          "-DoutputDirectory=${OUT}/deps"
+        ]
+      },
+      {
+        "name": "copy-jar",
+        "argv": [
+          "cp",
+          "${WORK}/tmp/build/handlebars/target/handlebars-4.5.1.jar",
+          "${OUT}/handlebars.jar"
+        ]
+      }
+    ],
+    "outputs": {
+      "app": "handlebars.jar",
+      "deps": "deps"
+    }
+  },
+  "scenario": {
+    "roots": "api",
+    "profile": "generic"
+  },
+  "property": "file-read-confinement",
+  "threat_model": {
+    "principal": "An application loads and renders templates from a configured template directory through Handlebars FileTemplateLoader.",
+    "lower_trust_input": "The template location name passed to FileTemplateLoader.sourceAt or Handlebars.compile comes from a lower-trust author than the calling application.",
+    "authority": "The calling application configures FileTemplateLoader with a base directory and intends template loading to read only files inside that directory.",
+    "expectation": "Resolving and reading a template name must remain confined to the configured base directory and must not disclose files outside it."
+  }
+}

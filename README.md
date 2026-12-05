@@ -23,9 +23,9 @@ The [Ariadne integration contract](docs/ARIADNE_CONTRACT.md) documents the proto
 
 The [Recon → Hunt → Validate implementation plan](docs/RESEARCH_HARNESS_IMPLEMENTATION_PLAN.md) defines the next increments, adapting selected Cloudflare security-audit practices to Tekmerion and Ariadne.
 
-The [OWASP coverage plan](docs/OWASP_COVERAGE_PLAN.md) maps OWASP Top 10 classes to JVM property families, defines the pluggable experiment oracles each one needs, and adopts selected practices (SAST unit selection, a sanitizer cut, a labelled corpus, prompt-injection hardening) from the MIT-licensed RAPTOR project. It is plan only.
+The [OWASP coverage plan](docs/OWASP_COVERAGE_PLAN.md) maps OWASP Top 10:2025 classes to JVM property families, defines pluggable experiment oracles, and adopts selected practices (SAST unit selection, a labelled corpus, prompt-injection hardening, dual-control checker sweeps, mechanical disqualifiers, negative-space Recon) from the MIT-licensed RAPTOR project. Wave 1 coverage is implemented and confirmed end-to-end on real JVM pilots ([Wave 1 pilot metrics](docs/pilots/export-wave1-owasp-metrics.md)).
 
-The bounded model gateway uses [OpenRouter](https://openrouter.ai), with explicit models/providers for Recon, Hunt and Validate. Offline cost estimates, durable reservations and spending reconciliation are implemented. Prepared-source Recon, bounded Hunt and static triage are implemented below. Checked-in runtime experiments are implemented below. Independent validation and the final report export are implemented below. Generated harnesses, the real-library pilot, catalogue refresh and bounded calibration remain planned.
+The bounded model gateway uses [OpenRouter](https://openrouter.ai), with explicit models/providers for Recon, Hunt and Validate and optional provider-side `json_schema` (`use_json_schema`). Offline cost estimates, durable reservations and spending reconciliation are implemented. Prepared-source Recon (`recon-4` with negative-space leads and `-callees`), bounded Hunt (`hunt-14`, SARIF `-sast` / `-semgrep-rules`, `-reopen`), checked-in and generated harnesses (`harness_template` / `harness_from: "candidate"`), pluggable host-evaluated oracles (O1 `filesystem-escape`, O2 `canary-disclosure`, O4 `evaluation-sentinel`), independent validation (`validate-7`, `tekmerion-decision-rules-5`), verified exports, `semgrep`/`sweep`, `corpus-metrics`/`corpus-harvest` and `scorecard` are implemented. Wave 2 oracles (O3 loopback listener, O7 bounded measurement), Ariadne sanitizer cuts (`OW-3`), CVE/JAR intake (`confirm_cve`) and live scorecard routing remain planned.
 
 Planned research inputs include a supplied JVM binary, pinned source and an optional CVE evidence package. Runs can confirm a known issue and search for distinct variants under separate budgets. Final exports are Markdown/JSON reports with linked evidence and reproducers; the [harness plan](docs/RESEARCH_HARNESS_IMPLEMENTATION_PLAN.md) defines the input and report contracts.
 
@@ -116,7 +116,7 @@ go run ./cmd/tekmerion report -state /tmp/tekmerion-model-run
 
 The state directory must be new. Each task declares a role/model/provider and prompt revision; independent tasks can use different models. A caller-supplied input token ceiling must cover the complete prompt and framing. Output is capped on the HTTP request; reported per-dimension usage above the declared caps halts further admission. Optional `expected_returned_model` / `expected_returned_provider` fields record known endpoint naming aliases; they do not enable route fallbacks. Returned identities otherwise have to match the configured route. Optional `reasoning_max_tokens` (below `max_output_tokens`, since reasoning counts toward the output cap) or `reasoning_effort` (`minimal`/`low`/`medium`/`high`), in a request or in a Recon/Hunt/Validate model config, is sent as OpenRouter's `reasoning` object; with `require_parameters` the route must support it. Unset limits are left out of the recorded request.
 
-The adapter uses bounded non-streaming Chat Completions, an exact provider `only` list, disabled fallbacks and required parameter support. JSON mode is checked locally as a single object. The gateway additionally accepts a versioned stage-specific validator; Recon and Hunt supply strict schemas and citation validators; independent Validate remains planned. Request/response fields were checked against the [Chat Completions API](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion) and [provider-routing documentation](https://openrouter.ai/docs/guides/routing/provider-selection).
+The adapter uses bounded non-streaming Chat Completions, an exact provider `only` list, disabled fallbacks and required parameter support. JSON mode is checked locally as a single object; when a model config sets `"use_json_schema": true`, Recon, Hunt and Validate also send provider-side `response_format: {"type": "json_schema", ...}` schemas while keeping strict local validators authoritative. Untrusted source/context blocks are wrapped in per-call random-nonce prompt envelopes (`internal/llm/envelope`). Request/response fields were checked against the [Chat Completions API](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion) and [provider-routing documentation](https://openrouter.ai/docs/guides/routing/provider-selection).
 
 HTTP errors, HTTP-200 error envelopes, missing choices, truncated output, malformed/duplicate JSON and changed routes receive separate recorded outcomes. Raw response/usage evidence retains token details and upstream cost breakdowns, while normalized totals count each token/charge once. A reported cost of zero is known; missing cost or generation identity stays reserved. Usage handling follows the [OpenRouter accounting fields](https://openrouter.ai/docs/cookbook/administration/usage-accounting); the adapter is verified with synthetic HTTP responses, not a paid production call.
 
@@ -234,7 +234,27 @@ go run ./cmd/tekmerion export -hunt /tmp/tekmerion-hunt-model -run /tmp/tekmerio
 go run ./cmd/tekmerion export -verify /tmp/tekmerion-export
 ```
 
-The output has `report.json` (`tekmerion-report-1`), `report.md` rendered from the same data, and `evidence/` with every referenced artifact under its SHA-256, `index.json`, one `finding.json` per candidate and a reproducer per experiment (spec, harness, correction patch and a README with commands and recorded outcomes). Each candidate appears once, with its label, the reasons and rules behind it, prerequisites with verifier statuses, API occurrences with static axes, reproductions, reviews and unresolved facts. Candidates without a decision are `needs_validation` with the missing step named. The report also lists coverage, per-run spend and gaps.
+The output has `report.json` (`tekmerion-report-1`), `report.md` rendered from the same data, and `evidence/` with every referenced artifact under its SHA-256, `index.json`, one `finding.json` per candidate and a reproducer per experiment (spec, harness, correction patch and a README with commands and recorded outcomes). Each candidate appears once, with its label, the reasons and rules behind it (`tekmerion-decision-rules-5`, including negation-aware mechanical disqualifiers and cross-axis contradiction checks), prerequisites with verifier statuses, API occurrences with static axes, reproductions, reviews and unresolved facts. Candidates without a decision are `needs_validation` with the missing step named. The report also lists coverage (including `dormant` SAST sinks and `dark` unobservable properties), negative-space leads, per-run spend and gaps.
 
 Runs must derive from the given Hunt run. An experiment archived inside a validation run is used when its directory is not supplied, and is not counted twice. `-provenance control|real` is required. `-generated-at` makes the output reproducible (the default is the latest included run's start). The export is written to a temporary sibling, verified and renamed: artifact and file hashes, `report.md` matching `report.json`, and every link and evidence path. `-verify` repeats those checks later. Novelty stays undetermined and no severity or CVE is implied.
+
+## OWASP Wave 1 coverage, SAST and corpus tools
+
+`internal/recon/catalogue.json` (`tekmerion-property-catalogue-3`, revision `properties-3`) covers five observable JVM property families, each confirmed end-to-end on real held-out libraries with official fix patches as controls:
+
+- `file-confinement` (A01, CWE-22/23/59, O1 `filesystem-escape`) — `zt-zip 1.12`, `plexus-archiver 3.5`
+- `command-execution` (A05, CWE-78/88, O1 `filesystem-escape`) — `plexus-utils 3.0.15`
+- `file-read-confinement` (A01, CWE-22/73, O2 `canary-disclosure`) — `handlebars.java 4.5.1` (CVE-2026-55760)
+- `xml-external-entity` (A05, CWE-611/776, O2 `canary-disclosure`) — `dom4j 2.1.0` (CVE-2020-10683)
+- `unsafe-deserialization` (A08, CWE-502, O4 `evaluation-sentinel`) — `logback 1.1.11` (CVE-2017-5929)
+
+Additional CLI utilities:
+
+```sh
+go run ./cmd/tekmerion semgrep -rules engine/semgrep/rules -target DIR -out leads.sarif
+go run ./cmd/tekmerion sweep -id java/xxe -property xml-external-entity -pattern 'new SAXReader\(' -prefix Pre.java -fix Fix.java -target DIR -out leads.sarif
+go run ./cmd/tekmerion corpus-metrics -dir testdata/corpus
+go run ./cmd/tekmerion corpus-harvest -advisories /path/to/advisory-database
+go run ./cmd/tekmerion scorecard -file scorecard.json
+```
 

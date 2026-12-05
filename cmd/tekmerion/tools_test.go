@@ -1,0 +1,126 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/tswierszcz/tekmerion/internal/sast"
+	"github.com/tswierszcz/tekmerion/internal/state"
+)
+
+func TestCmdSweepDualControlAndSARIF(t *testing.T) {
+	dir := t.TempDir()
+	pre := filepath.Join(dir, "PreFix.java")
+	fix := filepath.Join(dir, "Fixed.java")
+	ctrl := filepath.Join(dir, "Control.java")
+	tree := filepath.Join(dir, "src", "pkg")
+	if err := os.MkdirAll(tree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(pre, []byte("class A { void f() { new SAXReader(); } }\n"), 0o644)
+	os.WriteFile(fix, []byte("class A { void f() { SAXReader.createDefault(); } }\n"), 0o644)
+	os.WriteFile(ctrl, []byte("class C { void f() { SAXReader.createDefault(); } }\n"), 0o644)
+	os.WriteFile(filepath.Join(tree, "Variant.java"), []byte("package pkg;\nclass Variant {\n  void parse() { new SAXReader(); }\n}\n"), 0o644)
+
+	outSARIF := filepath.Join(dir, "leads.sarif")
+	err := cmdSweep([]string{
+		"-id", "java/xxe",
+		"-property", "xml-external-entity",
+		"-pattern", `new SAXReader\(`,
+		"-prefix", pre,
+		"-fix", fix,
+		"-control", ctrl,
+		"-target", filepath.Join(dir, "src"),
+		"-out", outSARIF,
+	})
+	if err != nil {
+		t.Fatalf("cmdSweep valid rule failed: %v", err)
+	}
+	raw, err := os.ReadFile(outSARIF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings, err := sast.Parse(raw)
+	if err != nil {
+		t.Fatalf("sweep SARIF failed sast.Parse: %v", err)
+	}
+	if len(findings) != 1 || findings[0].RuleID != "java/xxe" || findings[0].Sink.Path != "pkg/Variant.java" || findings[0].Sink.Line != 3 {
+		t.Fatalf("unexpected sweep findings: %+v", findings)
+	}
+	m, err := sast.MapRules(findings)
+	if err != nil || len(m.ByProperty["xml-external-entity"]) != 1 {
+		t.Fatalf("sweep finding did not map to xml-external-entity: %v %+v", err, m)
+	}
+
+	// Dual control must reject a rule that also matches the fix.
+	err = cmdSweep([]string{
+		"-id", "java/xxe",
+		"-property", "xml-external-entity",
+		"-pattern", `SAXReader`,
+		"-prefix", pre,
+		"-fix", fix,
+		"-target", filepath.Join(dir, "src"),
+		"-out", outSARIF,
+	})
+	if err == nil {
+		t.Fatal("over-broad rule matching fix was accepted")
+	}
+}
+
+func TestCmdSemgrepValidation(t *testing.T) {
+	if err := cmdSemgrep(context.Background(), []string{}); err == nil {
+		t.Fatal("semgrep without flags accepted")
+	}
+	if err := cmdSemgrep(context.Background(), []string{"-rules", "r.yaml", "-target", ".", "-bin", "/no/such/semgrep"}); err == nil {
+		t.Fatal("semgrep with missing explicit bin accepted")
+	}
+}
+
+func TestCmdCorpusAndScorecard(t *testing.T) {
+	if err := cmdCorpusMetrics([]string{"-dir", "../../testdata/corpus", "-format", "json"}); err != nil {
+		t.Fatalf("cmdCorpusMetrics failed: %v", err)
+	}
+	dir := t.TempDir()
+	if err := cmdScorecard([]string{"-file", filepath.Join(dir, "absent.json"), "-format", "json"}); err != nil {
+		t.Fatalf("cmdScorecard on absent file failed: %v", err)
+	}
+	if err := cmdScorecard([]string{}); err == nil {
+		t.Fatal("scorecard without -file accepted")
+	}
+	if err := cmdCorpusHarvest([]string{"-advisories", dir, "-format", "json"}); err != nil {
+		t.Fatalf("cmdCorpusHarvest on empty dir failed: %v", err)
+	}
+	if err := cmdCorpusHarvest([]string{}); err == nil {
+		t.Fatal("corpus-harvest without -advisories accepted")
+	}
+}
+
+func TestPipelineFlagValidationAndHelpers(t *testing.T) {
+	ctx := context.Background()
+	if err := cmdRecon(ctx, []string{}); err == nil {
+		t.Fatal("recon without required flags accepted")
+	}
+	if err := cmdHunt(ctx, []string{"-recon", "r", "-work", "w", "-ariadne", "a", "-state", "s", "-sast", "x", "-semgrep-rules", "y"}); err == nil {
+		t.Fatal("hunt with both -sast and -semgrep-rules accepted")
+	}
+	if err := cmdValidate(ctx, []string{}); err == nil {
+		t.Fatal("validate without -experiment accepted")
+	}
+	if err := cmdExport(ctx, []string{"positional"}); err == nil {
+		t.Fatal("export with positional argument accepted")
+	}
+	if b, err := loadBudget(""); err != nil || b != nil {
+		t.Fatalf("loadBudget empty: %v %v", b, err)
+	}
+	if b, err := loadBudget("../../testdata/budget/fixture.json"); err != nil || b == nil {
+		t.Fatalf("loadBudget fixture: %v %v", b, err)
+	}
+	if hasPendingPaidTask([]state.Task{{Paid: true, Status: "completed"}, {Paid: false, Status: "pending"}}) {
+		t.Fatal("completed paid task reported pending")
+	}
+	if !hasPendingPaidTask([]state.Task{{Paid: true, Status: "pending"}}) {
+		t.Fatal("pending paid task not detected")
+	}
+}

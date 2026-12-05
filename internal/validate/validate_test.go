@@ -352,6 +352,20 @@ func TestDisqualifiers(t *testing.T) {
 			t.Errorf("%s: want needs_validation, got %+v", name, d)
 		}
 	}
+	// Negated phrases must not trigger false disqualifications.
+	for name, text := range map[string]string{
+		"negated by design":           "writing outside the jail is not by design",
+		"negated pre-planted":         "escape succeeds without any pre-planted symlink",
+		"negated informational only":  "this traversal is not informational only",
+		"negated hedges":              "the behaviour is not unclear and it never appears to sanitize",
+		"non-word boundary substring": "almighty parser bypasses containment",
+	} {
+		c := base()
+		c.Claims = append(c.Claims, Claim{ID: "c", Text: text})
+		if d := confirm(c); d.Label != "confirmed" || len(d.Disqualifiers) != 0 {
+			t.Errorf("%s falsely disqualified: %+v", name, d)
+		}
+	}
 	// A disqualifier never upgrades a non-confirmed label.
 	rej := Decision{Reproduction: "reproduced", Replay: "reproduced"}
 	decide(&rej, base(), ref)

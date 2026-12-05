@@ -55,6 +55,37 @@ func TestRequestAndUsageAccounting(t *testing.T) {
 		t.Fatalf("usage double-counted or zero lost: %+v", result)
 	}
 }
+
+func TestRequestWithJSONSchema(t *testing.T) {
+	var seen map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &seen)
+		w.Write([]byte(success))
+	}))
+	defer server.Close()
+	client, err := New(Config{Endpoint: server.URL, APIKey: "test-secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := request()
+	req.ResponseSchema = &llm.JSONSchema{
+		Name:   "tekmerion_test_1",
+		Strict: true,
+		Schema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["ok"],"properties":{"ok":{"type":"boolean"}}}`),
+	}
+	if _, err := client.Complete(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	rf, ok := seen["response_format"].(map[string]any)
+	if !ok || rf["type"] != "json_schema" {
+		t.Fatalf("expected json_schema response_format, got %#v", seen["response_format"])
+	}
+	js, ok := rf["json_schema"].(map[string]any)
+	if !ok || js["name"] != "tekmerion_test_1" || js["strict"] != true {
+		t.Fatalf("unexpected json_schema payload: %#v", js)
+	}
+}
 func TestErrorsMissingCostAndMalformedOutput(t *testing.T) {
 	cases := []struct {
 		name, body              string

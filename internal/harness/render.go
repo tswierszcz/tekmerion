@@ -39,6 +39,12 @@ func (t Template) Render(index *sourceindex.Index) (source, invoked string, err 
 	if err != nil {
 		return "", "", err
 	}
+	if t.Setup.Factory != "" && !methodBuildVerified(index, t.Setup.Class, t.Setup.Factory) {
+		return "", "", fmt.Errorf("setup.factory %s#%s is not in the prepared target", t.Setup.Class, t.Setup.Factory)
+	}
+	if t.Call.PrintResult && len(t.Call.Then) == 0 && strings.HasSuffix(descriptor, ")V") {
+		return "", "", fmt.Errorf("call.print_result cannot be set on void method %s#%s%s", declaring, t.Call.Method, descriptor)
+	}
 	invoked = declaring + "#" + t.Call.Method + descriptor
 
 	var b strings.Builder
@@ -66,24 +72,55 @@ func (t Template) Render(index *sourceindex.Index) (source, invoked string, err 
 		w("                zos.closeEntry();\n")
 		w("            }\n")
 		w("            java.io.InputStream input = new java.io.ByteArrayInputStream(baos.toByteArray());\n")
+	case "raw-file":
+		w("            java.io.File input = new java.io.File(dest, \"input.dat\");\n")
+		w("            java.nio.file.Files.write(input.toPath(), a[1].getBytes(java.nio.charset.StandardCharsets.UTF_8));\n")
+	case "raw-bytes":
+		w("            java.io.InputStream input = new java.io.ByteArrayInputStream(a[1].getBytes(java.nio.charset.StandardCharsets.UTF_8));\n")
+	case "base64-bytes":
+		w("            java.io.InputStream input = new java.io.ByteArrayInputStream(java.util.Base64.getDecoder().decode(a[1]));\n")
+	case "sentinel-bytes":
+		w("            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();\n")
+		w("            try (java.io.ObjectOutputStream oos = new java.io.ObjectOutputStream(baos)) {\n")
+		w("                Object payload = \"sentinel\".equals(a[1]) ? new tekmerion.sentinel.EvaluationSentinel(a[a.length - 1]) : a[1];\n")
+		w("                oos.writeObject(payload);\n")
+		w("            }\n")
+		w("            java.io.InputStream input = new java.io.ByteArrayInputStream(baos.toByteArray());\n")
 	}
-	ctor, err := t.renderArgs(t.Setup.Args)
-	if err != nil {
-		return "", "", err
-	}
-	w("            %s obj = new %s(%s);\n", t.Setup.Class, t.Setup.Class, ctor)
-	for _, c := range t.Setup.Calls {
-		expr, err := t.renderChain("obj", c.Method, c.Args, c.Then)
+	receiver := "obj"
+	if t.Setup.Static {
+		receiver = t.Setup.Class
+	} else {
+		ctor, err := t.renderArgs(t.Setup.Args)
 		if err != nil {
 			return "", "", err
 		}
-		w("            %s;\n", expr)
+		if t.Setup.Factory != "" {
+			w("            var obj = %s.%s(%s);\n", t.Setup.Class, t.Setup.Factory, ctor)
+		} else {
+			w("            %s obj = new %s(%s);\n", t.Setup.Class, t.Setup.Class, ctor)
+		}
+		for _, c := range t.Setup.Calls {
+			expr, err := t.renderChain("obj", c.Method, c.Args, c.Then)
+			if err != nil {
+				return "", "", err
+			}
+			w("            %s;\n", expr)
+		}
 	}
-	expr, err := t.renderChain("obj", t.Call.Method, t.Call.Args, t.Call.Then)
+	expr, err := t.renderChain(receiver, t.Call.Method, t.Call.Args, t.Call.Then)
 	if err != nil {
 		return "", "", err
 	}
-	w("            %s;\n", expr)
+	if t.Call.PrintResult {
+		w("            Object _res = %s;\n", expr)
+		w("            if (_res != null) {\n")
+		w("                if (_res instanceof byte[]) System.out.println(new String((byte[]) _res, java.nio.charset.StandardCharsets.UTF_8));\n")
+		w("                else System.out.println(String.valueOf(_res));\n")
+		w("            }\n")
+	} else {
+		w("            %s;\n", expr)
+	}
 	w("        } catch (Throwable thr) {\n")
 	w("            exception = thr.getClass().getName() + \": \" + thr.getMessage();\n")
 	w("        }\n")
@@ -130,9 +167,11 @@ func (t Template) renderValue(v Value) (string, error) {
 		return "dest", nil
 	case v.Ref == "input":
 		if t.Input == "string" {
-			return "", fmt.Errorf("ref input needs an archive input, not the string input")
+			return "", fmt.Errorf("ref input needs a materialised input, not the string input")
 		}
 		return "input", nil
+	case v.Ref == "nonce":
+		return "a[a.length - 1]", nil
 	case v.Arg != nil:
 		return fmt.Sprintf("a[%d]", *v.Arg+1), nil
 	case v.String != nil:
@@ -237,6 +276,17 @@ const quoteMethod = `    static String quote(String s) {
 func classBuildVerified(index *sourceindex.Index, class string) bool {
 	for _, e := range index.Entries {
 		if e.Class == class && e.Binding == sourceindex.BindingBuildVerified {
+			return true
+		}
+	}
+	return false
+}
+
+// methodBuildVerified reports whether the index has a build-verified entry for
+// class#method.
+func methodBuildVerified(index *sourceindex.Index, class, method string) bool {
+	for _, e := range index.Entries {
+		if e.Class == class && e.Name == method && e.Binding == sourceindex.BindingBuildVerified {
 			return true
 		}
 	}

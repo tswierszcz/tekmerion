@@ -1,6 +1,6 @@
 {
   "schema_version": "tekmerion-property-catalogue-3",
-  "revision": "properties-2",
+  "revision": "properties-3",
   "properties": [
     {
       "id": "file-confinement",
@@ -157,6 +157,246 @@
         "What quoting, escaping or allow-listing is applied before the process starts?",
         "Is the command run through a shell, and are arguments passed as one string or as a list?",
         "Which authority and configuration facts remain unknown?"
+      ],
+      "status": "candidate property; applicability requires source-grounded assessment"
+    },
+    {
+      "id": "file-read-confinement",
+      "version": "file-read-confinement-1",
+      "boundary": "caller-controlled-input=>filesystem-read-scope",
+      "invariant": "Under the declared caller/configuration assumptions, file read operations remain within the authorized filesystem scope and do not disclose files outside it.",
+      "unit_noun": "file-read-confinement",
+      "effect_phrase": "opens or reads a file through java.io or java.nio.file",
+      "effect_noun": "filesystem-read effect",
+      "cwe": ["22", "73"],
+      "owasp": "A01",
+      "oracle": "canary-disclosure",
+      "evidence_class": "observable",
+      "sast_rules": ["java/path-traversal-read", "java-file-read-traversal"],
+      "negative_space": [
+        "Is there a canonicalization-then-containment check (resolve and verify the path stays under the authorized base) before the file is opened for reading, or is it missing?",
+        "Are symbolic links rejected or canonicalized before reading so a link inside the base cannot disclose a file outside it?",
+        "Do all read endpoints share one confinement helper, or does an alternate API path open caller-named files without it?"
+      ],
+      "exemplars": [
+        {
+          "cve": "CVE-2024-38816",
+          "sink": "java.nio.file.Files / Resource read via static file handler",
+          "mechanism": "missing-containment",
+          "note": "A caller-controlled relative path with traversal segments resolves outside the configured static root and returns arbitrary readable file contents."
+        }
+      ],
+      "mechanism_keys": [
+        "missing-containment",
+        "path-prefix-check",
+        "path-check-before-transform",
+        "link-resolution",
+        "alternate-entry",
+        "other"
+      ],
+      "effect_calls": [
+        {
+          "declared_class_prefix": "java.io.FileInputStream",
+          "methods": [
+            "<init>"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.io.FileReader",
+          "methods": [
+            "<init>"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.io.RandomAccessFile",
+          "methods": [
+            "<init>"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.io.File",
+          "methods": [
+            "toURI",
+            "toURL"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.net.URL",
+          "methods": [
+            "openStream"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.nio.file.Files",
+          "methods": [
+            "readAllBytes",
+            "readAllLines",
+            "readString",
+            "newInputStream",
+            "newBufferedReader",
+            "lines",
+            "newByteChannel",
+            "copy"
+          ]
+        }
+      ],
+      "questions": [
+        "Which path components or resource names can the lower-trust caller supply?",
+        "What decoding, normalization or symlink resolution happens before opening the file?",
+        "What containment check constrains the final path actually opened, including alternate API paths?",
+        "Which base-directory configuration and caller-authority facts remain unknown?"
+      ],
+      "status": "candidate property; applicability requires source-grounded assessment"
+    },
+    {
+      "id": "xml-external-entity",
+      "version": "xml-external-entity-1",
+      "boundary": "caller-controlled-input=>xml-parser-entity-scope",
+      "invariant": "Under the declared caller/configuration assumptions, XML parsing disables external entities and external DTD resolution so lower-trust XML cannot disclose local files or resolve external resources.",
+      "unit_noun": "xml-external-entity",
+      "effect_phrase": "parses XML or stylesheets through javax.xml or org.xml.sax",
+      "effect_noun": "xml-parsing effect",
+      "cwe": ["611", "776"],
+      "owasp": "A05",
+      "oracle": "canary-disclosure",
+      "evidence_class": "observable",
+      "sast_rules": ["java/xxe", "java-xxe", "raptor.java.xxe"],
+      "negative_space": [
+        "Does every XML parser factory disable DOCTYPE declarations and external general/parameter entities before parsing, or are defaults left enabled?",
+        "Are ACCESS_EXTERNAL_DTD, ACCESS_EXTERNAL_SCHEMA and ACCESS_EXTERNAL_STYLESHEET restricted on transformers, validators and schema factories?",
+        "Is there one shared hardened XML factory helper, or do alternate entry points instantiate unconfigured parser factories directly?"
+      ],
+      "exemplars": [
+        {
+          "cve": "CVE-2021-33813",
+          "sink": "javax.xml.parsers.SAXParser / org.xml.sax.XMLReader via SAXBuilder",
+          "mechanism": "external-dtd-enabled",
+          "note": "Default XML parser configuration allows external DTD or entity resolution, enabling an attacker-supplied XML document to read local files into parsed output."
+        }
+      ],
+      "mechanism_keys": [
+        "dtd-not-disabled",
+        "external-entity-enabled",
+        "external-dtd-enabled",
+        "missing-secure-processing",
+        "alternate-parser-factory",
+        "other"
+      ],
+      "effect_calls": [
+        {
+          "declared_class_prefix": "javax.xml.parsers.DocumentBuilder",
+          "methods": [
+            "parse"
+          ]
+        },
+        {
+          "declared_class_prefix": "javax.xml.parsers.SAXParser",
+          "methods": [
+            "parse"
+          ]
+        },
+        {
+          "declared_class_prefix": "javax.xml.stream.XMLInputFactory",
+          "methods": [
+            "createXMLStreamReader",
+            "createXMLEventReader"
+          ]
+        },
+        {
+          "declared_class_prefix": "javax.xml.transform.Transformer",
+          "methods": [
+            "transform"
+          ]
+        },
+        {
+          "declared_class_prefix": "javax.xml.validation.Validator",
+          "methods": [
+            "validate"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.xml.sax.XMLReader",
+          "methods": [
+            "parse"
+          ]
+        }
+      ],
+      "questions": [
+        "Which XML documents, streams or stylesheets can the lower-trust caller supply?",
+        "Which parser factory features and JAXP access properties are explicitly set before parsing?",
+        "Can a custom EntityResolver or caller-supplied parser factory weaken or bypass hardening?",
+        "Which XML configuration and output-visibility facts remain unknown?"
+      ],
+      "status": "candidate property; applicability requires source-grounded assessment"
+    },
+    {
+      "id": "unsafe-deserialization",
+      "version": "unsafe-deserialization-1",
+      "boundary": "caller-controlled-input=>object-deserialization-scope",
+      "invariant": "Under the declared caller/configuration assumptions, object deserialization restricts instantiated classes to an explicit allow-list so lower-trust streams cannot instantiate arbitrary classes on the classpath.",
+      "unit_noun": "unsafe-deserialization",
+      "effect_phrase": "deserializes objects through java.io.ObjectInputStream, java.beans.XMLDecoder, org.yaml.snakeyaml or com.thoughtworks.xstream",
+      "effect_noun": "object-deserialization effect",
+      "cwe": ["502"],
+      "owasp": "A08",
+      "oracle": "evaluation-sentinel",
+      "evidence_class": "observable",
+      "sast_rules": ["java/unsafe-deserialization", "java-unsafe-deserialization", "raptor.java.unsafe-deserialization"],
+      "negative_space": [
+        "Is an explicit ObjectInputFilter or resolveClass allow-list installed before readObject(), or can any Serializable class on the classpath be instantiated?",
+        "Does the deserializer rely on an incomplete deny-list rather than a strict type allow-list?",
+        "Do alternate deserialization or decoding entry points bypass the configured class filter?"
+      ],
+      "exemplars": [
+        {
+          "cve": "CVE-2015-7501",
+          "sink": "java.io.ObjectInputStream.readObject",
+          "mechanism": "missing-class-allowlist",
+          "note": "An untrusted byte stream is passed to ObjectInputStream.readObject without a class allow-list or ObjectInputFilter, allowing arbitrary Serializable classes on the classpath to execute readObject hooks."
+        }
+      ],
+      "mechanism_keys": [
+        "missing-class-allowlist",
+        "incomplete-denylist",
+        "polymorphic-type-handling",
+        "custom-resolveclass-bypass",
+        "alternate-entry",
+        "other"
+      ],
+      "effect_calls": [
+        {
+          "declared_class_prefix": "java.io.ObjectInputStream",
+          "methods": [
+            "readObject",
+            "readUnshared"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.beans.XMLDecoder",
+          "methods": [
+            "readObject"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.yaml.snakeyaml.Yaml",
+          "methods": [
+            "load",
+            "loadAll",
+            "loadAs"
+          ]
+        },
+        {
+          "declared_class_prefix": "com.thoughtworks.xstream.XStream",
+          "methods": [
+            "fromXML"
+          ]
+        }
+      ],
+      "questions": [
+        "Which serialized streams, XML or YAML payloads can the lower-trust caller supply?",
+        "What ObjectInputFilter, resolveClass check or type allow-list runs before class instantiation?",
+        "Are polymorphic or default-typing features enabled, and can caller configuration override them?",
+        "Which classpath and stream-authenticity assumptions remain unknown?"
       ],
       "status": "candidate property; applicability requires source-grounded assessment"
     }

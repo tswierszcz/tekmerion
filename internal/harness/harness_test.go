@@ -161,3 +161,120 @@ func TestValueExclusivity(t *testing.T) {
 		t.Error("empty token accepted")
 	}
 }
+
+func TestRenderStaticFactoryAndOracleModes(t *testing.T) {
+	index := idx(
+		[3]string{"org.zeroturnaround.zip.ZipUtil", "unpack", "(Ljava/io/InputStream;Ljava/io/File;Lorg/zeroturnaround/zip/NameMapper;)V"},
+		[3]string{"example.Reader", "create", "()Lexample/Reader;"},
+		[3]string{"example.Reader", "read", "(Ljava/io/File;Ljava/lang/String;)[B"},
+		[3]string{"example.Xml", "parse", "(Ljava/io/InputStream;)Ljava/lang/String;"},
+		[3]string{"example.Ser", "load", "(Ljava/io/InputStream;)Ljava/lang/Object;"},
+		[3]string{"example.Expr", "eval", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;"},
+	)
+
+	// Static call: no `new ZipUtil()`.
+	staticTmpl := Template{
+		Input: "archive-bytes",
+		Setup: Setup{Class: "org.zeroturnaround.zip.ZipUtil", Static: true},
+		Call:  Call{Method: "unpack", Args: []Value{{Ref: "input"}, {Ref: "dest"}, {Identity: "org.zeroturnaround.zip.NameMapper#map"}}},
+	}
+	src, _, err := staticTmpl.Render(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(src, "new org.zeroturnaround.zip.ZipUtil") {
+		t.Fatalf("static call constructed target class:\n%s", src)
+	}
+	if !strings.Contains(src, "org.zeroturnaround.zip.ZipUtil.unpack(input, dest,") {
+		t.Fatalf("static call not rendered:\n%s", src)
+	}
+
+	// Factory + print_result (O2 canary-disclosure) + raw-file.
+	factoryTmpl := Template{
+		Input: "raw-file",
+		Setup: Setup{Class: "example.Reader", Factory: "create"},
+		Call:  Call{Method: "read", Args: []Value{{Ref: "input"}, {Arg: ival(0)}}, PrintResult: true},
+	}
+	src, _, err = factoryTmpl.Render(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`java.io.File input = new java.io.File(dest, "input.dat");`,
+		"var obj = example.Reader.create();",
+		"Object _res = obj.read(input, a[1]);",
+		"if (_res instanceof byte[])",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("factory/O2 harness missing %q:\n%s", want, src)
+		}
+	}
+
+	// raw-bytes + static + print_result (XXE with O2).
+	xmlTmpl := Template{
+		Input: "raw-bytes",
+		Setup: Setup{Class: "example.Xml", Static: true},
+		Call:  Call{Method: "parse", Args: []Value{{Ref: "input"}}, PrintResult: true},
+	}
+	src, _, err = xmlTmpl.Render(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(src, "new java.io.ByteArrayInputStream(a[1].getBytes(java.nio.charset.StandardCharsets.UTF_8))") {
+		t.Fatalf("raw-bytes not rendered:\n%s", src)
+	}
+
+	// base64-bytes + sentinel-bytes (O4 unsafe-deserialization).
+	b64Tmpl := Template{
+		Input: "base64-bytes",
+		Setup: Setup{Class: "example.Ser", Static: true},
+		Call:  Call{Method: "load", Args: []Value{{Ref: "input"}}},
+	}
+	src, _, err = b64Tmpl.Render(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(src, "java.util.Base64.getDecoder().decode(a[1])") {
+		t.Fatalf("base64-bytes not rendered:\n%s", src)
+	}
+
+	sentTmpl := Template{
+		Input: "sentinel-bytes",
+		Setup: Setup{Class: "example.Ser", Static: true},
+		Call:  Call{Method: "load", Args: []Value{{Ref: "input"}}},
+	}
+	src, _, err = sentTmpl.Render(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(src, "new tekmerion.sentinel.EvaluationSentinel(a[a.length - 1])") {
+		t.Fatalf("sentinel-bytes not rendered:\n%s", src)
+	}
+
+	// nonce ref (O4 expression evaluation).
+	nonceTmpl := Template{
+		Input: "string",
+		Setup: Setup{Class: "example.Expr", Static: true},
+		Call:  Call{Method: "eval", Args: []Value{{Arg: ival(0)}, {Ref: "nonce"}}, PrintResult: true},
+	}
+	src, _, err = nonceTmpl.Render(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(src, "example.Expr.eval(a[1], a[a.length - 1])") {
+		t.Fatalf("nonce ref not rendered:\n%s", src)
+	}
+
+	// Rejections for invalid combinations.
+	for name, bad := range map[string]Template{
+		"static with args":    {Input: "string", Setup: Setup{Class: "example.Ser", Static: true, Args: []Value{{Null: true}}}, Call: Call{Method: "load"}},
+		"static with calls":   {Input: "string", Setup: Setup{Class: "example.Ser", Static: true, Calls: []SetupCall{{Method: "x"}}}, Call: Call{Method: "load"}},
+		"static with factory": {Input: "string", Setup: Setup{Class: "example.Reader", Static: true, Factory: "create"}, Call: Call{Method: "read"}},
+		"missing factory":     {Input: "string", Setup: Setup{Class: "example.Reader", Factory: "nope"}, Call: Call{Method: "read"}},
+		"print void":          {Input: "archive-bytes", Setup: Setup{Class: "org.zeroturnaround.zip.ZipUtil", Static: true}, Call: Call{Method: "unpack", PrintResult: true}},
+	} {
+		if _, _, err := bad.Render(index); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

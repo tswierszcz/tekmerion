@@ -2,15 +2,15 @@ package experiment
 
 import (
 	"encoding/base64"
-	"github.com/tswierszcz/tekmerion/internal/harness"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 
-	"slices"
-
+	"github.com/tswierszcz/tekmerion/internal/harness"
 	"github.com/tswierszcz/tekmerion/internal/sandbox"
 )
 
@@ -138,9 +138,22 @@ func TestCanaryDisclosureOracle(t *testing.T) {
 	if b64.Assertion != "violated" {
 		t.Fatalf("base64 canary disclosure must violate, got %+v", b64)
 	}
+	specialSecret := "TEKMERION:CANARY/a+b=c"
+	urlEsc := o.Evaluate(OracleInput{Harness: h, Output: []byte("q=" + url.QueryEscape(specialSecret)), Secrets: []string{specialSecret}})
+	if urlEsc.Assertion != "violated" {
+		t.Fatalf("url-encoded canary disclosure must violate, got %+v", urlEsc)
+	}
+	inFile := o.Evaluate(OracleInput{Harness: h, Output: []byte("ok\n"), Files: map[string][]byte{"/case/jail/out.xml": []byte("<r>" + secret + "</r>")}, Secrets: plan.Secrets})
+	if inFile.Assertion != "violated" || !slices.Equal(inFile.Violations, []string{"canary disclosed in worker file /case/jail/out.xml"}) {
+		t.Fatalf("promoted file canary disclosure must violate, got %+v", inFile)
+	}
 	trunc := o.Evaluate(OracleInput{Harness: h, Output: []byte("partial"), OutputTruncated: true, Secrets: plan.Secrets})
 	if trunc.Assertion != "not_evaluated" {
 		t.Fatalf("truncated output must not evaluate, got %+v", trunc)
+	}
+	truncCase := o.Evaluate(OracleInput{Harness: h, Case: &Listing{Truncated: true}, Secrets: plan.Secrets})
+	if truncCase.Assertion != "not_evaluated" {
+		t.Fatalf("truncated case listing must not evaluate, got %+v", truncCase)
 	}
 }
 
@@ -150,8 +163,11 @@ func TestEvaluationSentinelOracle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.Args) != 1 || len(plan.Secrets) != 2 || len(plan.Mounts) != 0 {
+	if len(plan.Args) != 1 || len(plan.Secrets) != 2 || len(plan.Mounts) != 1 || plan.Mounts[0].Writable {
 		t.Fatalf("unexpected plan: %+v", plan)
+	}
+	if _, err := os.Stat(plan.Mounts[0].Host); err != nil {
+		t.Fatalf("sentinel mount host missing: %v", err)
 	}
 	marker, product := plan.Secrets[0], plan.Secrets[1]
 	h := &HarnessReport{Schema: harness.HarnessSchema, Invoked: "load"}

@@ -1,6 +1,6 @@
 # OWASP coverage and RAPTOR-derived practices — implementation plan
 
-Status: plan only (2026-12-01). Nothing here is implemented unless an increment says so.
+Status: active implementation (updated 2026-12-03). Core infrastructure for OW-0, OW-1 (O1/O2/O4), OW-2, OW-4 (metrics/schema), OW-5, OW-6a/6b, OW-7, OW-8a/8b, OW-9 (library), OW-10 (scorecard library/CLI), and OW-11 is merged; Wave 1 catalogue expansion, harness generalization for static calls and O2/O4, live pilots, and remaining CLI wiring are in progress. See `docs/SOLUTION_AUDIT.md` (2026-12-03 update) for the detailed audit and prioritized execution order.
 
 Tekmerion is a defensive research harness: it confirms security defects in
 open-source JVM libraries with reproducible, source-grounded evidence so that
@@ -80,9 +80,9 @@ column points at §4.
 |---|---|---|---|---|---|
 | A05 Injection | `command-execution` ✅ | 78, 88 | O1 | high | done |
 | A01 Access control | `file-confinement` ✅ (write path) | 22, 59 | O1 | high | done |
-| A01 Access control | `file-read-confinement` | 22, 73 | O2 | high | 1 |
-| A05 / A02 | `xml-external-entity` | 611, 776 | O2, O3, O7 | high | 1 |
-| A08 Integrity | `unsafe-deserialization` | 502 | O4, O1 | high | 1 |
+| A01 Access control | `file-read-confinement` ✅ | 22, 73 | O2 | high | done (Wave 1) |
+| A05 / A02 | `xml-external-entity` ✅ | 611, 776 | O2, O3, O7 | high | done (Wave 1) |
+| A08 Integrity | `unsafe-deserialization` ✅ | 502 | O4, O1 | high | done (Wave 1) |
 | A05 Injection | `expression-injection` | 917, 94, 1336 | O4 | high | 2 |
 | A01 (SSRF) | `outbound-request` | 918, 441 | O3 | high | 2 |
 | A10 Resource | `resource-exhaustion` | 400, 1333, 674, 770 | O7 | high | 2 |
@@ -423,3 +423,30 @@ security-audit practices already cited in `catalogue.json`.
 - Every selector/prompt/oracle change since OW-4 has a recorded corpus delta.
 - Unknown real-world recall stays explicitly unknown; the harness certifies
   nothing as secure.
+
+## 11. Prioritized execution backlog (2026-12-03 audit)
+
+Added from the 2026-12-03 solution audit (`docs/SOLUTION_AUDIT.md`) to focus next
+increments on closing real coverage and wiring gaps before adding further
+meta-infrastructure:
+
+### P0 — Harness generalization + Wave 1 catalogue, oracles and negative controls ✅ (completed 2026-12-03)
+1. **Complete `internal/harness` for static APIs and O2/O4 oracles (OW-6c):** ✅ Done (`Setup.Static`, `Setup.Factory`, `raw-file`/`raw-bytes`/`base64-bytes`/`sentinel-bytes`, `Call.PrintResult`, `{"ref":"nonce"}`, `hunt-14`). OW-6b acceptance also confirmed on `plexus-utils` (`validate-ow6b` → `confirmed`).
+2. **Harden O2/O4 oracles and ship Wave 1 property families:** ✅ Done — O2 hardened for URL-encoded disclosures and promoted files; O4 ships embedded `EvaluationSentinel.java` compiled onto `/sentinel` (`javac` or `jdk.compiler`); `catalogue.json` (`properties-3`) covers `file-read-confinement`, `xml-external-entity`, and `unsafe-deserialization` with negative controls under `testdata/controls/` and all three confirmed end-to-end on real held-out pilots (`dom4j 2.1.0`, `handlebars.java 4.5.1`, `logback 1.1.11`; see `docs/pilots/export-wave1-owasp-metrics.md`).
+
+### P1 — Output reliability, corpus scale and module wiring ✅ (completed 2026-12-03)
+3. **Provider-side `json_schema` in `internal/openrouter/client.go`:** ✅ Done (`llm.Request.ResponseSchema`, `use_json_schema` on Recon/Hunt/Validate model configs, stage schemas in `internal/{recon,hunt,validate}/schema.go` including claim-ID enum pinning in Validate; stale timeout error string fixed; local validators remain authoritative).
+4. **Corpus growth (`OW-4`):** ✅ Done (`internal/corpus/harvest.go` + `tekmerion corpus-harvest -advisories DIR` for local `github/advisory-database` OSV checkouts; `testdata/corpus/` expanded to 20 labelled entries across all 5 catalogued properties and multiple FP categories).
+5. **CLI/pipeline wiring for `internal/semgrep` and `internal/checker` (`OW-9`):** ✅ Done (`sast.MarshalSARIF`, `tekmerion semgrep`, `tekmerion sweep` with dual-control validation, and `tekmerion hunt -semgrep-rules` feeding the OW-2 SAST selector directly).
+
+### P2 — Decision robustness, CLI hygiene and documentation sync ✅ (completed 2026-12-03)
+6. **Harden mechanical disqualifiers (`internal/validate/decide.go`):** ✅ Done (word-boundary matching, deterministic phrase ordering, and per-clause negation window rejecting false hits such as `"not by design"`, `"without any pre-planted symlink"`, and `"not informational only"`).
+7. **CLI refactor, tests and doc sync:** ✅ Done (`cmd/tekmerion` split across `main.go`, `pipeline.go`, `ledger.go`, `tools.go` with shared `loadBudget`/`loadModelStage`/`optionalOpenRouter` helpers and CLI unit tests in `tools_test.go`; stale timeout error message fixed; `README.md` and `docs/OWASP_COVERAGE_PLAN.md` synchronized).
+
+### P3 — Corpus-gated and post-Wave-1 work
+8. **`OW-3` Ariadne sanitizer cut:** implement once corpus metrics show
+   `missing_sanitizer` exceeds 10% of FPs.
+9. **Wave 2 oracles/properties (O3 loopback listener, O7 bounded measurement)**
+   and CVE/JAR intake (`confirm_cve`, `confirm_and_find_variants`).
+10. **Scorecard routing in `gateway` and optional second verifier (`OW-10`):**
+    enable once corpus volume supports statistically meaningful Wilson bounds.

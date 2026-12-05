@@ -191,27 +191,28 @@ func disqualify(d *Decision, c Context, contradicted []string) {
 	if !reached && testOrExampleLocation(c.RootCause.Path) {
 		hard = append(hard, "root-cause-in-test-or-example-code: "+c.RootCause.Path)
 	}
-	claims := strings.ToLower(claimText(c))
-	for marker, kind := range map[string]string{
-		"no security impact":  "no-security-impact",
-		"not a vulnerability": "no-security-impact",
-		"not a security":      "no-security-impact",
-		"informational only":  "no-security-impact",
-		"is benign":           "no-security-impact",
-	} {
-		if strings.Contains(claims, marker) {
-			hard = append(hard, kind+": a claim states the behaviour has no security impact")
+	claims := claimTexts(c)
+	noImpactMarkers := []string{
+		"no security impact",
+		"not a vulnerability",
+		"not a security",
+		"informational only",
+		"is benign",
+	}
+	for _, marker := range noImpactMarkers {
+		if anyAffirmativePhrase(claims, marker) {
+			hard = append(hard, "no-security-impact: a claim states the behaviour has no security impact")
 			break
 		}
 	}
 	for _, marker := range []string{"caller already has", "already has filesystem authority", "caller-chosen output", "caller chooses the output", "by design", "intended powerful api", "documented powerful api"} {
-		if strings.Contains(claims, marker) {
+		if anyAffirmativePhrase(claims, marker) {
 			soft = append(soft, "privilege-tautology: a claim grants the authority it then treats as the defect")
 			break
 		}
 	}
 	for _, marker := range []string{"requires a separate", "only exploitable if", "depends on another vulnerability", "pre-planted", "attacker must already control", "requires chaining"} {
-		if strings.Contains(claims, marker) {
+		if anyAffirmativePhrase(claims, marker) {
 			soft = append(soft, "required-chaining: the effect needs a separate unproven precondition")
 			break
 		}
@@ -233,13 +234,80 @@ func disqualify(d *Decision, c Context, contradicted []string) {
 	d.Reason = "supported and reproduced, but mechanically disqualified from confirmation: " + strings.Join(soft, "; ")
 }
 
-func claimText(c Context) string {
-	var b strings.Builder
+func claimTexts(c Context) []string {
+	out := make([]string, 0, len(c.Claims))
 	for _, cl := range c.Claims {
-		b.WriteString(cl.Text)
-		b.WriteByte('\n')
+		out = append(out, strings.ToLower(cl.Text))
 	}
-	return b.String()
+	return out
+}
+
+// anyAffirmativePhrase reports whether any claim contains phrase on word
+// boundaries without a preceding negation cue in the same clause (e.g.
+// "not by design", "without a pre-planted symlink", "is not informational only").
+func anyAffirmativePhrase(claims []string, phrase string) bool {
+	for _, text := range claims {
+		if hasAffirmativePhrase(text, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasAffirmativePhrase(text, phrase string) bool {
+	phrase = strings.TrimSpace(phrase)
+	if phrase == "" {
+		return false
+	}
+	for off := 0; off < len(text); {
+		idx := strings.Index(text[off:], phrase)
+		if idx < 0 {
+			return false
+		}
+		start := off + idx
+		end := start + len(phrase)
+		off = start + 1
+		if start > 0 && isWordByte(text[start-1]) {
+			continue
+		}
+		if end < len(text) && isWordByte(text[end]) {
+			continue
+		}
+		if precededByNegation(text[:start]) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func isWordByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+// precededByNegation inspects up to 4 words immediately before a phrase match
+// within the same clause (stopping at clause punctuation) for negation cues.
+func precededByNegation(prefix string) bool {
+	if i := strings.LastIndexAny(prefix, ".;:,\n!?()"); i >= 0 {
+		prefix = prefix[i+1:]
+	}
+	words := strings.Fields(prefix)
+	if len(words) > 4 {
+		words = words[len(words)-4:]
+	}
+	neg := map[string]bool{
+		"not": true, "no": true, "never": true, "neither": true, "nor": true,
+		"without": true, "cannot": true, "can't": true, "doesn't": true,
+		"don't": true, "isn't": true, "aren't": true, "wasn't": true,
+		"weren't": true, "won't": true, "non": true,
+	}
+	for _, w := range words {
+		w = strings.Trim(w, `"'`)
+		if neg[w] {
+			return true
+		}
+	}
+	return false
 }
 
 // testOrExampleLocation reports whether any path segment marks the file as
@@ -258,11 +326,12 @@ func testOrExampleLocation(path string) bool {
 	return false
 }
 
-// hedges counts distinct uncertainty markers in the claim text.
-func hedges(claims string) int {
+// hedges counts distinct uncertainty markers in the claim texts on word
+// boundaries without preceding negations (so "is not unclear" does not count).
+func hedges(claims []string) int {
 	n := 0
-	for _, h := range []string{"might ", "may be", "possibly", "perhaps", "unclear", "not sure", "it seems", "appears to", "could potentially"} {
-		if strings.Contains(claims, h) {
+	for _, h := range []string{"might", "may be", "possibly", "perhaps", "unclear", "not sure", "it seems", "appears to", "could potentially"} {
+		if anyAffirmativePhrase(claims, h) {
 			n++
 		}
 	}

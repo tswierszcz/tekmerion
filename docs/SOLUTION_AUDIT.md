@@ -1,5 +1,61 @@
 # Tekmerion Solution Audit
 
+## Audit Update (2026-12-03)
+
+Reviewed on `main` at commit `5f6fba8` (PR #70, ~19.3k LOC production Go + ~9.0k LOC tests across `cmd/` and `internal/`). All unit tests (`go test ./...`) and `go vet ./...` pass; module dependencies remain minimal (`github.com/mattn/go-sqlite3` only).
+
+### 1. Project State
+
+The full `prepare` → `recon` → `hunt` → `experiment` → `validate` → `export` pipeline has been validated end-to-end on real JVM libraries (`zt-zip 1.12`, `plexus-archiver 3.5` including a second traversal in `DirectoryArchiver` outside the 3.6.0 fix, and `plexus-utils 3.0.15` for `command-execution` at ~\$0.12/chain).
+
+Between PR #35 and PR #70, substantial OWASP/RAPTOR infrastructure (`OW-0`–`OW-11`) landed, with uneven end-to-end wiring:
+
+| Area | Status in code |
+|---|---|
+| **Implemented and wired** | `OW-0` (catalogue schema 3 + `owasp.json`), `OW-1` (`Oracle` interface: O1 `filesystem-escape`, O2 `canary-disclosure`, O4 `evaluation-sentinel`), `OW-2` (`hunt -sast` + SARIF selector), `OW-5` (`WrapVerbatim` nonce envelope in Recon/Hunt/Validate), `OW-6a/6b` (`internal/harness` + `harness_from: "candidate"`), `OW-7` (`exemplars`), `OW-8a/8b` (disqualifiers and cross-axis contradictions `rules-5`, `hunt -reopen`, `dark` export coverage), `OW-11` (negative space `recon-4` → `hunt-13`), cross-class `witness_paths` and `recon -callees`, `excerpt_id` citations. |
+| **Implemented as standalone modules / partially wired** | `OW-9` (`internal/checker`, `internal/semgrep`, `engine/semgrep/rules/`) — unit-tested only, not imported by `cmd/` or any pipeline stage. `OW-10` (`internal/llm/scorecard`) — wired only to the `scorecard` reporting CLI, not to `gateway` routing; no optional second verifier. `OW-4` (`internal/corpus`, `corpus-metrics`) — only 6 labelled entries in `testdata/corpus/` (3 TP, 1 FP, 2 unknown), no `corpus-harvest` and no `testdata/controls/`. |
+| **Not yet implemented** | Catalogue still contains only 2 properties (`file-confinement`, `command-execution`) — no Wave 1 property (`file-read-confinement`, `xml-external-entity`, `unsafe-deserialization`) despite O2/O4 oracles existing. No `OW-3` sanitizer cut in Ariadne, no O3/O5/O6/O7 oracles, no provider-side `json_schema`, no CVE/JAR intake (`confirm_cve` / `confirm_and_find_variants`). |
+
+### 2. Evaluation of Assumptions
+
+- **Strengths:** Evidence-first axis separation, host-evaluated assertions in a layered sandbox (`systemd-run` + `prlimit` + `bwrap` + capability probe), durable append-only SQLite ledger with pre-dispatch monetary reservations, and typed harness templates (`OW-6`) instead of arbitrary LLM-generated Java code remain strong architectural foundations.
+- **Risks and friction:**
+  1. **Meta-infrastructure ahead of coverage and corpus data:** Routing scorecards (requiring ~77 clean observations per cell at default Wilson bounds), checker synthesis, and negative-space pipelines were built while only 2 properties and 6 corpus entries exist.
+  2. **Substring-based disqualifiers (`internal/validate/decide.go`):** Matching raw English phrases (`"might "`, `"is benign"`, `"requires chaining"`, `"by design"`) across concatenated claim text is vulnerable to negation false positives (e.g., `"is not benign"`, `"does not require chaining"`) and paraphrase bypasses.
+  3. **Pessimistic budget reservation friction:** Worst-case multi-attempt reservations per unit can stall small waves well before actual spend approaches `limit_usd` (observed in `docs/pilots/export-dir-metrics.md`), and prompt-hash pinning invalidates prior states on every prompt revision.
+
+### 3. Concrete Implementation Gaps Found
+
+1. **Unwired packages:** `internal/checker` and `internal/semgrep` are not called from `cmd/tekmerion` or `internal/hunt`.
+2. **Harness generator gaps (`internal/harness/render.go`):**
+   - Always emits `new Setup.Class(...)` — does not support static method calls (e.g., `ZipUtil.unpack(...)`, `DocumentBuilderFactory.newInstance()`), contradicting the OW-6 design note.
+   - Never prints the target call's return value to `stdout` (required by O2 `canary-disclosure`).
+   - Does not handle non-archive generic inputs (`raw-file`, `raw-bytes`) or the O4 `evaluation-sentinel` nonce argument / sentinel class on the classpath.
+3. **O2/O4 oracle completeness (`internal/experiment/oracle.go`):** O2 checks raw and Base64 forms on `stdout` only, omitting URL-encoded forms and promoted files inside `/case/jail`; O4 lacks a shipped Java sentinel helper class.
+4. **Still using `json_object` (`internal/openrouter/client.go`):** No provider-side `json_schema`, leading to repeated prose prompt revisions (`recon-4`, `hunt-13`, `validate-7`). Also a stale error string at `client.go:61` (`"two minutes"` despite `MaxTimeoutSeconds = 600`).
+5. **CLI growth and documentation drift:** `cmd/tekmerion/main.go` reached 953 lines with zero tests and duplicated flag/model setup; `README.md` and `docs/OWASP_COVERAGE_PLAN.md` header lag behind PRs #35–#70.
+
+### 4. Prioritized Next Tasks
+
+- **P0 — Close Research Value Gaps (Harness + Wave 1):**
+  1. Extend `internal/harness` for static method calls, generic `file`/`bytes` inputs, O2 return-value printing, and O4 sentinel/nonce support; harden O2 (URL-encoding + promoted file checks) and ship the O4 Java sentinel helper; run live OW-6b acceptance (`hunt` → `experiment` with `harness_from: "candidate"` → `validate`).
+  2. Add Wave 1 properties (`file-read-confinement`, `xml-external-entity`, `unsafe-deserialization`) to `internal/recon/catalogue.json` with `testdata/controls/<property>/` negative controls, then confirm one held-out GHSA pilot per family.
+- **P1 — Reliability & Wiring:**
+  3. Add optional provider-side `json_schema` in `internal/openrouter/client.go` while keeping strict local validation.
+  4. Expand `testdata/corpus/` to 20–30+ labelled TP/FP entries and add GHSA `corpus-harvest` so `corpus-metrics` and the 10% pivot gate guide priorities.
+  5. Wire `internal/semgrep` and `internal/checker` into the CLI/pipeline (or explicitly deprecate unused paths).
+- **P2 — Quality & Ergonomics:**
+  6. Harden `internal/validate/decide.go` disqualifiers against negations or replace fragile substring scans with structured verifier fields.
+  7. Refactor `cmd/tekmerion/main.go` into focused files with CLI tests, fix the timeout message in `openrouter/client.go`, and synchronize `README.md` / `IMPLEMENTATION_PLAN.md`.
+- **P3 — Post-Wave-1 & Corpus-Driven Work:**
+  8. `OW-3` Ariadne sanitizer cut (only if corpus shows `missing_sanitizer` > 10% of FPs).
+  9. Wave 2 properties/oracles (O3 loopback listener, O7 bounded measurement) and CVE/JAR intake (`confirm_cve` / `confirm_and_find_variants`).
+  10. Wire `scorecard` routing into `gateway` and add optional second verifier (`OW-10`) once corpus volume supports Wilson bounds.
+
+---
+
+## Baseline Audit (2026-11-29)
+
 Date 2026-11-29. Reviewed on branch `hunt-continue-past-failed-unit` (commit `675b281`, ~20.9k lines of Go across `cmd/` and `internal/`).
 
 ## 1. Overall Assessment
