@@ -288,7 +288,7 @@ func TestIntakeBinarySourceCorrespondence(t *testing.T) {
 	if pDiff.Correspondence.Status != CorrespondenceConflicting || pDiff.Correspondence.AuthoritativeScope != "supplied_binary" {
 		t.Fatalf("expected conflicting correspondence with supplied_binary authority, got %+v", pDiff.Correspondence)
 	}
-	if len(pDiff.Correspondence.ConflictingClasses) != 1 || pDiff.Correspondence.ConflictingClasses[0] != "bytecode-diff:pkg/Demo.class" {
+	if got := pDiff.Correspondence.ConflictingClasses; len(got) != 2 || got[0] != "unparsable-prepared:pkg/Demo.class" || got[1] != "unparsable-supplied:pkg/Demo.class" {
 		t.Fatalf("unexpected conflicting classes: %+v", pDiff.Correspondence.ConflictingClasses)
 	}
 

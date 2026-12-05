@@ -16,7 +16,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -41,12 +40,21 @@ const (
 
 const (
 	CorrespondenceBuildVerified = "build_verified"
-	CorrespondenceDeclared      = "declared"
-	CorrespondenceUnavailable   = "unavailable"
-	CorrespondenceConflicting   = "conflicting"
+	// CorrespondenceStructureMatched: bytecode differs (another compiler or
+	// build), but every non-synthetic class has the same members and refers
+	// to the same members and string constants after normalizing javac
+	// idioms. Weaker than build_verified: an instruction-level change that
+	// adds or removes no member, reference or string constant is not excluded.
+	CorrespondenceStructureMatched = "structure_matched"
+	CorrespondenceDeclared         = "declared"
+	CorrespondenceUnavailable      = "unavailable"
+	CorrespondenceConflicting      = "conflicting"
 )
 
 const maxLocalArtifactBytes = 256 << 10
+
+// maxClassBytes bounds one class file read from a supplied JAR.
+const maxClassBytes = 16 << 20
 
 var (
 	cvePattern    = regexp.MustCompile(`^(CVE-[0-9]{4}-[0-9]{4,}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})$`)
@@ -208,18 +216,25 @@ type BinaryRecord struct {
 	ManifestVersion string            `json:"manifest_version,omitempty"`
 	ClassCount      int               `json:"class_count"`
 	ClassHashes     map[string]string `json:"class_hashes,omitempty"`
+	// classBytes keeps the class files for structural comparison; it is not
+	// part of the recorded identity.
+	classBytes map[string][]byte
 }
 
 // Correspondence records the verified relationship between a supplied binary
 // and source. A version string or repository URL alone never proves
 // correspondence.
 type Correspondence struct {
-	Status             string   `json:"status"` // build_verified | declared | unavailable | conflicting
-	AuthoritativeScope string   `json:"authoritative_scope"`
-	PreparedAppSHA256  string   `json:"prepared_app_sha256,omitempty"`
-	MatchedClasses     int      `json:"matched_classes,omitempty"`
-	ConflictingClasses []string `json:"conflicting_classes,omitempty"`
-	Reason             string   `json:"reason"`
+	Status             string `json:"status"` // build_verified | structure_matched | declared | unavailable | conflicting
+	AuthoritativeScope string `json:"authoritative_scope"`
+	PreparedAppSHA256  string `json:"prepared_app_sha256,omitempty"`
+	// MatchedClasses counts classes matched at the level the status names:
+	// identical bytecode for build_verified, normalized structure otherwise.
+	MatchedClasses int `json:"matched_classes"`
+	// BytecodeDiffClasses counts structurally matched classes whose bytes differ.
+	BytecodeDiffClasses int      `json:"bytecode_diff_classes,omitempty"`
+	ConflictingClasses  []string `json:"conflicting_classes,omitempty"`
+	Reason              string   `json:"reason"`
 }
 
 // ReferenceSnapshot is one snapshotted or unverified advisory reference.
@@ -409,6 +424,7 @@ func inspectJAR(path, coordinates string) (*BinaryRecord, error) {
 	defer zr.Close()
 
 	classes := map[string]string{}
+	classBytes := map[string][]byte{}
 	manifestVersion := ""
 	for _, f := range zr.File {
 		if strings.HasSuffix(f.Name, ".class") {
@@ -416,13 +432,17 @@ func inspectJAR(path, coordinates string) (*BinaryRecord, error) {
 			if err != nil {
 				return nil, err
 			}
-			h := sha256.New()
-			_, cerr := io.Copy(h, rc)
+			b, cerr := io.ReadAll(io.LimitReader(rc, maxClassBytes+1))
 			_ = rc.Close()
 			if cerr != nil {
 				return nil, cerr
 			}
-			classes[f.Name] = "sha256:" + hex.EncodeToString(h.Sum(nil))
+			if len(b) > maxClassBytes {
+				return nil, fmt.Errorf("class %s exceeds %d bytes", f.Name, maxClassBytes)
+			}
+			h := sha256.Sum256(b)
+			classes[f.Name] = "sha256:" + hex.EncodeToString(h[:])
+			classBytes[f.Name] = b
 		} else if f.Name == "META-INF/MANIFEST.MF" {
 			rc, err := f.Open()
 			if err == nil {
@@ -439,6 +459,7 @@ func inspectJAR(path, coordinates string) (*BinaryRecord, error) {
 		ManifestVersion: manifestVersion,
 		ClassCount:      len(classes),
 		ClassHashes:     classes,
+		classBytes:      classBytes,
 	}, nil
 }
 
@@ -511,24 +532,23 @@ func evaluateCorrespondence(bin *BinaryRecord, src *SourceInput, resolve func(st
 		}, nil, nil
 	}
 	// Compare per-class bytecode hashes (JAR timestamps/order can differ across builds).
-	var conflicts []string
+	var byteConflicts []string
 	matched := 0
 	for cls, h := range bin.ClassHashes {
 		if ah, ok := appRec.ClassHashes[cls]; !ok {
-			conflicts = append(conflicts, "only-in-supplied:"+cls)
+			byteConflicts = append(byteConflicts, "only-in-supplied:"+cls)
 		} else if ah != h {
-			conflicts = append(conflicts, "bytecode-diff:"+cls)
+			byteConflicts = append(byteConflicts, "bytecode-diff:"+cls)
 		} else {
 			matched++
 		}
 	}
 	for cls := range appRec.ClassHashes {
 		if _, ok := bin.ClassHashes[cls]; !ok {
-			conflicts = append(conflicts, "only-in-prepared:"+cls)
+			byteConflicts = append(byteConflicts, "only-in-prepared:"+cls)
 		}
 	}
-	sort.Strings(conflicts)
-	if len(conflicts) == 0 && bin.ClassCount > 0 {
+	if len(byteConflicts) == 0 && bin.ClassCount > 0 {
 		return Correspondence{
 			Status:             CorrespondenceBuildVerified,
 			AuthoritativeScope: "supplied_binary",
@@ -537,16 +557,40 @@ func evaluateCorrespondence(bin *BinaryRecord, src *SourceInput, resolve func(st
 			Reason:             "all class bytecode hashes in the supplied binary match the TM1 prepared build (container metadata differs)",
 		}, nil, nil
 	}
-	if len(conflicts) > 32 {
-		conflicts = append(conflicts[:32], fmt.Sprintf("... (%d more)", len(conflicts)-32))
+
+	// Bytes differ: a published JAR and a rebuild of the same commit usually
+	// do. Compare normalized class structure instead.
+	structMatched, conflicts := compareStructures(bin.classBytes, appRec.classBytes)
+	bytecodeDiff := 0
+	for _, c := range byteConflicts {
+		if strings.HasPrefix(c, "bytecode-diff:") {
+			bytecodeDiff++
+		}
+	}
+	if len(conflicts) == 0 && structMatched > 0 {
+		return Correspondence{
+			Status:              CorrespondenceStructureMatched,
+			AuthoritativeScope:  "supplied_binary",
+			PreparedAppSHA256:   appRec.SHA256,
+			MatchedClasses:      structMatched,
+			BytecodeDiffClasses: bytecodeDiff,
+			Reason:              fmt.Sprintf("bytecode of %d classes differs from the TM1 prepared build, but all %d non-synthetic classes match in members, referenced members and string constants after normalizing compiler idioms", bytecodeDiff, structMatched),
+		}, []string{
+			"binary-to-source correspondence is structural only: the supplied bytecode differs from the TM1 build, so an instruction-level difference that adds or removes no member, member reference or string constant is not excluded; confirm behaviour against the supplied binary",
+		}, nil
+	}
+	total := len(conflicts)
+	if total > 32 {
+		conflicts = append(conflicts[:32], fmt.Sprintf("... (%d more)", total-32))
 	}
 	return Correspondence{
-		Status:             CorrespondenceConflicting,
-		AuthoritativeScope: "supplied_binary",
-		PreparedAppSHA256:  appRec.SHA256,
-		MatchedClasses:     matched,
-		ConflictingClasses: conflicts,
-		Reason:             fmt.Sprintf("supplied binary differs from prepared build across %d class entries; supplied binary remains authoritative for binary-level confirmation", len(conflicts)),
+		Status:              CorrespondenceConflicting,
+		AuthoritativeScope:  "supplied_binary",
+		PreparedAppSHA256:   appRec.SHA256,
+		MatchedClasses:      structMatched,
+		BytecodeDiffClasses: bytecodeDiff,
+		ConflictingClasses:  conflicts,
+		Reason:              fmt.Sprintf("supplied binary differs structurally from the prepared build in %d class entries (%d classes match after normalization); supplied binary remains authoritative for binary-level confirmation", total, structMatched),
 	}, []string{"binary-to-source correspondence is conflicting; source-only discoveries must be verified directly against the supplied binary before attribution"}, nil
 }
 
