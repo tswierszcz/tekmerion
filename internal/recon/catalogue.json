@@ -1,6 +1,6 @@
 {
   "schema_version": "tekmerion-property-catalogue-3",
-  "revision": "properties-3",
+  "revision": "properties-4",
   "properties": [
     {
       "id": "file-confinement",
@@ -14,6 +14,23 @@
       "owasp": "A01",
       "oracle": "filesystem-escape",
       "evidence_class": "observable",
+      "sanitizers": [
+        {
+          "declared_class_prefix": "java.nio.file.Path",
+          "methods": [
+            "normalize",
+            "toRealPath",
+            "startsWith"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.io.File",
+          "methods": [
+            "getCanonicalPath",
+            "getCanonicalFile"
+          ]
+        }
+      ],
       "sast_rules": ["java/zipslip", "java/path-injection", "raptor.java.path-traversal", "java-path-traversal"],
       "negative_space": [
         "Is there a canonicalization-then-containment check (resolve, then verify the result stays under the authorized base) before the filesystem effect, or is it missing?",
@@ -172,6 +189,23 @@
       "owasp": "A01",
       "oracle": "canary-disclosure",
       "evidence_class": "observable",
+      "sanitizers": [
+        {
+          "declared_class_prefix": "java.nio.file.Path",
+          "methods": [
+            "normalize",
+            "toRealPath",
+            "startsWith"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.io.File",
+          "methods": [
+            "getCanonicalPath",
+            "getCanonicalFile"
+          ]
+        }
+      ],
       "sast_rules": ["java/path-traversal-read", "java-file-read-traversal"],
       "negative_space": [
         "Is there a canonicalization-then-containment check (resolve and verify the path stays under the authorized base) before the file is opened for reading, or is it missing?",
@@ -260,6 +294,32 @@
       "owasp": "A05",
       "oracle": "canary-disclosure",
       "evidence_class": "observable",
+      "sanitizers": [
+        {
+          "declared_class_prefix": "javax.xml.parsers.DocumentBuilderFactory",
+          "methods": ["setFeature"]
+        },
+        {
+          "declared_class_prefix": "javax.xml.parsers.SAXParserFactory",
+          "methods": ["setFeature"]
+        },
+        {
+          "declared_class_prefix": "javax.xml.stream.XMLInputFactory",
+          "methods": ["setProperty"]
+        },
+        {
+          "declared_class_prefix": "javax.xml.transform.TransformerFactory",
+          "methods": ["setFeature", "setAttribute"]
+        },
+        {
+          "declared_class_prefix": "javax.xml.validation.SchemaFactory",
+          "methods": ["setFeature", "setProperty"]
+        },
+        {
+          "declared_class_prefix": "org.xml.sax.XMLReader",
+          "methods": ["setFeature"]
+        }
+      ],
       "sast_rules": ["java/xxe", "java-xxe", "raptor.java.xxe"],
       "negative_space": [
         "Does every XML parser factory disable DOCTYPE declarations and external general/parameter entities before parsing, or are defaults left enabled?",
@@ -341,6 +401,24 @@
       "owasp": "A08",
       "oracle": "evaluation-sentinel",
       "evidence_class": "observable",
+      "sanitizers": [
+        {
+          "declared_class_prefix": "java.io.ObjectInputStream",
+          "methods": ["setObjectInputFilter"]
+        },
+        {
+          "declared_class_prefix": "java.io.ObjectInputFilter",
+          "methods": ["setSerialFilter"]
+        },
+        {
+          "declared_class_prefix": "org.yaml.snakeyaml.constructor.SafeConstructor",
+          "methods": ["<init>"]
+        },
+        {
+          "declared_class_prefix": "com.thoughtworks.xstream.XStream",
+          "methods": ["allowTypes", "allowTypesByWildcard", "addPermission"]
+        }
+      ],
       "sast_rules": ["java/unsafe-deserialization", "java-unsafe-deserialization", "raptor.java.unsafe-deserialization"],
       "negative_space": [
         "Is an explicit ObjectInputFilter or resolveClass allow-list installed before readObject(), or can any Serializable class on the classpath be instantiated?",
@@ -397,6 +475,230 @@
         "What ObjectInputFilter, resolveClass check or type allow-list runs before class instantiation?",
         "Are polymorphic or default-typing features enabled, and can caller configuration override them?",
         "Which classpath and stream-authenticity assumptions remain unknown?"
+      ],
+      "status": "candidate property; applicability requires source-grounded assessment"
+    },
+    {
+      "id": "expression-injection",
+      "version": "expression-injection-1",
+      "boundary": "caller-controlled-input=>expression-evaluation-scope",
+      "invariant": "Under the declared caller/configuration assumptions, lower-trust input is never evaluated as an unrestricted expression, template or script capable of invoking arbitrary JVM classes or methods.",
+      "unit_noun": "expression-injection",
+      "effect_phrase": "evaluates an expression or script through SpEL, OGNL, EL, JEXL, MVEL or javax.script",
+      "effect_noun": "expression-evaluation effect",
+      "cwe": ["917", "94", "1336"],
+      "owasp": "A05",
+      "oracle": "evaluation-sentinel",
+      "evidence_class": "observable",
+      "sanitizers": [
+        {
+          "declared_class_prefix": "org.springframework.expression.spel.support.SimpleEvaluationContext",
+          "methods": [
+            "forReadOnlyDataBinding",
+            "forReadWriteDataBinding"
+          ]
+        }
+      ],
+      "sast_rules": ["java/spel-injection", "java/ognl-injection", "java/el-injection", "java-expression-injection"],
+      "negative_space": [
+        "Is expression evaluation restricted to a data-binding-only context (e.g. SimpleEvaluationContext or type allow-list), or does it expose arbitrary reflection and static method calls?",
+        "Is lower-trust input concatenated into an expression string before parsing rather than bound as a data variable?",
+        "Do alternate template, routing or validation entry points evaluate expressions without the restricted context?"
+      ],
+      "exemplars": [
+        {
+          "cve": "CVE-2022-22963",
+          "sink": "org.springframework.expression.ExpressionParser.parseExpression / getValue",
+          "mechanism": "unrestricted-eval-context",
+          "note": "A lower-trust header value is parsed and evaluated with StandardEvaluationContext, allowing arbitrary Java type references and method invocation."
+        }
+      ],
+      "mechanism_keys": [
+        "unrestricted-eval-context",
+        "direct-expression-concat",
+        "template-expression-eval",
+        "script-engine-eval",
+        "alternate-entry",
+        "other"
+      ],
+      "effect_calls": [
+        {
+          "declared_class_prefix": "org.springframework.expression.ExpressionParser",
+          "methods": ["parseExpression"]
+        },
+        {
+          "declared_class_prefix": "org.springframework.expression.Expression",
+          "methods": ["getValue", "setValue"]
+        },
+        {
+          "declared_class_prefix": "ognl.Ognl",
+          "methods": ["getValue", "setValue"]
+        },
+        {
+          "declared_class_prefix": "javax.el.ExpressionFactory",
+          "methods": ["createValueExpression", "createMethodExpression"]
+        },
+        {
+          "declared_class_prefix": "javax.script.ScriptEngine",
+          "methods": ["eval"]
+        },
+        {
+          "declared_class_prefix": "org.apache.commons.jexl3.JexlEngine",
+          "methods": ["createExpression", "createScript"]
+        },
+        {
+          "declared_class_prefix": "org.mvel2.MVEL",
+          "methods": ["eval", "executeExpression"]
+        }
+      ],
+      "questions": [
+        "Which strings, headers or templates can the lower-trust caller supply to the expression evaluator?",
+        "What evaluation context, type resolver or sandbox restricts class and method access?",
+        "Is caller data bound as an inert variable or spliced directly into expression syntax?",
+        "Which configuration and caller-authority facts remain unknown?"
+      ],
+      "status": "candidate property; applicability requires source-grounded assessment"
+    },
+    {
+      "id": "outbound-request",
+      "version": "outbound-request-1",
+      "boundary": "caller-controlled-input=>outbound-network-scope",
+      "invariant": "Under the declared caller/configuration assumptions, outbound network connections derived from lower-trust input are constrained to authorized schemes and hosts and cannot reach unauthorized internal or loopback endpoints.",
+      "unit_noun": "outbound-request",
+      "effect_phrase": "opens an outbound network connection through java.net.URL, java.net.http.HttpClient, java.net.Socket, Apache HttpClient or OkHttp",
+      "effect_noun": "outbound-network effect",
+      "cwe": ["918", "441"],
+      "owasp": "A01",
+      "oracle": "loopback-listener",
+      "evidence_class": "observable",
+      "sanitizers": [
+        {
+          "declared_class_prefix": "java.net.InetAddress",
+          "methods": [
+            "isLoopbackAddress",
+            "isSiteLocalAddress",
+            "isAnyLocalAddress",
+            "isLinkLocalAddress"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.net.URI",
+          "methods": ["getHost", "getScheme"]
+        }
+      ],
+      "sast_rules": ["java/ssrf", "java-ssrf", "raptor.java.ssrf"],
+      "negative_space": [
+        "Are URL scheme, resolved IP address (rejecting loopback, link-local and private ranges) and host allow-list enforced before connecting, or is any caller-supplied URL fetched?",
+        "Are HTTP redirects re-validated against the same host/IP policy, or can a redirect pivot to an internal address?",
+        "Do alternate resource loaders or fetchers share the same outbound-host validator?"
+      ],
+      "exemplars": [
+        {
+          "cve": "CVE-2022-40146",
+          "sink": "java.net.URL.openConnection / openStream via URI resolution",
+          "mechanism": "unvalidated-url",
+          "note": "An untrusted external URI reference is resolved and fetched without restricting scheme or destination host, allowing requests to arbitrary internal endpoints."
+        }
+      ],
+      "mechanism_keys": [
+        "unvalidated-url",
+        "missing-host-allowlist",
+        "redirect-to-internal",
+        "dns-rebinding-or-ip-bypass",
+        "alternate-entry",
+        "other"
+      ],
+      "effect_calls": [
+        {
+          "declared_class_prefix": "java.net.URL",
+          "methods": ["openConnection", "openStream"]
+        },
+        {
+          "declared_class_prefix": "java.net.http.HttpClient",
+          "methods": ["send", "sendAsync"]
+        },
+        {
+          "declared_class_prefix": "java.net.Socket",
+          "methods": ["<init>", "connect"]
+        },
+        {
+          "declared_class_prefix": "org.apache.http.client.HttpClient",
+          "methods": ["execute"]
+        },
+        {
+          "declared_class_prefix": "okhttp3.OkHttpClient",
+          "methods": ["newCall"]
+        }
+      ],
+      "questions": [
+        "Which URLs, hostnames, paths or redirect targets can the lower-trust caller influence?",
+        "What scheme, host allow-list and resolved-IP checks run before connecting and across redirects?",
+        "Can alternate protocols (file, jar, gopher) or DNS/IP encodings bypass host validation?",
+        "Which deployment network-egress and caller-authority facts remain unknown?"
+      ],
+      "status": "candidate property; applicability requires source-grounded assessment"
+    },
+    {
+      "id": "resource-exhaustion",
+      "version": "resource-exhaustion-1",
+      "boundary": "caller-controlled-input=>bounded-resource-scope",
+      "invariant": "Under the declared caller/configuration assumptions, processing lower-trust input scales within bounded CPU, wall-time and memory growth relative to input size.",
+      "unit_noun": "resource-exhaustion",
+      "effect_phrase": "matches regular expressions, decompresses streams or allocates buffers through java.util.regex, java.util.zip or java.io.InputStream",
+      "effect_noun": "resource-consumption effect",
+      "cwe": ["400", "1333", "674", "770"],
+      "owasp": "A10",
+      "oracle": "bounded-measurement",
+      "evidence_class": "observable",
+      "sast_rules": ["java/redos", "java/zip-bomb", "java-resource-exhaustion"],
+      "negative_space": [
+        "Are input length, nesting depth and decompressed byte counts capped before processing, or can small inputs trigger unbounded work?",
+        "Are regular expressions applied to lower-trust input free of catastrophic nested-quantifier backtracking?",
+        "Do all parser and decoder entry points enforce the same depth and allocation limits?"
+      ],
+      "exemplars": [
+        {
+          "cve": "CVE-2022-42003",
+          "sink": "deeply nested wrapper parsing without a nesting-depth bound",
+          "mechanism": "unbounded-recursion",
+          "note": "A compact lower-trust input with deeply nested structures triggers super-linear allocation and stack/CPU exhaustion due to missing depth bounds."
+        }
+      ],
+      "mechanism_keys": [
+        "catastrophic-backtracking",
+        "unbounded-decompression",
+        "unbounded-recursion",
+        "unbounded-allocation",
+        "alternate-entry",
+        "other"
+      ],
+      "effect_calls": [
+        {
+          "declared_class_prefix": "java.util.regex.Pattern",
+          "methods": ["compile", "matcher"]
+        },
+        {
+          "declared_class_prefix": "java.util.regex.Matcher",
+          "methods": ["matches", "find"]
+        },
+        {
+          "declared_class_prefix": "java.util.zip.InflaterInputStream",
+          "methods": ["read"]
+        },
+        {
+          "declared_class_prefix": "java.util.zip.GZIPInputStream",
+          "methods": ["read"]
+        },
+        {
+          "declared_class_prefix": "java.io.InputStream",
+          "methods": ["readAllBytes", "transferTo"]
+        }
+      ],
+      "questions": [
+        "Which input lengths, repetitions, nesting depths or compressed streams can the lower-trust caller supply?",
+        "What explicit size, depth, expansion-ratio or timeout bounds guard parsing and matching?",
+        "Does the algorithm exhibit super-linear time or memory scaling across input sizes n, 2n and 4n?",
+        "Which deployment resource-limit and input-size assumptions remain unknown?"
       ],
       "status": "candidate property; applicability requires source-grounded assessment"
     }

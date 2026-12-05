@@ -808,11 +808,11 @@ func TestSelectEntriesOrder(t *testing.T) {
 		}
 		return strings.Join(got, ",")
 	}
-	selectEntries(entries, map[string]int{"r-b1": 5, "r-b2": 2, "r-c": 2, "r-d": 1}, nil)
+	selectEntries(entries, map[string]int{"r-b1": 5, "r-b2": 2, "r-c": 2, "r-d": 1}, nil, nil)
 	if got := order(); got != "d1/0,b2/0,c2/0,a0/0" {
 		t.Fatalf("effect order %s", got)
 	}
-	selectEntries(entries, map[string]int{"r-a": 1, "r-b2": 2, "r-c": 4, "r-d": 1}, map[string]int{"r-a": 5, "r-b1": 1, "r-c": 1})
+	selectEntries(entries, map[string]int{"r-a": 1, "r-b2": 2, "r-c": 4, "r-d": 1}, map[string]int{"r-a": 5, "r-b1": 1, "r-c": 1}, nil)
 	if got := order(); got != "b2/1,c4/1,a1/5,d1/0" || !entries[3].outside {
 		t.Fatalf("source order %s", got)
 	}

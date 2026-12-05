@@ -78,7 +78,7 @@ type New struct {
 // identity is a single-method String->String mapper; field is a static field
 // reference; new constructs a support object.
 type Value struct {
-	Ref      string  `json:"ref,omitempty"`    // "dest" | "input" | "nonce"
+	Ref      string  `json:"ref,omitempty"`    // "dest" | "input" | "nonce" | "endpoint"
 	Arg      *int    `json:"arg,omitempty"`    // case-argument index, 0-based
 	String   *string `json:"string,omitempty"` // string literal
 	Int      *int64  `json:"int,omitempty"`    // int literal
@@ -178,8 +178,8 @@ func (v Value) validate() error {
 		return fmt.Errorf("a value token sets exactly one of ref, arg, string, int, bool, null, identity, field or new")
 	}
 	switch {
-	case v.Ref != "" && v.Ref != "dest" && v.Ref != "input" && v.Ref != "nonce":
-		return fmt.Errorf("ref must be dest, input or nonce")
+	case v.Ref != "" && v.Ref != "dest" && v.Ref != "input" && v.Ref != "nonce" && v.Ref != "endpoint":
+		return fmt.Errorf("ref must be dest, input, nonce or endpoint")
 	case v.Arg != nil && (*v.Arg < 0 || *v.Arg > 15):
 		return fmt.Errorf("arg index out of range")
 	case v.Identity != "" && !fieldPattern.MatchString(v.Identity):

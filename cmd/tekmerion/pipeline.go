@@ -11,11 +11,14 @@ import (
 	"github.com/tswierszcz/tekmerion/internal/experiment"
 	"github.com/tswierszcz/tekmerion/internal/export"
 	"github.com/tswierszcz/tekmerion/internal/hunt"
+	"github.com/tswierszcz/tekmerion/internal/jsonx"
 	"github.com/tswierszcz/tekmerion/internal/llm"
+	"github.com/tswierszcz/tekmerion/internal/llm/scorecard"
 	"github.com/tswierszcz/tekmerion/internal/recon"
 	"github.com/tswierszcz/tekmerion/internal/sast"
 	"github.com/tswierszcz/tekmerion/internal/semgrep"
 	"github.com/tswierszcz/tekmerion/internal/validate"
+	"os"
 )
 
 func cmdRecon(ctx context.Context, args []string) error {
@@ -162,6 +165,11 @@ func cmdValidate(ctx context.Context, args []string) error {
 	offline := fs.Bool("offline", false, "no independent review; replay and decision still run")
 	replay := fs.String("replay", "", "recorded tekmerion-validate-result-1 output")
 	model := fs.String("model", "", "tekmerion-validate-model-1 config; explicitly sends source context")
+	secondReplay := fs.String("second-replay", "", "optional OW-10 second verifier replay JSON for multi-model consensus")
+	secondModel := fs.String("second-model", "", "optional OW-10 second tekmerion-validate-model-1 config for multi-model consensus")
+	cheapModel := fs.String("cheap-model", "", "optional OW-10 cheaper tekmerion-validate-model-1 config routed via -scorecard")
+	scorecardPath := fs.String("scorecard", "", "optional OW-10 scorecard JSON file for cheap-model routing")
+	shadowRate := fs.Float64("shadow-rate", -1, "optional OW-10 shadow rate in [0,1] (default 0.05)")
 	prices := fs.String("prices", "", "normalized model pricing snapshot")
 	budget := fs.String("budget", "", "explicit budget for this validation run")
 	if err := fs.Parse(args); err != nil {
@@ -190,6 +198,9 @@ func cmdValidate(ctx context.Context, args []string) error {
 	if o.Replay, err = readOptional(*replay); err != nil {
 		return err
 	}
+	if o.SecondReplay, err = readOptional(*secondReplay); err != nil {
+		return err
+	}
 	if o.Budget, err = loadBudget(*budget); err != nil {
 		return err
 	}
@@ -199,10 +210,44 @@ func cmdValidate(ctx context.Context, args []string) error {
 			return err
 		}
 	}
+	if *secondModel != "" {
+		var p2 llm.Provider
+		var prices2 []byte
+		if o.SecondModel, prices2, p2, err = loadModelStage[validate.Config](*secondModel, *prices, "second validation"); err != nil {
+			return err
+		}
+		if o.Prices == nil {
+			o.Prices = prices2
+		}
+		if provider == nil {
+			provider = p2
+		}
+	}
+	if *cheapModel != "" {
+		raw, err := os.ReadFile(*cheapModel)
+		if err != nil {
+			return err
+		}
+		var cfg validate.Config
+		if err := jsonx.Decode(raw, &cfg, false); err != nil {
+			return err
+		}
+		o.CheapModel = &cfg
+	}
+	if *shadowRate >= 0 {
+		r := *shadowRate
+		o.ShadowRate = &r
+	}
+	var sc *scorecard.Scorecard
+	if *scorecardPath != "" {
+		if sc, err = scorecard.Load(*scorecardPath); err != nil {
+			return err
+		}
+	}
 	if err := validate.Start(ctx, o); err != nil {
 		return err
 	}
-	if err := validate.Resume(ctx, *dir, provider); err != nil {
+	if err := validate.ResumeWithScorecard(ctx, *dir, provider, sc, scorecard.DefaultPolicy()); err != nil {
 		return err
 	}
 	return cmdAudit(ctx, "status", []string{"-state", *dir})

@@ -171,7 +171,20 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 		sort.Strings(entry.RootNodes)
 		entries = append(entries, *entry)
 	}
-	selectEntries(entries, distances(effect), distances(sources))
+	sanitizerCut, err := sanitizerCutForBundle(verified.Work+"/bundle", c.AnalysisID, property, effect)
+	if err != nil {
+		return nil, fmt.Errorf("sanitizer vertex cut: %w", err)
+	}
+	selectEntries(entries, distances(effect), distances(sources), sanitizerCut)
+	cutCount := 0
+	for _, e := range entries {
+		if e.SanitizerCut {
+			cutCount++
+		}
+	}
+	if cutCount > 0 {
+		c.Gaps = append(c.Gaps, property.sanitizerCutGap(cutCount))
+	}
 	for i := range entries {
 		entry := entries[i]
 		if entry.outside {

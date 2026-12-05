@@ -170,7 +170,7 @@ func (t Template) renderValue(v Value) (string, error) {
 			return "", fmt.Errorf("ref input needs a materialised input, not the string input")
 		}
 		return "input", nil
-	case v.Ref == "nonce":
+	case v.Ref == "nonce", v.Ref == "endpoint":
 		return "a[a.length - 1]", nil
 	case v.Arg != nil:
 		return fmt.Sprintf("a[%d]", *v.Arg+1), nil

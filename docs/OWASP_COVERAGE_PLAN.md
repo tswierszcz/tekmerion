@@ -1,6 +1,6 @@
 # OWASP coverage and RAPTOR-derived practices — implementation plan
 
-Status: active implementation (updated 2026-12-03). Core infrastructure for OW-0, OW-1 (O1/O2/O4), OW-2, OW-4 (metrics/schema), OW-5, OW-6a/6b, OW-7, OW-8a/8b, OW-9 (library), OW-10 (scorecard library/CLI), and OW-11 is merged; Wave 1 catalogue expansion, harness generalization for static calls and O2/O4, live pilots, and remaining CLI wiring are in progress. See `docs/SOLUTION_AUDIT.md` (2026-12-03 update) for the detailed audit and prioritized execution order.
+Status: active implementation (updated 2026-12-05). P0–P3 infrastructure is implemented: OW-0 through OW-11, Wave 1 confirmed end-to-end on real pilots, Wave 2 oracles/properties/negative controls (`O3` loopback listener, `O7` bounded measurement, `expression-injection`, `outbound-request`, `resource-exhaustion`), `OW-3` Ariadne graph sanitizer vertex cut, CVE/JAR intake (`tekmerion intake`, `confirm_cve` / `confirm_and_find_variants`), and `OW-10` gateway scorecard routing + optional second verifier consensus. Wave 2 live held-out pilots and Wave 3/4 oracles (`O5`, `O6`) remain next. See `docs/SOLUTION_AUDIT.md` for audit history.
 
 Tekmerion is a defensive research harness: it confirms security defects in
 open-source JVM libraries with reproducible, source-grounded evidence so that
@@ -83,9 +83,9 @@ column points at §4.
 | A01 Access control | `file-read-confinement` ✅ | 22, 73 | O2 | high | done (Wave 1) |
 | A05 / A02 | `xml-external-entity` ✅ | 611, 776 | O2, O3, O7 | high | done (Wave 1) |
 | A08 Integrity | `unsafe-deserialization` ✅ | 502 | O4, O1 | high | done (Wave 1) |
-| A05 Injection | `expression-injection` | 917, 94, 1336 | O4 | high | 2 |
-| A01 (SSRF) | `outbound-request` | 918, 441 | O3 | high | 2 |
-| A10 Resource | `resource-exhaustion` | 400, 1333, 674, 770 | O7 | high | 2 |
+| A05 Injection | `expression-injection` (catalogued + O4/control) | 917, 94, 1336 | O4 | high | 2 (pilot pending) |
+| A01 (SSRF) | `outbound-request` (catalogued + O3/control) | 918, 441 | O3 | high | 2 (pilot pending) |
+| A10 Resource | `resource-exhaustion` (catalogued + O7/control) | 400, 1333, 674, 770 | O7 | high | 2 (pilot pending) |
 | A05 Injection | `query-injection` | 89, 90, 643, 943 | O5 | medium | 3 |
 | A05 Injection | `markup-injection` | 79, 116 | O5 | medium | 3 |
 | A09 Logging | `log-and-header-injection` | 117, 93, 113 | O5 | medium | 3 |
@@ -443,10 +443,7 @@ meta-infrastructure:
 6. **Harden mechanical disqualifiers (`internal/validate/decide.go`):** ✅ Done (word-boundary matching, deterministic phrase ordering, and per-clause negation window rejecting false hits such as `"not by design"`, `"without any pre-planted symlink"`, and `"not informational only"`).
 7. **CLI refactor, tests and doc sync:** ✅ Done (`cmd/tekmerion` split across `main.go`, `pipeline.go`, `ledger.go`, `tools.go` with shared `loadBudget`/`loadModelStage`/`optionalOpenRouter` helpers and CLI unit tests in `tools_test.go`; stale timeout error message fixed; `README.md` and `docs/OWASP_COVERAGE_PLAN.md` synchronized).
 
-### P3 — Corpus-gated and post-Wave-1 work
-8. **`OW-3` Ariadne sanitizer cut:** implement once corpus metrics show
-   `missing_sanitizer` exceeds 10% of FPs.
-9. **Wave 2 oracles/properties (O3 loopback listener, O7 bounded measurement)**
-   and CVE/JAR intake (`confirm_cve`, `confirm_and_find_variants`).
-10. **Scorecard routing in `gateway` and optional second verifier (`OW-10`):**
-    enable once corpus volume supports statistically meaningful Wilson bounds.
+### P3 — Corpus-gated and post-Wave-1 work ✅ (implemented 2026-12-05)
+8. **`OW-3` Ariadne sanitizer cut:** ✅ Done — catalogued `sanitizers` in `catalogue.json` (`properties-4`), hash-verified graph vertex cut in `internal/ariadne/sanitizer_cut.go` (`LoadVerifiedGraph`, `ReachableWithout`, `SanitizerCutRoots`), and Recon ranking/gap integration (`Entry.SanitizerCut` ranks guarded entries below unguarded ones without closing them as safe).
+9. **Wave 2 oracles/properties (O3 loopback listener, O7 bounded measurement) and CVE/JAR intake:** ✅ Done — implemented O3 (`internal/experiment/o3.go`, private-netns 127.0.0.1 listener + `{"ref":"endpoint"}` harness token) and O7 (`internal/experiment/o7.go`, host `Rusage` CPU/RSS + wall-time scaling exponent decision rules where a limit kill alone is never a violation); added `expression-injection`, `outbound-request`, and `resource-exhaustion` to `catalogue.json` with negative controls under `testdata/controls/` and real-Java tests (`wave2_controls_test.go`); implemented `internal/intake` + `tekmerion intake` (`tekmerion-intake-1`, `tekmerion-cve-package-1`, `discovery` / `confirm_cve` / `confirm_and_find_variants`, binary-to-source bytecode correspondence checks, and stage-separated budgets).
+10. **Scorecard routing in `gateway` and optional second verifier (`OW-10`):** ✅ Done — `gateway.ExecuteRouted` + `RoutePolicy` / `RoutingRecord` (`internal/gateway/routing.go`) wired with Wilson-bound cheap-model selection and deterministic shadow sampling, `tekmerion scorecard -observe-*` persistence, and optional second verifier consensus (`validate-2`, `decideConsensus`, `-second-model` / `-second-replay` / `-scorecard` / `-cheap-model` in `cmdValidate`) that strictly narrows disagreements to `needs_validation` or `rejected`.

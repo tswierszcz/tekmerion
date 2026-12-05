@@ -1,0 +1,678 @@
+// Package intake implements versioned CVE and supplied-JAR intake
+// (tekmerion-intake-1, tekmerion-cve-package-1) supporting discovery,
+// confirm_cve, and confirm_and_find_variants goals with strict binary/source
+// correspondence checks and stage-separated budgets. Existing
+// tekmerion-project-1 manifests remain unchanged.
+package intake
+
+import (
+	"archive/zip"
+	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/tswierszcz/tekmerion/internal/jsonx"
+	"github.com/tswierszcz/tekmerion/internal/prepare"
+	"github.com/tswierszcz/tekmerion/internal/recon"
+	"github.com/tswierszcz/tekmerion/internal/state"
+)
+
+const (
+	SpecSchema       = "tekmerion-intake-1"
+	CVEPackageSchema = "tekmerion-cve-package-1"
+	PreparedSchema   = "tekmerion-intake-prepared-1"
+)
+
+const (
+	GoalDiscovery              = "discovery"
+	GoalConfirmCVE             = "confirm_cve"
+	GoalConfirmAndFindVariants = "confirm_and_find_variants"
+)
+
+const (
+	CorrespondenceBuildVerified = "build_verified"
+	CorrespondenceDeclared      = "declared"
+	CorrespondenceUnavailable   = "unavailable"
+	CorrespondenceConflicting   = "conflicting"
+)
+
+const maxLocalArtifactBytes = 256 << 10
+
+var (
+	cvePattern    = regexp.MustCompile(`^(CVE-[0-9]{4}-[0-9]{4,}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})$`)
+	commitPattern = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+)
+
+// Spec is a versioned research intake manifest supporting supplied JVM
+// binaries, pinned source repositories, optional CVE evidence packages, and
+// stage-separated budgets.
+type Spec struct {
+	Schema   string       `json:"schema_version"`
+	Goal     string       `json:"goal"`
+	Property string       `json:"property,omitempty"`
+	Target   TargetInput  `json:"target"`
+	CVE      *CVEInput    `json:"cve,omitempty"`
+	Budgets  StageBudgets `json:"budgets"`
+}
+
+// TargetInput declares the supplied binary and/or pinned source.
+type TargetInput struct {
+	Binary         string       `json:"binary,omitempty"`
+	ExpectedSHA256 string       `json:"expected_sha256,omitempty"`
+	Coordinates    string       `json:"coordinates,omitempty"`
+	Classpath      []string     `json:"classpath,omitempty"`
+	Source         *SourceInput `json:"source,omitempty"`
+}
+
+// SourceInput declares the pinned source repository and optional TM1 prepared
+// work directory used to check binary-to-source correspondence.
+type SourceInput struct {
+	Repository   string `json:"repository"`
+	Revision     string `json:"revision"`
+	PreparedWork string `json:"prepared_work,omitempty"`
+}
+
+// CVEInput declares a known vulnerability to confirm and/or hunt variants of.
+// Only ID is required in an identifier-only investigation.
+type CVEInput struct {
+	ID               string           `json:"id"`
+	References       []ReferenceInput `json:"references,omitempty"`
+	AffectedVersions []string         `json:"affected_versions,omitempty"`
+	FixCommit        string           `json:"fix_commit,omitempty"`
+	PatchFile        string           `json:"patch_file,omitempty"`
+	Reproducer       string           `json:"reproducer,omitempty"`
+	Notes            string           `json:"notes,omitempty"`
+}
+
+// ReferenceInput names an advisory URL and/or an offline cached local document.
+type ReferenceInput struct {
+	URL         string `json:"url,omitempty"`
+	File        string `json:"file,omitempty"`
+	RetrievedAt string `json:"retrieved_at,omitempty"`
+}
+
+// StageBudgets keeps confirmation, variant hunting, and broader discovery
+// allocations explicitly separate so confirmation failure never silently
+// spends variant or discovery funds.
+type StageBudgets struct {
+	Confirmation                      *state.BudgetConfig `json:"confirmation,omitempty"`
+	VariantHunting                    *state.BudgetConfig `json:"variant_hunting,omitempty"`
+	Discovery                         *state.BudgetConfig `json:"discovery,omitempty"`
+	AllowDiscoveryOnConfirmationError bool                `json:"allow_discovery_on_confirmation_failure,omitempty"`
+}
+
+// ParseSpec decodes and validates a tekmerion-intake-1 manifest strictly.
+func ParseSpec(raw []byte) (Spec, error) {
+	var s Spec
+	if err := jsonx.Decode(raw, &s, false); err != nil {
+		return s, err
+	}
+	return s, s.Validate()
+}
+
+func (s Spec) Validate() error {
+	if s.Schema != SpecSchema {
+		return fmt.Errorf("intake schema_version %q, want %q", s.Schema, SpecSchema)
+	}
+	switch s.Goal {
+	case GoalDiscovery, GoalConfirmCVE, GoalConfirmAndFindVariants:
+	default:
+		return fmt.Errorf("intake goal %q must be discovery, confirm_cve or confirm_and_find_variants", s.Goal)
+	}
+	if s.Property != "" {
+		if _, err := recon.SelectProperty(s.Property); err != nil {
+			return fmt.Errorf("intake property: %w", err)
+		}
+	}
+	if s.Target.Binary == "" && s.Target.Source == nil {
+		return fmt.Errorf("intake target requires at least one of binary or source")
+	}
+	if s.Target.Source != nil {
+		if strings.TrimSpace(s.Target.Source.Repository) == "" {
+			return fmt.Errorf("intake target.source.repository is required")
+		}
+		if !commitPattern.MatchString(s.Target.Source.Revision) {
+			return fmt.Errorf("intake target.source.revision %q must be a full commit id", s.Target.Source.Revision)
+		}
+	}
+	if s.Goal == GoalConfirmCVE || s.Goal == GoalConfirmAndFindVariants {
+		if s.CVE == nil {
+			return fmt.Errorf("intake goal %s requires a cve package (at least cve.id)", s.Goal)
+		}
+	}
+	if s.CVE != nil {
+		if !cvePattern.MatchString(s.CVE.ID) {
+			return fmt.Errorf("intake cve.id %q must be a CVE-YYYY-NNNN+ or GHSA-xxxx-xxxx-xxxx identifier", s.CVE.ID)
+		}
+		if s.CVE.FixCommit != "" && !commitPattern.MatchString(s.CVE.FixCommit) {
+			return fmt.Errorf("intake cve.fix_commit %q must be a full commit id", s.CVE.FixCommit)
+		}
+		if len(s.CVE.Notes) > 8000 || !utf8.ValidString(s.CVE.Notes) {
+			return fmt.Errorf("intake cve.notes must be valid UTF-8 of at most 8000 bytes")
+		}
+		for i, r := range s.CVE.References {
+			if strings.TrimSpace(r.URL) == "" && strings.TrimSpace(r.File) == "" {
+				return fmt.Errorf("intake cve.references[%d] needs url or file", i)
+			}
+			if r.RetrievedAt != "" {
+				if _, err := time.Parse(time.RFC3339, r.RetrievedAt); err != nil {
+					return fmt.Errorf("intake cve.references[%d].retrieved_at: %w", i, err)
+				}
+			}
+		}
+	}
+	for name, b := range map[string]*state.BudgetConfig{
+		"confirmation":    s.Budgets.Confirmation,
+		"variant_hunting": s.Budgets.VariantHunting,
+		"discovery":       s.Budgets.Discovery,
+	} {
+		if b != nil {
+			if err := b.Validate(); err != nil {
+				return fmt.Errorf("intake budgets.%s: %w", name, err)
+			}
+		}
+	}
+	switch s.Goal {
+	case GoalDiscovery:
+		if s.Budgets.Discovery == nil {
+			return fmt.Errorf("intake goal discovery requires budgets.discovery")
+		}
+	case GoalConfirmCVE:
+		if s.Budgets.Confirmation == nil {
+			return fmt.Errorf("intake goal confirm_cve requires budgets.confirmation")
+		}
+	case GoalConfirmAndFindVariants:
+		if s.Budgets.Confirmation == nil || s.Budgets.VariantHunting == nil {
+			return fmt.Errorf("intake goal confirm_and_find_variants requires separate budgets.confirmation and budgets.variant_hunting")
+		}
+	}
+	return nil
+}
+
+// BinaryRecord captures the authoritative identity of a supplied JVM binary.
+type BinaryRecord struct {
+	Path            string            `json:"path"`
+	SHA256          string            `json:"sha256"`
+	Size            int64             `json:"size"`
+	Coordinates     string            `json:"coordinates,omitempty"`
+	ManifestVersion string            `json:"manifest_version,omitempty"`
+	ClassCount      int               `json:"class_count"`
+	ClassHashes     map[string]string `json:"class_hashes,omitempty"`
+}
+
+// Correspondence records the verified relationship between a supplied binary
+// and source. A version string or repository URL alone never proves
+// correspondence.
+type Correspondence struct {
+	Status             string   `json:"status"` // build_verified | declared | unavailable | conflicting
+	AuthoritativeScope string   `json:"authoritative_scope"`
+	PreparedAppSHA256  string   `json:"prepared_app_sha256,omitempty"`
+	MatchedClasses     int      `json:"matched_classes,omitempty"`
+	ConflictingClasses []string `json:"conflicting_classes,omitempty"`
+	Reason             string   `json:"reason"`
+}
+
+// ReferenceSnapshot is one snapshotted or unverified advisory reference.
+type ReferenceSnapshot struct {
+	URL         string `json:"url,omitempty"`
+	File        string `json:"file,omitempty"`
+	RetrievedAt string `json:"retrieved_at,omitempty"`
+	SHA256      string `json:"sha256,omitempty"`
+	Size        int64  `json:"size,omitempty"`
+	Available   bool   `json:"available"`
+	Origin      string `json:"origin"`
+	Gap         string `json:"gap,omitempty"`
+}
+
+// CVEPackage is a reusable, versioned, content-addressed evidence package
+// prepared from a CVE input. Advisory statements remain claims to verify.
+type CVEPackage struct {
+	Schema           string              `json:"schema_version"`
+	PackageSHA256    string              `json:"package_sha256"`
+	ID               string              `json:"id"`
+	Origin           string              `json:"origin"`
+	PreparedAt       string              `json:"prepared_at"`
+	References       []ReferenceSnapshot `json:"references"`
+	AffectedVersions []string            `json:"affected_versions,omitempty"`
+	VersionConflicts []string            `json:"version_conflicts,omitempty"`
+	FixCommit        string              `json:"fix_commit,omitempty"`
+	PatchSHA256      string              `json:"patch_sha256,omitempty"`
+	ReproducerSHA256 string              `json:"reproducer_sha256,omitempty"`
+	Notes            string              `json:"notes,omitempty"`
+	Gaps             []string            `json:"gaps"`
+}
+
+// Prepared is the normalized output of intake preparation, ready to anchor
+// confirmation, variant hunting, and discovery runs under separate budgets.
+type Prepared struct {
+	Schema         string         `json:"schema_version"`
+	SpecSHA256     string         `json:"spec_sha256"`
+	Goal           string         `json:"goal"`
+	Property       string         `json:"property,omitempty"`
+	Binary         *BinaryRecord  `json:"binary,omitempty"`
+	Source         *SourceInput   `json:"source,omitempty"`
+	Correspondence Correspondence `json:"correspondence"`
+	CVEPackage     *CVEPackage    `json:"cve_package,omitempty"`
+	Budgets        StageBudgets   `json:"budgets"`
+	Gaps           []string       `json:"gaps"`
+}
+
+// Prepare loads an intake manifest file, inspects any supplied binary JAR,
+// verifies binary-to-source correspondence when a prepared build is supplied,
+// and builds a deterministic, content-addressed CVE evidence package.
+func Prepare(specPath string, now time.Time) (*Prepared, error) {
+	raw, err := os.ReadFile(specPath)
+	if err != nil {
+		return nil, err
+	}
+	spec, err := ParseSpec(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", specPath, err)
+	}
+	baseDir := filepath.Dir(specPath)
+	return PrepareSpec(spec, raw, baseDir, now)
+}
+
+// PrepareSpec runs intake preparation for an already-decoded Spec with
+// relative paths resolved against baseDir.
+func PrepareSpec(spec Spec, specRaw []byte, baseDir string, now time.Time) (*Prepared, error) {
+	if err := spec.Validate(); err != nil {
+		return nil, err
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	p := &Prepared{
+		Schema:     PreparedSchema,
+		SpecSHA256: sha256Prefixed(specRaw),
+		Goal:       spec.Goal,
+		Property:   spec.Property,
+		Source:     spec.Target.Source,
+		Budgets:    spec.Budgets,
+		Gaps:       []string{},
+	}
+
+	resolvePath := func(rel string) string {
+		if rel == "" || filepath.IsAbs(rel) {
+			return rel
+		}
+		return filepath.Join(baseDir, rel)
+	}
+
+	if spec.Target.Binary != "" {
+		binPath := resolvePath(spec.Target.Binary)
+		rec, err := inspectJAR(binPath, spec.Target.Coordinates)
+		if err != nil {
+			return nil, fmt.Errorf("supplied binary %s: %w", spec.Target.Binary, err)
+		}
+		p.Binary = rec
+		if spec.Target.ExpectedSHA256 != "" {
+			want := normalizeSHA(spec.Target.ExpectedSHA256)
+			if rec.SHA256 != want {
+				return nil, fmt.Errorf("supplied binary SHA-256 %s does not match expected_sha256 %s", rec.SHA256, want)
+			}
+		}
+	}
+
+	corr, corrGaps, err := evaluateCorrespondence(p.Binary, spec.Target.Source, resolvePath)
+	if err != nil {
+		return nil, err
+	}
+	p.Correspondence = corr
+	p.Gaps = append(p.Gaps, corrGaps...)
+
+	if spec.CVE != nil {
+		pkg, err := buildCVEPackage(spec.CVE, p.Binary, spec.Target.Coordinates, resolvePath, now)
+		if err != nil {
+			return nil, err
+		}
+		p.CVEPackage = pkg
+		p.Gaps = append(p.Gaps, pkg.Gaps...)
+	}
+
+	return p, nil
+}
+
+// AllowedStageBudget returns the immutable stage budget for a requested phase
+// ("confirmation", "variant_hunting", or "discovery"), enforcing that
+// confirmation failure never silently spends the discovery allocation unless
+// explicitly allowed by the intake manifest.
+func AllowedStageBudget(p *Prepared, stage string, confirmationSucceeded bool) (*state.BudgetConfig, error) {
+	if p == nil {
+		return nil, fmt.Errorf("nil prepared intake")
+	}
+	switch stage {
+	case "confirmation":
+		if p.Budgets.Confirmation == nil {
+			return nil, fmt.Errorf("intake goal %s has no confirmation budget", p.Goal)
+		}
+		return p.Budgets.Confirmation, nil
+	case "variant_hunting":
+		if p.Budgets.VariantHunting == nil {
+			return nil, fmt.Errorf("intake goal %s has no variant_hunting budget", p.Goal)
+		}
+		return p.Budgets.VariantHunting, nil
+	case "discovery":
+		if p.Budgets.Discovery == nil {
+			return nil, fmt.Errorf("intake goal %s has no discovery budget", p.Goal)
+		}
+		if p.Goal != GoalDiscovery && !confirmationSucceeded && !p.Budgets.AllowDiscoveryOnConfirmationError {
+			return nil, fmt.Errorf("discovery budget is blocked after confirmation failure (set allow_discovery_on_confirmation_failure explicitly to override)")
+		}
+		return p.Budgets.Discovery, nil
+	default:
+		return nil, fmt.Errorf("unknown intake budget stage %q", stage)
+	}
+}
+
+// Save writes intake-prepared.json (and cve-package.json when present) into
+// outDir, creating the directory if needed.
+func Save(outDir string, p *Prepared) error {
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return err
+	}
+	if p.CVEPackage != nil {
+		b, err := json.MarshalIndent(p.CVEPackage, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(outDir, "cve-package.json"), append(b, '\n'), 0o644); err != nil {
+			return err
+		}
+	}
+	b, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(outDir, "intake-prepared.json"), append(b, '\n'), 0o644)
+}
+
+func inspectJAR(path, coordinates string) (*BinaryRecord, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		return nil, fmt.Errorf("open jar: %w", err)
+	}
+	defer zr.Close()
+
+	classes := map[string]string{}
+	manifestVersion := ""
+	for _, f := range zr.File {
+		if strings.HasSuffix(f.Name, ".class") {
+			rc, err := f.Open()
+			if err != nil {
+				return nil, err
+			}
+			h := sha256.New()
+			_, cerr := io.Copy(h, rc)
+			_ = rc.Close()
+			if cerr != nil {
+				return nil, cerr
+			}
+			classes[f.Name] = "sha256:" + hex.EncodeToString(h.Sum(nil))
+		} else if f.Name == "META-INF/MANIFEST.MF" {
+			rc, err := f.Open()
+			if err == nil {
+				manifestVersion = parseManifestVersion(rc)
+				_ = rc.Close()
+			}
+		}
+	}
+	return &BinaryRecord{
+		Path:            filepath.ToSlash(path),
+		SHA256:          sha256Prefixed(raw),
+		Size:            int64(len(raw)),
+		Coordinates:     coordinates,
+		ManifestVersion: manifestVersion,
+		ClassCount:      len(classes),
+		ClassHashes:     classes,
+	}, nil
+}
+
+func parseManifestVersion(r io.Reader) string {
+	sc := bufio.NewScanner(io.LimitReader(r, 64<<10))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		for _, prefix := range []string{"Implementation-Version:", "Bundle-Version:", "Specification-Version:"} {
+			if strings.HasPrefix(line, prefix) {
+				v := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+				if v != "" {
+					return v
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func evaluateCorrespondence(bin *BinaryRecord, src *SourceInput, resolve func(string) string) (Correspondence, []string, error) {
+	if bin == nil && src != nil {
+		if src.PreparedWork != "" {
+			if _, err := prepare.Verify(resolve(src.PreparedWork)); err != nil {
+				return Correspondence{}, nil, fmt.Errorf("prepared_work %s: %w", src.PreparedWork, err)
+			}
+			return Correspondence{
+				Status:             CorrespondenceBuildVerified,
+				AuthoritativeScope: "prepared_build",
+				Reason:             "source-only intake backed by a verified TM1 prepared build",
+			}, nil, nil
+		}
+		return Correspondence{
+			Status:             CorrespondenceDeclared,
+			AuthoritativeScope: "source_only",
+			Reason:             "source revision declared without a supplied binary or verified TM1 build",
+		}, []string{"no supplied binary or TM1 build verified; findings require build and runtime verification"}, nil
+	}
+
+	// Supplied binary is always authoritative for binary-level confirmation.
+	if src == nil {
+		return Correspondence{
+			Status:             CorrespondenceUnavailable,
+			AuthoritativeScope: "supplied_binary",
+			Reason:             "binary-only intake: no source repository or revision supplied",
+		}, []string{"source repository is unavailable; source-level claims are limited until matching source is supplied"}, nil
+	}
+	if src.PreparedWork == "" {
+		return Correspondence{
+			Status:             CorrespondenceDeclared,
+			AuthoritativeScope: "supplied_binary",
+			Reason:             "source revision is declared alongside the supplied binary without a build-verified comparison",
+		}, []string{"binary-to-source correspondence is declared only; a version string or source link does not prove the supplied binary matches the source revision"}, nil
+	}
+	v, err := prepare.Verify(resolve(src.PreparedWork))
+	if err != nil {
+		return Correspondence{}, nil, fmt.Errorf("prepared_work %s: %w", src.PreparedWork, err)
+	}
+	appPath := filepath.Join(v.Work, "out", filepath.FromSlash(v.Run.Artifacts.App.Path))
+	appRec, err := inspectJAR(appPath, "")
+	if err != nil {
+		return Correspondence{}, nil, fmt.Errorf("prepared app jar %s: %w", appPath, err)
+	}
+	if bin.SHA256 == appRec.SHA256 {
+		return Correspondence{
+			Status:             CorrespondenceBuildVerified,
+			AuthoritativeScope: "supplied_binary",
+			PreparedAppSHA256:  appRec.SHA256,
+			MatchedClasses:     bin.ClassCount,
+			Reason:             "supplied binary SHA-256 matches the TM1 prepared build output exactly",
+		}, nil, nil
+	}
+	// Compare per-class bytecode hashes (JAR timestamps/order can differ across builds).
+	var conflicts []string
+	matched := 0
+	for cls, h := range bin.ClassHashes {
+		if ah, ok := appRec.ClassHashes[cls]; !ok {
+			conflicts = append(conflicts, "only-in-supplied:"+cls)
+		} else if ah != h {
+			conflicts = append(conflicts, "bytecode-diff:"+cls)
+		} else {
+			matched++
+		}
+	}
+	for cls := range appRec.ClassHashes {
+		if _, ok := bin.ClassHashes[cls]; !ok {
+			conflicts = append(conflicts, "only-in-prepared:"+cls)
+		}
+	}
+	sort.Strings(conflicts)
+	if len(conflicts) == 0 && bin.ClassCount > 0 {
+		return Correspondence{
+			Status:             CorrespondenceBuildVerified,
+			AuthoritativeScope: "supplied_binary",
+			PreparedAppSHA256:  appRec.SHA256,
+			MatchedClasses:     matched,
+			Reason:             "all class bytecode hashes in the supplied binary match the TM1 prepared build (container metadata differs)",
+		}, nil, nil
+	}
+	if len(conflicts) > 32 {
+		conflicts = append(conflicts[:32], fmt.Sprintf("... (%d more)", len(conflicts)-32))
+	}
+	return Correspondence{
+		Status:             CorrespondenceConflicting,
+		AuthoritativeScope: "supplied_binary",
+		PreparedAppSHA256:  appRec.SHA256,
+		MatchedClasses:     matched,
+		ConflictingClasses: conflicts,
+		Reason:             fmt.Sprintf("supplied binary differs from prepared build across %d class entries; supplied binary remains authoritative for binary-level confirmation", len(conflicts)),
+	}, []string{"binary-to-source correspondence is conflicting; source-only discoveries must be verified directly against the supplied binary before attribution"}, nil
+}
+
+func buildCVEPackage(in *CVEInput, bin *BinaryRecord, coords string, resolve func(string) string, now time.Time) (*CVEPackage, error) {
+	pkg := &CVEPackage{
+		Schema:           CVEPackageSchema,
+		ID:               in.ID,
+		Origin:           "advisory_claim",
+		PreparedAt:       now.UTC().Format(time.RFC3339),
+		References:       []ReferenceSnapshot{},
+		AffectedVersions: append([]string{}, in.AffectedVersions...),
+		FixCommit:        in.FixCommit,
+		Notes:            in.Notes,
+		Gaps:             []string{"advisory statements, affected-version claims and supplied reproducers remain unverified claims until reproduced and independently validated"},
+	}
+
+	if len(in.References) == 0 {
+		pkg.Gaps = append(pkg.Gaps, "identifier-only CVE intake: no advisory references were supplied")
+	}
+	for _, ref := range in.References {
+		snap := ReferenceSnapshot{
+			URL:         ref.URL,
+			File:        ref.File,
+			RetrievedAt: ref.RetrievedAt,
+			Origin:      "advisory_claim",
+		}
+		if ref.File != "" {
+			b, err := readBounded(resolve(ref.File), maxLocalArtifactBytes)
+			if err != nil {
+				snap.Available = false
+				snap.Gap = fmt.Sprintf("local reference %q unavailable: %v", ref.File, err)
+				pkg.Gaps = append(pkg.Gaps, snap.Gap)
+			} else {
+				snap.Available = true
+				snap.SHA256 = sha256Prefixed(b)
+				snap.Size = int64(len(b))
+				if snap.RetrievedAt == "" {
+					snap.RetrievedAt = now.UTC().Format(time.RFC3339)
+				}
+			}
+		} else {
+			snap.Available = false
+			snap.Gap = fmt.Sprintf("remote reference %q not snapshotted locally (offline intake)", ref.URL)
+			pkg.Gaps = append(pkg.Gaps, snap.Gap)
+		}
+		pkg.References = append(pkg.References, snap)
+	}
+
+	if in.PatchFile != "" {
+		b, err := readBounded(resolve(in.PatchFile), maxLocalArtifactBytes)
+		if err != nil {
+			pkg.Gaps = append(pkg.Gaps, fmt.Sprintf("supplied patch_file %q unavailable: %v", in.PatchFile, err))
+		} else {
+			pkg.PatchSHA256 = sha256Prefixed(b)
+		}
+	}
+	if in.Reproducer != "" {
+		b, err := readBounded(resolve(in.Reproducer), maxLocalArtifactBytes)
+		if err != nil {
+			pkg.Gaps = append(pkg.Gaps, fmt.Sprintf("supplied reproducer %q unavailable: %v", in.Reproducer, err))
+		} else {
+			pkg.ReproducerSHA256 = sha256Prefixed(b)
+		}
+	}
+
+	// Check declared/manifest target version against advisory affected_versions claims.
+	targetVer := versionFromCoordinates(coords)
+	if targetVer == "" && bin != nil {
+		targetVer = bin.ManifestVersion
+	}
+	if targetVer != "" && len(in.AffectedVersions) > 0 {
+		matched := false
+		for _, v := range in.AffectedVersions {
+			if strings.TrimSpace(v) == targetVer {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			conflict := fmt.Sprintf("target version %q is not listed in advisory affected_versions %v", targetVer, in.AffectedVersions)
+			pkg.VersionConflicts = append(pkg.VersionConflicts, conflict)
+			pkg.Gaps = append(pkg.Gaps, "conflicting version claim: "+conflict)
+		}
+	}
+
+	// Deterministic content hash excludes PreparedAt so identical inputs yield
+	// identical package hashes across runs.
+	hashable := *pkg
+	hashable.PackageSHA256 = ""
+	hashable.PreparedAt = ""
+	b, err := json.Marshal(hashable)
+	if err != nil {
+		return nil, err
+	}
+	pkg.PackageSHA256 = sha256Prefixed(b)
+	return pkg, nil
+}
+
+func versionFromCoordinates(coords string) string {
+	parts := strings.Split(strings.TrimSpace(coords), ":")
+	if len(parts) >= 3 {
+		return parts[2]
+	}
+	return ""
+}
+
+func readBounded(path string, maxBytes int64) ([]byte, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if fi.Size() > maxBytes {
+		return nil, fmt.Errorf("exceeds %d byte cap", maxBytes)
+	}
+	return os.ReadFile(path)
+}
+
+func sha256Prefixed(b []byte) string {
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func normalizeSHA(s string) string {
+	s = strings.TrimSpace(strings.ToLower(s))
+	if strings.HasPrefix(s, "sha256:") {
+		return s
+	}
+	return "sha256:" + s
+}

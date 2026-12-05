@@ -355,7 +355,12 @@ func witnessPaths(roots []string, effect, sources map[string][][]string) (source
 // nil) it orders by effect path, then identity. With sources it marks entries
 // lacking either path as outside and orders the rest by the sum of both
 // paths, then effect path, then identity, with outside entries last.
-func selectEntries(entries []Entry, effect, sources map[string]int) {
+//
+// When sanitizerCut (OW-3) marks roots whose paths to effect calls are all
+// disconnected upon removing sanitizer-calling vertices, entries whose
+// effect-reaching roots are all cut receive SanitizerCut=true and rank below
+// unguarded entries. They are never excluded or marked safe.
+func selectEntries(entries []Entry, effect, sources map[string]int, sanitizerCut map[string]bool) {
 	shortest := func(roots []string, d map[string]int) int {
 		best := 0
 		for _, root := range roots {
@@ -371,18 +376,36 @@ func selectEntries(entries []Entry, effect, sources map[string]int) {
 			entries[i].SourcePathNodes = shortest(entries[i].RootNodes, sources)
 			entries[i].outside = entries[i].EffectPathNodes == 0 || entries[i].SourcePathNodes == 0
 		}
-	}
-	key := func(e Entry) (bool, int, int) {
-		if sources != nil {
-			return e.outside, e.EffectPathNodes + e.SourcePathNodes, e.EffectPathNodes
+		entries[i].SanitizerCut = false
+		if len(sanitizerCut) > 0 && entries[i].EffectPathNodes > 0 {
+			allCut := true
+			anyEffectRoot := false
+			for _, root := range entries[i].RootNodes {
+				if _, ok := effect[root]; ok {
+					anyEffectRoot = true
+					if !sanitizerCut[root] {
+						allCut = false
+						break
+					}
+				}
+			}
+			entries[i].SanitizerCut = anyEffectRoot && allCut
 		}
-		return e.EffectPathNodes == 0, e.EffectPathNodes, 0
+	}
+	key := func(e Entry) (bool, bool, int, int) {
+		if sources != nil {
+			return e.outside, e.SanitizerCut, e.EffectPathNodes + e.SourcePathNodes, e.EffectPathNodes
+		}
+		return e.EffectPathNodes == 0, e.SanitizerCut, e.EffectPathNodes, 0
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
-		oi, si, ei := key(entries[i])
-		oj, sj, ej := key(entries[j])
+		oi, ci, si, ei := key(entries[i])
+		oj, cj, sj, ej := key(entries[j])
 		if oi != oj {
 			return !oi
+		}
+		if ci != cj {
+			return !ci
 		}
 		if si != sj {
 			return si < sj
@@ -392,4 +415,37 @@ func selectEntries(entries []Entry, effect, sources map[string]int) {
 		}
 		return entries[i].ID < entries[j].ID
 	})
+}
+
+// sanitizerCutForBundle evaluates the OW-3 vertex cut over the frozen,
+// hash-verified Ariadne bundle graph: it finds all nodes calling property
+// effect calls and all nodes calling property sanitizers, then checks which
+// effect-reaching roots lose all paths to effect calls when sanitizer nodes
+// are excluded. Synthetic bundles without graph datasets return nil, nil.
+func sanitizerCutForBundle(bundleDir, analysisID string, property Property, effect map[string][][]string) (map[string]bool, error) {
+	if len(property.Sanitizers) == 0 || len(effect) == 0 {
+		return nil, nil
+	}
+	g, err := ariadne.LoadVerifiedGraph(bundleDir, analysisID)
+	if err != nil {
+		if err == ariadne.ErrNoGraphDatasets {
+			return nil, nil
+		}
+		return nil, err
+	}
+	toMatchers := func(sets []CallSet) []ariadne.CallMatcher {
+		out := make([]ariadne.CallMatcher, 0, len(sets))
+		for _, s := range sets {
+			out = append(out, ariadne.CallMatcher{DeclaredClassPrefix: s.DeclaredClassPrefix, Methods: s.Methods})
+		}
+		return out
+	}
+	sinks := g.MatchingCallers(toMatchers(property.EffectCalls))
+	sanitizers := g.MatchingCallers(toMatchers(property.Sanitizers))
+	effectRoots := make([]string, 0, len(effect))
+	for root := range effect {
+		effectRoots = append(effectRoots, root)
+	}
+	sort.Strings(effectRoots)
+	return g.SanitizerCutRoots(effectRoots, sinks, sanitizers), nil
 }

@@ -7,26 +7,30 @@ import (
 
 // Decision is the versioned mapping from independent axes to a report label.
 type Decision struct {
-	Schema          string   `json:"schema_version"`
-	Rules           string   `json:"rules"`
-	CandidateID     string   `json:"candidate_id"`
-	Label           string   `json:"label"`
-	Reason          string   `json:"reason"`
-	Verifier        string   `json:"verifier"`
-	VerifierReason  string   `json:"verifier_reason"`
-	Refuted         []string `json:"refuted_claims"`
-	Unresolved      []string `json:"unresolved_facts"`
-	Declared        []string `json:"declared_premises"`
-	Reproduction    string   `json:"reproduction"`
-	Replay          string   `json:"fresh_replay"`
-	Defect          string   `json:"defect"`
-	Novelty         string   `json:"novelty"`
-	EvidenceClass   string   `json:"evidence_class,omitempty"`
-	Disqualifiers   []string `json:"disqualifiers,omitempty"`
-	Contradictions  []string `json:"contradictions,omitempty"`
-	OutputSHA       string   `json:"verifier_output_sha256"`
-	ReplaySHA       string   `json:"replay_sha256"`
-	ExperimentRunID string   `json:"experiment_run_id"`
+	Schema               string   `json:"schema_version"`
+	Rules                string   `json:"rules"`
+	CandidateID          string   `json:"candidate_id"`
+	Label                string   `json:"label"`
+	Reason               string   `json:"reason"`
+	Verifier             string   `json:"verifier"`
+	VerifierReason       string   `json:"verifier_reason"`
+	Refuted              []string `json:"refuted_claims"`
+	Unresolved           []string `json:"unresolved_facts"`
+	Declared             []string `json:"declared_premises"`
+	Reproduction         string   `json:"reproduction"`
+	Replay               string   `json:"fresh_replay"`
+	Defect               string   `json:"defect"`
+	Novelty              string   `json:"novelty"`
+	EvidenceClass        string   `json:"evidence_class,omitempty"`
+	Disqualifiers        []string `json:"disqualifiers,omitempty"`
+	Contradictions       []string `json:"contradictions,omitempty"`
+	SecondVerifier       string   `json:"second_verifier,omitempty"`
+	SecondVerifierReason string   `json:"second_verifier_reason,omitempty"`
+	SecondOutputSHA      string   `json:"second_verifier_output_sha256,omitempty"`
+	VerifierDisagreement bool     `json:"verifier_disagreement,omitempty"`
+	OutputSHA            string   `json:"verifier_output_sha256"`
+	ReplaySHA            string   `json:"replay_sha256"`
+	ExperimentRunID      string   `json:"experiment_run_id"`
 }
 
 // decide applies tekmerion-decision-rules-5 (rules 1-4 date from revision 3):
@@ -104,6 +108,50 @@ func decide(d *Decision, c Context, o Output) {
 	}
 	narrow := contradictions(d, c, o)
 	disqualify(d, c, narrow)
+}
+
+// decideConsensus applies decide on the primary verifier and then folds in an
+// optional independent second verifier (OW-10 / R12). Consensus strictly
+// narrows and never widens a label:
+//   - If the second verifier refutes any claim, the candidate is rejected.
+//   - If the two verifiers disagree without mechanical refutation, a would-be
+//     confirmed label is capped at needs_validation and the disagreement is
+//     recorded in Contradictions and Unresolved.
+func decideConsensus(d *Decision, c Context, primary Output, second *Output, secondSHA string) {
+	decide(d, c, primary)
+	if second == nil {
+		return
+	}
+	d.SecondVerifier = second.Decision
+	d.SecondVerifierReason = second.Reason
+	d.SecondOutputSHA = secondSHA
+
+	if primary.Decision != second.Decision {
+		d.VerifierDisagreement = true
+		msg := "verifier-disagreement: primary verifier returned " + primary.Decision + " while second verifier returned " + second.Decision
+		d.Contradictions = append(d.Contradictions, msg)
+	}
+	if second.Decision == "refuted" {
+		for _, a := range second.Claims {
+			if a.Status == "refuted" && !slices.Contains(d.Refuted, a.Claim) {
+				d.Refuted = append(d.Refuted, a.Claim)
+			}
+		}
+		if d.Label != "rejected" {
+			d.Label, d.Defect = "rejected", "rejected"
+			d.Reason = "the second independent verifier refuted: " + strings.Join(d.Refuted, ", ")
+			if d.Reproduction == "reproduced" {
+				d.Reason += "; the reproduced effect does not restore a refuted premise"
+			}
+		}
+		return
+	}
+	if d.Label == "confirmed" && second.Decision != "supported" {
+		note := "second independent verifier disagreed (" + second.Decision + "): " + second.Reason
+		d.Label, d.Defect = "needs_validation", "candidate"
+		d.Unresolved = append(d.Unresolved, note)
+		d.Reason = "primary verifier supported and effect reproduced, but second verifier disagreed (" + second.Decision + "); capped at needs_validation (OW-10)"
+	}
 }
 
 // contradictions applies rule 6. It records each disagreement between axes in
