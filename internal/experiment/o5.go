@@ -79,7 +79,7 @@ func (o structuralOracle) Prepare(_ Case, _ string) (OraclePlan, error) {
 	if err != nil {
 		return OraclePlan{}, err
 	}
-	return OraclePlan{Args: []string{m}, Secrets: []string{m}}, nil
+	return OraclePlan{Args: []string{m}, Secrets: []string{m}, Marker: m}, nil
 }
 
 func (o structuralOracle) Evaluate(obs OracleInput) Verdict {

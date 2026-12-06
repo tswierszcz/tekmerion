@@ -164,6 +164,37 @@ func (t Template) ValidateStructure() error {
 	return nil
 }
 
+// RefersTo reports whether any value token of the template, at any depth,
+// is {"ref": ref}.
+func (t Template) RefersTo(ref string) bool {
+	var vals func([]Value) bool
+	vals = func(vs []Value) bool {
+		for _, v := range vs {
+			if v.Ref == ref || (v.New != nil && vals(v.New.Args)) {
+				return true
+			}
+		}
+		return false
+	}
+	steps := func(st []Step) bool {
+		for _, s := range st {
+			if vals(s.Args) {
+				return true
+			}
+		}
+		return false
+	}
+	if vals(t.Setup.Args) || vals(t.Call.Args) || steps(t.Call.Then) {
+		return true
+	}
+	for _, c := range t.Setup.Calls {
+		if vals(c.Args) || steps(c.Then) {
+			return true
+		}
+	}
+	return false
+}
+
 var descriptorPattern = regexp.MustCompile(`^\(.*\).+$`)
 
 // validate rejects a value token that sets no field or more than one.

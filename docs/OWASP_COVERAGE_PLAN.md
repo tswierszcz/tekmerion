@@ -502,7 +502,19 @@ Increments:
   mechanism keys and OWASP mapping; negative controls under
   `testdata/controls/<property>/` and a real-Java weak-fixture-vs-control test
   per property (as `wave2_controls_test.go`).
-- **W3-2 — generated harness for O5.** Template support for building the
+- **W3-2 — generated harness for O5.** ✅ Done — case arguments may carry
+  the placeholder `{{marker}}`; the run substitutes the per-case O5 marker
+  (`OraclePlan.Marker`) into the worker argv only, so the spec records the
+  placeholder and every run and replay mints its own marker. This works for
+  every harness source (inline template, `harness_from: candidate`, checked-in
+  harness, intake reproducer) with no template or Hunt prompt change: the
+  template passes the payload as `{"arg":N}` or a materialised input. Spec
+  checks: the placeholder is refused outside the O5 oracles; under O5 a
+  generated harness needs it in every candidate case unless the template
+  passes `{"ref":"nonce"}` itself (marker as an element/column name). Tests:
+  substitution, placement validation, and a rendered template run under real
+  Java (weak target violates O5a, encoding target holds, same case).
+  Original scope: template support for building the
   payload around the marker, so Hunt-proposed harnesses (OW-6b) work for the
   three properties.
 - **W3-3 — held-out pilots.** One public-advisory pilot per property with a
