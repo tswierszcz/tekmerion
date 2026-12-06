@@ -477,7 +477,7 @@ truncated capture with no violation is `not_evaluated`.
 
 | Oracle | Property | Violation (reference parser) |
 |---|---|---|
-| `markup-structure` (O5a) | `markup-injection` (CWE-79, 116) | an HTML5 tag-open state yields a start/end tag whose name contains `M`, or an attribute whose name contains `M` |
+| `markup-structure` (O5a) | `markup-injection` (CWE-79, 116) | an HTML5 tag-open state yields a start/end tag whose name contains `M`, or an attribute whose name contains `M` (raw-text elements follow the classic "in select" mode: inside select only script switches) |
 | `line-structure` (O5b) | `log-and-header-injection` (CWE-117, 93, 113) | after splitting on CR, LF, CRLF, NEL, U+2028/2029, a line begins (after spaces/tabs) with `M`: the input forged a new record/header |
 | `query-structure` (O5c) | `query-injection` (CWE-89, 943) | a SQL lexer finds `M` in a token that is not a string literal, quoted identifier or comment: the input left the literal it was bound to |
 
@@ -517,7 +517,21 @@ Increments:
   Original scope: template support for building the
   payload around the marker, so Hunt-proposed harnesses (OW-6b) work for the
   three properties.
-- **W3-3 — held-out pilots.** One public-advisory pilot per property with a
+- **W3-3 — held-out pilots.** Selection (2026-12-06, advisories and fix
+  diffs checked): `log-and-header-injection` → Jenkins
+  `support-log-formatter` 1.3 → 1.3.1 (CVE-2025-59476, fix `6ac0a7e`
+  prefixes `[LF]> ` to injected lines; U+2028/NEL not handled — a variant
+  lead); `query-injection` → Spring Data JPA `QueryUtils.applySorting`
+  (CVE-2016-6652, fix `b8e7fec`); `markup-injection` → OWASP AntiSamy
+  1.6.6.1 → 1.6.7 (CVE-2022-29577), which needed O5a to model the classic
+  "in select" insertion mode (style is not raw text inside select): with the
+  marker as the smuggled attribute, real 1.6.6.1 output violates and 1.6.7
+  holds. Rejected: json-sanitizer CVE-2021-23899 (its contract is script
+  embedding; both versions emit `<M>`), commons-email CVE-2017-9801
+  (JavaMail folds the injected CRLF into a continuation line, which O5b's
+  leading-whitespace trim would misread), pgjdbc CVE-2024-1597 (needs a
+  server: `SimpleParameterList` is package-private), jsoup CVE-2015-6748
+  (an `isValid` differential, not an output). Original scope: One public-advisory pilot per property with a
   fix commit (pre-fix target, fix as corrected control), confirmed end to end
   like Waves 1–2; corpus entries and an export metrics note.
 - **W3-4 — O6 forgery acceptance + `trust-verification`** (loopback TLS with a
