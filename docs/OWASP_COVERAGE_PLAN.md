@@ -488,7 +488,15 @@ Increments:
   table-driven parser tests (escaped/quoted/commented forms hold; breakout
   forms violate; truncation is `not_evaluated`; the harness-result line is
   ignored). No catalogue change yet.
-- **W3-1 — catalogue properties-5.** `markup-injection`,
+- **W3-1 — catalogue properties-5.** ✅ Done — catalogue entries name the
+  concrete O5 oracle (`markup-structure`, `line-structure`,
+  `query-structure`; `knownOracles` replaces the family name
+  `structural-parse`), so experiment specs default to it;
+  `log-and-header-injection` maps to A09 (CWE-117 first), the other two to
+  A05. Controls `SafeMarkupWriter`, `SafeRecordWriter`, `SafeQueryBuilder`;
+  `wave3_controls_test.go` runs weak fixtures (incl. a CR/LF-only filter that
+  misses U+2028/2029) against them under real Java.
+  Original scope: `markup-injection`,
   `log-and-header-injection`, `query-injection` with boundary, invariant,
   effect calls, sanitizers, SAST rules, negative-space questions, exemplars,
   mechanism keys and OWASP mapping; negative controls under

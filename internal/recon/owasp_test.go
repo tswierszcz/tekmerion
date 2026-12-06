@@ -110,6 +110,7 @@ func TestNegativeSpacePresentAndValidated(t *testing.T) {
 		"file-confinement", "command-execution",
 		"file-read-confinement", "xml-external-entity", "unsafe-deserialization",
 		"expression-injection", "outbound-request", "resource-exhaustion",
+		"markup-injection", "log-and-header-injection", "query-injection",
 	} {
 		p, err := selectProperty(id)
 		if err != nil {
@@ -128,12 +129,15 @@ func TestNegativeSpacePresentAndValidated(t *testing.T) {
 
 func TestWave1PropertiesCatalogued(t *testing.T) {
 	want := map[string]struct{ version, owasp, oracle string }{
-		"file-read-confinement":  {"file-read-confinement-1", "A01", "canary-disclosure"},
-		"xml-external-entity":    {"xml-external-entity-1", "A05", "canary-disclosure"},
-		"unsafe-deserialization": {"unsafe-deserialization-1", "A08", "evaluation-sentinel"},
-		"expression-injection":   {"expression-injection-1", "A05", "evaluation-sentinel"},
-		"outbound-request":       {"outbound-request-1", "A01", "loopback-listener"},
-		"resource-exhaustion":    {"resource-exhaustion-1", "A10", "bounded-measurement"},
+		"file-read-confinement":    {"file-read-confinement-1", "A01", "canary-disclosure"},
+		"xml-external-entity":      {"xml-external-entity-1", "A05", "canary-disclosure"},
+		"unsafe-deserialization":   {"unsafe-deserialization-1", "A08", "evaluation-sentinel"},
+		"expression-injection":     {"expression-injection-1", "A05", "evaluation-sentinel"},
+		"outbound-request":         {"outbound-request-1", "A01", "loopback-listener"},
+		"resource-exhaustion":      {"resource-exhaustion-1", "A10", "bounded-measurement"},
+		"markup-injection":         {"markup-injection-1", "A05", "markup-structure"},
+		"log-and-header-injection": {"log-and-header-injection-1", "A09", "line-structure"},
+		"query-injection":          {"query-injection-1", "A05", "query-structure"},
 	}
 	for id, w := range want {
 		p, err := selectProperty(id)

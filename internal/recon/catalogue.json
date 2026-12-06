@@ -1,6 +1,6 @@
 {
   "schema_version": "tekmerion-property-catalogue-3",
-  "revision": "properties-4",
+  "revision": "properties-5",
   "properties": [
     {
       "id": "file-confinement",
@@ -699,6 +699,276 @@
         "What explicit size, depth, expansion-ratio or timeout bounds guard parsing and matching?",
         "Does the algorithm exhibit super-linear time or memory scaling across input sizes n, 2n and 4n?",
         "Which deployment resource-limit and input-size assumptions remain unknown?"
+      ],
+      "status": "candidate property; applicability requires source-grounded assessment"
+    },
+    {
+      "id": "markup-injection",
+      "version": "markup-injection-1",
+      "boundary": "caller-controlled-input=>markup-output-structure",
+      "invariant": "Under the declared caller/configuration assumptions, lower-trust input that reaches HTML or XML output is emitted only as character data or attribute values and never creates, closes or renames elements or attributes in that output.",
+      "unit_noun": "markup-injection",
+      "effect_phrase": "emits HTML or XML markup through a servlet or JSP writer, java.io.PrintWriter, javax.xml.stream.XMLStreamWriter, jsoup or an HTML sanitizer",
+      "effect_noun": "markup-output effect",
+      "cwe": ["79", "116"],
+      "owasp": "A05",
+      "oracle": "markup-structure",
+      "evidence_class": "observable",
+      "sanitizers": [
+        {
+          "declared_class_prefix": "org.owasp.encoder.Encode",
+          "methods": ["forHtml", "forHtmlContent", "forHtmlAttribute", "forXml", "forXmlContent", "forXmlAttribute"]
+        },
+        {
+          "declared_class_prefix": "org.apache.commons.text.StringEscapeUtils",
+          "methods": ["escapeHtml4", "escapeXml10", "escapeXml11"]
+        },
+        {
+          "declared_class_prefix": "org.apache.commons.lang3.StringEscapeUtils",
+          "methods": ["escapeHtml4", "escapeXml10", "escapeXml11"]
+        },
+        {
+          "declared_class_prefix": "org.springframework.web.util.HtmlUtils",
+          "methods": ["htmlEscape"]
+        }
+      ],
+      "sast_rules": ["java/xss", "java/reflected-xss", "java/stored-xss", "java-xss", "raptor.java.xss"],
+      "negative_space": [
+        "Is lower-trust text encoded for the exact output context (element content, attribute value, raw-text element such as style or script) before it is written, or is one encoder reused for every context?",
+        "Does a sanitizer or serializer re-emit the content of raw-text elements (style, script, textarea, title) without encoding, so a closing tag inside them opens new markup?",
+        "Do alternate rendering, error-page or fragment entry points write lower-trust text without the encoding the main path applies?"
+      ],
+      "exemplars": [
+        {
+          "cve": "CVE-2022-29577",
+          "sink": "org.owasp.validator.html.AntiSamy.scan (serialized clean output)",
+          "mechanism": "raw-text-element-breakout",
+          "note": "The output serializer does not encode the content of STYLE elements, so crafted style content smuggles new HTML tags into the supposedly clean output."
+        },
+        {
+          "cve": "CVE-2021-42575",
+          "sink": "org.owasp.html.PolicyFactory.sanitize",
+          "mechanism": "sanitizer-policy-bypass",
+          "note": "A policy that allows STYLE together with SELECT/OPTION elements is not enforced correctly, so markup the policy should strip reaches the sanitized output."
+        }
+      ],
+      "mechanism_keys": [
+        "missing-output-encoding",
+        "wrong-context-encoding",
+        "raw-text-element-breakout",
+        "sanitizer-policy-bypass",
+        "attribute-name-injection",
+        "alternate-entry",
+        "other"
+      ],
+      "effect_calls": [
+        {
+          "declared_class_prefix": "javax.servlet.ServletResponse",
+          "methods": ["getWriter", "getOutputStream"]
+        },
+        {
+          "declared_class_prefix": "jakarta.servlet.ServletResponse",
+          "methods": ["getWriter", "getOutputStream"]
+        },
+        {
+          "declared_class_prefix": "javax.servlet.jsp.JspWriter",
+          "methods": ["print", "println", "write"]
+        },
+        {
+          "declared_class_prefix": "java.io.PrintWriter",
+          "methods": ["print", "println", "write", "printf", "format"]
+        },
+        {
+          "declared_class_prefix": "javax.xml.stream.XMLStreamWriter",
+          "methods": ["writeStartElement", "writeEmptyElement", "writeAttribute", "writeCData", "writeComment"]
+        },
+        {
+          "declared_class_prefix": "org.jsoup.nodes.Element",
+          "methods": ["html", "append", "prepend", "before", "after", "attr"]
+        },
+        {
+          "declared_class_prefix": "org.owasp.validator.html.AntiSamy",
+          "methods": ["scan"]
+        },
+        {
+          "declared_class_prefix": "org.owasp.html.PolicyFactory",
+          "methods": ["sanitize"]
+        }
+      ],
+      "questions": [
+        "Which strings can the lower-trust caller place into HTML or XML output, and in which output context does each land?",
+        "Which encoder, escaper or sanitizer policy runs on each value before it is written, and does it match that context?",
+        "Can the input close the element or attribute it is written into, or open a new tag or attribute name?",
+        "Which rendering-context and caller-authority facts remain unknown?"
+      ],
+      "status": "candidate property; applicability requires source-grounded assessment"
+    },
+    {
+      "id": "log-and-header-injection",
+      "version": "log-and-header-injection-1",
+      "boundary": "caller-controlled-input=>record-and-header-structure",
+      "invariant": "Under the declared caller/configuration assumptions, lower-trust input written into a log record, HTTP header or mail header stays inside that one record or header value and never starts a new line-delimited record or header.",
+      "unit_noun": "log-and-header-injection",
+      "effect_phrase": "writes a log record or sets an HTTP or mail header through SLF4J, Log4j, java.util.logging, commons-logging, the servlet response, java.net or JavaMail",
+      "effect_noun": "record-or-header write effect",
+      "cwe": ["117", "93", "113"],
+      "owasp": "A09",
+      "oracle": "line-structure",
+      "evidence_class": "observable",
+      "sanitizers": [
+        {
+          "declared_class_prefix": "org.apache.commons.text.StringEscapeUtils",
+          "methods": ["escapeJava"]
+        },
+        {
+          "declared_class_prefix": "org.apache.commons.lang3.StringEscapeUtils",
+          "methods": ["escapeJava"]
+        },
+        {
+          "declared_class_prefix": "org.owasp.encoder.Encode",
+          "methods": ["forJava"]
+        }
+      ],
+      "sast_rules": ["java/log-injection", "java/http-response-splitting", "java-log-injection", "java-crlf-injection", "raptor.java.crlf-injection"],
+      "negative_space": [
+        "Are all line terminators rejected or encoded before the write, including lone CR, lone LF, NEL (U+0085) and U+2028/U+2029, or only CRLF?",
+        "Is header-value validation applied on every setter, including bulk, iterable and copy-from-other-headers variants?",
+        "Do alternate logging, auditing or redirect entry points write lower-trust text without the filter the main path applies?"
+      ],
+      "exemplars": [
+        {
+          "cve": "CVE-2022-41915",
+          "sink": "io.netty.handler.codec.http.DefaultHttpHeaders.set(CharSequence, Iterable)",
+          "mechanism": "unvalidated-setter-variant",
+          "note": "Header values passed through the iterable set variant skip the CR/LF validation the single-value setter performs, so a lower-trust value can split the HTTP response."
+        }
+      ],
+      "mechanism_keys": [
+        "unvalidated-line-terminator",
+        "incomplete-terminator-filter",
+        "unvalidated-setter-variant",
+        "log-message-concat",
+        "alternate-entry",
+        "other"
+      ],
+      "effect_calls": [
+        {
+          "declared_class_prefix": "org.slf4j.Logger",
+          "methods": ["trace", "debug", "info", "warn", "error"]
+        },
+        {
+          "declared_class_prefix": "org.apache.logging.log4j.Logger",
+          "methods": ["trace", "debug", "info", "warn", "error", "fatal", "log"]
+        },
+        {
+          "declared_class_prefix": "java.util.logging.Logger",
+          "methods": ["log", "logp", "severe", "warning", "info", "fine", "finer", "finest"]
+        },
+        {
+          "declared_class_prefix": "org.apache.commons.logging.Log",
+          "methods": ["trace", "debug", "info", "warn", "error", "fatal"]
+        },
+        {
+          "declared_class_prefix": "javax.servlet.http.HttpServletResponse",
+          "methods": ["setHeader", "addHeader", "sendRedirect"]
+        },
+        {
+          "declared_class_prefix": "jakarta.servlet.http.HttpServletResponse",
+          "methods": ["setHeader", "addHeader", "sendRedirect"]
+        },
+        {
+          "declared_class_prefix": "java.net.URLConnection",
+          "methods": ["setRequestProperty", "addRequestProperty"]
+        },
+        {
+          "declared_class_prefix": "java.net.http.HttpRequest",
+          "methods": ["header", "setHeader", "headers"]
+        },
+        {
+          "declared_class_prefix": "javax.mail.internet.MimeMessage",
+          "methods": ["setSubject", "setHeader", "addHeader"]
+        }
+      ],
+      "questions": [
+        "Which strings can the lower-trust caller place into a log message, HTTP header or mail header?",
+        "Which line terminators does each write path reject, strip or encode before the value is written?",
+        "Can the input end the current record or header and begin a new one the reader would trust?",
+        "Which log-format, transport and caller-authority facts remain unknown?"
+      ],
+      "status": "candidate property; applicability requires source-grounded assessment"
+    },
+    {
+      "id": "query-injection",
+      "version": "query-injection-1",
+      "boundary": "caller-controlled-input=>query-structure",
+      "invariant": "Under the declared caller/configuration assumptions, lower-trust input reaches a SQL or JPQL/HQL query only as a bound parameter, a string literal or a quoted identifier and never changes the query's token structure.",
+      "unit_noun": "query-injection",
+      "effect_phrase": "executes or prepares a SQL, JPQL or HQL query through java.sql, JPA, Hibernate or Spring JdbcTemplate",
+      "effect_noun": "query-execution effect",
+      "cwe": ["89", "943"],
+      "owasp": "A05",
+      "oracle": "query-structure",
+      "evidence_class": "observable",
+      "sast_rules": ["java/sql-injection", "java/concatenated-sql-query", "java-sqli", "java-sql-injection", "raptor.java.sql-injection"],
+      "negative_space": [
+        "Are lower-trust values bound as parameters, or concatenated into the query string before prepareStatement or createQuery?",
+        "Are identifiers (table, column, ORDER BY, sort direction) taken from lower-trust input quoted with the dialect's identifier quoting or checked against an allow-list?",
+        "Do comment, LIMIT/OFFSET, batch or native-query entry points splice text that the main path would have bound?"
+      ],
+      "exemplars": [
+        {
+          "cve": "CVE-2022-31197",
+          "sink": "org.postgresql.jdbc.PgResultSet.refreshRow",
+          "mechanism": "unquoted-identifier",
+          "note": "Column names from the result set metadata are spliced into the generated refresh query without identifier quoting, so a crafted column name injects SQL."
+        },
+        {
+          "cve": "CVE-2020-25638",
+          "sink": "Hibernate SQL comment generation (hibernate.use_sql_comments)",
+          "mechanism": "comment-injection",
+          "note": "With SQL comments enabled, lower-trust text placed in a generated comment is not escaped, so it can close the comment and inject SQL."
+        }
+      ],
+      "mechanism_keys": [
+        "string-concat-query",
+        "unquoted-identifier",
+        "incomplete-escaping",
+        "comment-injection",
+        "order-or-limit-splice",
+        "alternate-entry",
+        "other"
+      ],
+      "effect_calls": [
+        {
+          "declared_class_prefix": "java.sql.Statement",
+          "methods": ["execute", "executeQuery", "executeUpdate", "executeLargeUpdate", "addBatch"]
+        },
+        {
+          "declared_class_prefix": "java.sql.Connection",
+          "methods": ["prepareStatement", "prepareCall", "nativeSQL"]
+        },
+        {
+          "declared_class_prefix": "javax.persistence.EntityManager",
+          "methods": ["createQuery", "createNativeQuery"]
+        },
+        {
+          "declared_class_prefix": "jakarta.persistence.EntityManager",
+          "methods": ["createQuery", "createNativeQuery"]
+        },
+        {
+          "declared_class_prefix": "org.hibernate.Session",
+          "methods": ["createQuery", "createSQLQuery", "createNativeQuery"]
+        },
+        {
+          "declared_class_prefix": "org.springframework.jdbc.core.JdbcTemplate",
+          "methods": ["query", "queryForObject", "queryForList", "queryForMap", "update", "execute", "batchUpdate"]
+        }
+      ],
+      "questions": [
+        "Which strings can the lower-trust caller place into a query, and are they bound as parameters or spliced into the query text?",
+        "Which identifiers, sort keys, limits or comments are built from lower-trust input, and how are they quoted or allow-listed?",
+        "Can the input leave the literal or identifier it was meant to occupy and add query tokens?",
+        "Which SQL-dialect, driver and caller-authority facts remain unknown?"
       ],
       "status": "candidate property; applicability requires source-grounded assessment"
     }
