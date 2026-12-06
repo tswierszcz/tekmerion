@@ -1,4 +1,4 @@
-# Negative-control fixtures (OW-4 / Wave 1 & Wave 2)
+# Negative-control fixtures (OW-4 / Waves 1–3)
 
 Each subdirectory holds a property-preserving Java implementation for one
 catalogue property. Under the corresponding host-evaluated oracle, the safe
@@ -25,3 +25,15 @@ implementation.
   `loopback-listener`).
 - `resource-exhaustion/SafeMatcher.java` — matches input with a linear-time
   expression without catastrophic nested quantifiers (O7 `bounded-measurement`).
+
+## Wave 3
+- `markup-injection/SafeMarkupWriter.java` — encodes `< > & " '` before writing
+  lower-trust text into element content and a quoted attribute value (O5a
+  `markup-structure`).
+- `log-and-header-injection/SafeRecordWriter.java` — encodes CR, LF, NEL,
+  U+2028, U+2029 and other control characters as visible escapes so the input
+  stays inside one record (O5b `line-structure`).
+- `query-injection/SafeQueryBuilder.java` — places input only inside a
+  single-quoted SQL literal, doubling quotes and rejecting backslash and NUL, so
+  it cannot leave the literal under either string dialect (O5c
+  `query-structure`).

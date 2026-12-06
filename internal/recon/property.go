@@ -63,15 +63,18 @@ type Exemplar struct {
 	Note      string `json:"note"`
 }
 
-// knownOracles are the oracle family names OW-0 pins. filesystem-escape is the
-// only one implemented so far; the rest are named so a catalogue typo is caught
-// now, while their experiment-side implementation lands in later increments.
+// knownOracles are the oracle names OW-0 pins. A catalogue property names the
+// experiment oracle itself (O5 is three oracles, one per parser), so an
+// experiment spec can default to it; the unimplemented ones are named so a
+// catalogue typo is caught now, while their implementation lands later.
 var knownOracles = []string{
 	"filesystem-escape",   // O1
 	"canary-disclosure",   // O2
 	"loopback-listener",   // O3
 	"evaluation-sentinel", // O4
-	"structural-parse",    // O5
+	"markup-structure",    // O5a
+	"line-structure",      // O5b
+	"query-structure",     // O5c
 	"forgery-acceptance",  // O6
 	"bounded-measurement", // O7
 	"static-only",         // O8

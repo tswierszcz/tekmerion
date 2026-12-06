@@ -15,7 +15,7 @@ func TestDarkCoverage(t *testing.T) {
 		"implemented observable":   {recon.Property{ID: "a", Oracle: "filesystem-escape", EvidenceClass: "observable"}, false},
 		"static_only":              {recon.Property{ID: "b", Oracle: "filesystem-escape", EvidenceClass: "static_only"}, true},
 		"no oracle":                {recon.Property{ID: "c"}, true},
-		"oracle not implemented":   {recon.Property{ID: "d", Oracle: "structural-parse"}, true},
+		"oracle not implemented":   {recon.Property{ID: "d", Oracle: "forgery-acceptance"}, true},
 		"implemented, empty class": {recon.Property{ID: "e", Oracle: "canary-disclosure"}, false},
 	} {
 		d := darkCoverage(tc.p)
@@ -31,6 +31,7 @@ func TestDarkCoverage(t *testing.T) {
 		"file-confinement", "command-execution",
 		"file-read-confinement", "xml-external-entity", "unsafe-deserialization",
 		"expression-injection", "outbound-request", "resource-exhaustion",
+		"markup-injection", "log-and-header-injection", "query-injection",
 	} {
 		p, err := recon.SelectProperty(id)
 		if err != nil {
