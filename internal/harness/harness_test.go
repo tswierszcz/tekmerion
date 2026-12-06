@@ -278,3 +278,17 @@ func TestRenderStaticFactoryAndOracleModes(t *testing.T) {
 		}
 	}
 }
+
+func TestTemplateRefersTo(t *testing.T) {
+	tmpl := Template{Input: "string", Setup: Setup{Class: "fx.A", Calls: []SetupCall{{Method: "configure", Args: []Value{{New: &New{Class: "fx.B", Args: []Value{{Ref: "nonce"}}}}}}}}, Call: Call{Method: "run"}}
+	if !tmpl.RefersTo("nonce") {
+		t.Fatal("nested nonce in a setup support object not found")
+	}
+	if tmpl.RefersTo("dest") {
+		t.Fatal("dest reported but never referenced")
+	}
+	tmpl = Template{Input: "string", Setup: Setup{Class: "fx.A", Static: true}, Call: Call{Method: "run", Then: []Step{{Method: "with", Args: []Value{{Ref: "dest"}}}}}}
+	if !tmpl.RefersTo("dest") || tmpl.RefersTo("nonce") {
+		t.Fatal("then-step reference misreported")
+	}
+}

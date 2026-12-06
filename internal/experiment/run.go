@@ -198,6 +198,9 @@ func Start(ctx context.Context, o Options) error {
 			return fmt.Errorf("harness_from candidate: the Hunt candidate proposed no harness")
 		}
 		tmpl = occ.Hypothesis.Harness
+		if err := spec.checkMarkerPlacement(tmpl); err != nil {
+			return fmt.Errorf("harness_from candidate: %w", err)
+		}
 	}
 	if tmpl != nil {
 		source, invoked, rerr := tmpl.Render(v.Index)
@@ -565,7 +568,7 @@ func runCase(ctx context.Context, s *state.Store, dir string, m Manifest, spec S
 	cp = append(cp, plan.Classpath...)
 	argv := []string{"java", "-XX:-UsePerfData", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xss1m", fmt.Sprintf("-Xmx%dm", spec.HeapMB), "-Djava.io.tmpdir=/tmp",
 		"-cp", strings.Join(cp, ":"), "/harness/" + m.HarnessName, "/case/jail"}
-	argv = append(argv, c.Args...)
+	argv = append(argv, substituteMarker(c.Args, plan.Marker)...)
 	argv = append(argv, plan.Args...)
 	mounts := []sandbox.Mount{
 		{Host: target, Path: "/target"},

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/tswierszcz/tekmerion/internal/harness"
@@ -234,6 +235,38 @@ func (s Spec) Validate() error {
 	}
 	if roles["normal"] == 0 || roles["candidate"] == 0 {
 		return fmt.Errorf("experiment needs at least one normal and one candidate case")
+	}
+	if err := s.checkMarkerPlacement(s.Template); err != nil {
+		return err
+	}
+	return nil
+}
+
+// checkMarkerPlacement enforces where the O5 marker placeholder may appear.
+// Only an O5 oracle plants a marker, so the placeholder in any other spec
+// would reach the target verbatim and is refused. A generated harness (an
+// inline template, or the Hunt candidate's, checked once the run has it)
+// cannot build a payload in code, so under O5 every candidate case must carry
+// the placeholder unless the template passes the marker itself
+// ({"ref":"nonce"}, for example as an element or column name). A checked-in
+// harness or intake reproducer receives the marker as its last argument and
+// may build its own payload, so it is not constrained.
+func (s Spec) checkMarkerPlacement(tmpl *harness.Template) error {
+	structural := isStructuralOracle(s.oracleName())
+	for _, c := range s.Cases {
+		for _, a := range c.Args {
+			if !structural && strings.Contains(a, MarkerPlaceholder) {
+				return fmt.Errorf("case %s: %s is only substituted for the O5 structural-parse oracles", c.ID, MarkerPlaceholder)
+			}
+		}
+	}
+	if !structural || tmpl == nil || tmpl.RefersTo("nonce") {
+		return nil
+	}
+	for _, c := range s.Cases {
+		if c.Role == "candidate" && !slices.ContainsFunc(c.Args, func(a string) bool { return strings.Contains(a, MarkerPlaceholder) }) {
+			return fmt.Errorf("case %s: under %s a generated harness needs %s in a candidate case argument (or {\"ref\":\"nonce\"} in the template), or the marker never reaches the target", c.ID, s.oracleName(), MarkerPlaceholder)
+		}
 	}
 	return nil
 }

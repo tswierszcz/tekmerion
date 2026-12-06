@@ -52,6 +52,34 @@ type OraclePlan struct {
 	Secrets     []string
 	Prelude     string
 	LoopbackLog string
+	// Marker is the O5 structural-parse marker of this case, empty for other
+	// oracles. The run substitutes it for MarkerPlaceholder in the case
+	// arguments, so a spec writes a payload around a marker it cannot know.
+	Marker string
+}
+
+// MarkerPlaceholder stands for the per-case O5 marker in experiment case
+// arguments (W3-2). The spec records the placeholder; only the worker argv of
+// one run carries the concrete marker, so each run and replay mints its own.
+const MarkerPlaceholder = "{{marker}}"
+
+// substituteMarker returns the case arguments with every MarkerPlaceholder
+// replaced by marker. With no marker the arguments are returned unchanged.
+func substituteMarker(args []string, marker string) []string {
+	if marker == "" {
+		return args
+	}
+	out := make([]string, len(args))
+	for i, a := range args {
+		out[i] = strings.ReplaceAll(a, MarkerPlaceholder, marker)
+	}
+	return out
+}
+
+// isStructuralOracle reports whether name is one of the O5 oracles, the only
+// ones that plant a marker for MarkerPlaceholder.
+func isStructuralOracle(name string) bool {
+	return name == markupStructureOracle.name || name == lineStructureOracle.name || name == queryStructureOracle.name
 }
 
 // Verdict is an oracle's decision about one case: whether the security
