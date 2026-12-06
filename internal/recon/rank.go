@@ -169,8 +169,8 @@ func (a querier) discover(op, label string, filters map[string]any, records, pag
 // rootPaths maps each API root node that statically reaches a call in sets to
 // the witness paths Ariadne reported from it, one per reached caller target;
 // each path lists node IDs from the root to the method making the call. label
-// names requests and gaps.
-func (a querier) rootPaths(label string, sets []CallSet) (map[string][][]string, error) {
+// names requests; noun names the call in the gap reported when none is found.
+func (a querier) rootPaths(label, noun string, sets []CallSet) (map[string][][]string, error) {
 	callers := map[string]bool{}
 	for i, set := range sets {
 		records, err := a.discover("calls", fmt.Sprintf("%s-calls-%d", label, i), map[string]any{"declared_class_prefix": set.DeclaredClassPrefix}, inventoryRecords, inventoryPages)
@@ -195,7 +195,7 @@ func (a querier) rootPaths(label string, sets []CallSet) (map[string][][]string,
 	}
 	paths := map[string][][]string{}
 	if len(callers) == 0 {
-		a.c.Gaps = append(a.c.Gaps, "no "+label+" call was found in the bundle")
+		a.c.Gaps = append(a.c.Gaps, "no "+noun+" call was found in the bundle")
 		return paths, nil
 	}
 	nodes := make([]string, 0, len(callers))
@@ -313,7 +313,7 @@ const (
 
 // witnessPaths chooses the Ariadne paths that explain an entry's selection:
 // up to witnessSourcePaths shortest paths to a lower-trust source call, then
-// up to witnessEffectPaths paths to a filesystem-effect call, preferring
+// up to witnessEffectPaths paths to a property-effect call, preferring
 // those that share the longest prefix with a chosen source path (the effect
 // is reached through a method that also reaches the source), then shorter,
 // then by node IDs. Paths come from all of the entry's root nodes.
