@@ -29,6 +29,21 @@ func TestMarkupStructure(t *testing.T) {
 		{"<" + m, 0}, // eof-in-tag: never emitted
 		{"a < " + m + " > b", 0},
 		{"<script></script><" + m + ">", 1},
+		// classic "in select" insertion mode: style is ignored, so its
+		// content is markup; script still switches to raw text.
+		{"<select><style><" + m + "></style></select>", 1},
+		{"<select><option><style><img " + m + "=1></style>", 1},
+		{"<select><script><" + m + "></script></select>", 0},
+		{"<select></select><style><" + m + "></style>", 0},
+		{"<select><select><style><" + m + "></style>", 0}, // nested select closes the first
+		{"<select><input><style><" + m + "></style>", 0},  // input closes select
+		{"<select><textarea><" + m + "></textarea>", 0},   // textarea closes select, then RCDATA
+		{"<select><style></style><textarea><" + m + "></textarea>", 0},
+		// Real AntiSamy clean output for CVE-2022-29577's payload with the
+		// marker as the smuggled attribute: 1.6.6.1 (DOM, USE_XHTML=false)
+		// keeps the input tag inside style, 1.6.7 drops it.
+		{"<select>\n  <style>k {\n}\n<input/" + m + "=alert(1)></style>\n</select>", 1},
+		{"<select>\n  <style>k {\n}\n</style>\n</select>", 0},
 	} {
 		got, amb := markupStructure([]byte(tc.doc), m)
 		if len(got) != tc.want || len(amb) != 0 {

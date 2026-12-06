@@ -153,11 +153,21 @@ func withoutHarnessReport(out []byte) []byte {
 // records each completed start or end tag and its attribute names, and reports
 // those that contain the marker. A tag left unterminated at the end of the
 // document is dropped, as the HTML5 tokenizer does.
+//
+// The switch into a raw-text state is the tree builder's decision, so the
+// tokenizer models the one insertion mode where it differs: the classic HTML5
+// "in select" mode ignores a style, xmp, iframe, noembed, noframes, title or
+// plaintext start tag, so its content is tokenized as markup, not raw text
+// (the parser differential behind sanitizer bypasses such as
+// <select><style>…</style>). Only script still switches. An open select ends
+// at </select>, at a nested <select>, and at an input, keygen or textarea
+// start tag, which close it before being processed themselves.
 func markupStructure(doc []byte, marker string) ([]string, []string) {
 	s := string(doc)
 	lower := strings.ToLower(s)
 	var out []string
 	n := len(s)
+	inSelect := false
 	isAlpha := func(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 	isSpace := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' }
 	for i := 0; i < n; {
@@ -255,6 +265,17 @@ func markupStructure(doc []byte, marker string) ([]string, []string) {
 			}
 		}
 		i = j
+		switch {
+		case end && name == "select":
+			inSelect = false
+		case !end && name == "select":
+			inSelect = !inSelect // a nested select start tag acts as </select>
+			continue
+		case !end && inSelect && (name == "input" || name == "keygen" || name == "textarea"):
+			inSelect = false
+		case !end && inSelect && name != "script":
+			continue // ignored in select: no raw-text switch
+		}
 		if !end {
 			switch name {
 			case "script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "plaintext":
