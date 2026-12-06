@@ -55,7 +55,7 @@ type Entry struct {
 	Source          *Citation          `json:"source"`
 	SelectionReason string             `json:"selection_reason,omitempty"`
 	// EffectPathNodes is the node count of the shortest static call path
-	// from this entry to a filesystem-effect call (1: the entry makes the
+	// from this entry to one of the property's effect calls (1: the entry makes the
 	// call itself); 0 when none was found. It orders entries, nothing more.
 	EffectPathNodes int `json:"effect_path_nodes,omitempty"`
 	// SourcePathNodes is the same for a declared lower-trust source call.
@@ -74,7 +74,7 @@ type Entry struct {
 }
 
 // WitnessPath is one static call path Ariadne reported from an entry's root,
-// ending in the method that makes a filesystem-effect or lower-trust source
+// ending in the method that makes a property-effect or lower-trust source
 // call. Methods lists the path in order; a node without a method record is
 // left out and counted in Unresolved. A path is graph evidence only: it does
 // not show that data flows along it or that the call is reached at runtime.
@@ -89,7 +89,10 @@ type WitnessMethod struct {
 }
 
 const (
-	WitnessEffect = "filesystem-effect"
+	// WitnessEffect marks a path to one of the selected property's catalogued
+	// effect calls (effect_calls), whatever the property: file, process,
+	// network, markup, log or query.
+	WitnessEffect = "property-effect"
 	WitnessSource = "lower-trust-source"
 	// WitnessCallee holds a bounded closure of the methods the entry statically
 	// calls (Ariadne callees, breadth-first to a small depth). It brings

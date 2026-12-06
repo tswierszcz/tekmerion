@@ -103,13 +103,13 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 	if err != nil {
 		return nil, err
 	}
-	effect, err := a.rootPaths(WitnessEffect, property.EffectCalls)
+	effect, err := a.rootPaths(WitnessEffect, property.EffectNoun, property.EffectCalls)
 	if err != nil {
 		return nil, err
 	}
 	var sources map[string][][]string
 	if len(scope.LowerTrustSources) > 0 {
-		if sources, err = a.rootPaths(WitnessSource, scope.LowerTrustSources); err != nil {
+		if sources, err = a.rootPaths(WitnessSource, "declared lower-trust source", scope.LowerTrustSources); err != nil {
 			return nil, err
 		}
 		c.Gaps = append(c.Gaps, property.sourceGap())

@@ -29,7 +29,7 @@ type discovery struct {
 	bad      bool
 	paginate bool
 	// effect maps an entry index to the node count of its path to a
-	// filesystem-effect call; the fixture graph reaches no effect otherwise.
+	// property-effect call; the fixture graph reaches no effect otherwise.
 	effect map[int]int
 	// source is the same for a declared lower-trust source call.
 	source map[int]int

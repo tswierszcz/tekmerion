@@ -592,7 +592,7 @@ func callArity(text string, open int) int {
 
 // Expansion covers the entry's class and classes nested in the same top-level
 // class and source file, plus the methods on the Ariadne witness paths Recon
-// recorded for the entry (to a filesystem effect or a lower-trust source).
+// recorded for the entry (to a property-effect call or a lower-trust source).
 // Witness methods take precedence over the textual tail of the pool. Every
 // method is read from the build-verified source index; nothing is queried.
 func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc recon.Context, architecture recon.Output, u state.CoverageSeed, p recon.UnitPayload) (Context, error) {
@@ -657,7 +657,7 @@ func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc r
 	entries = orderByReferences(entries, p.Entry.Method.Class, p.Entry.Method.Name, p.Entry.Method.Descriptor, body)
 	witness, missing := witnessEntries(v, artifacts, p.Entry)
 	if len(witness) > 0 {
-		c.Gaps = append(c.Gaps, "Hunt context also includes methods on the Ariadne static call paths Recon recorded from this entry to a filesystem-effect or lower-trust source call (entry.witness_paths); a path shows a possible call chain, not that data flows along it or that it runs")
+		c.Gaps = append(c.Gaps, "Hunt context also includes methods on the Ariadne static call paths Recon recorded from this entry to one of the property's catalogued effect calls or to a declared lower-trust source call (entry.witness_paths); a path shows a possible call chain, not that data flows along it or that it runs")
 	}
 	if len(missing) > 0 {
 		c.Gaps = append(c.Gaps, "witness path methods without build-verified application source are not shown: "+strings.Join(missing, ", "))
