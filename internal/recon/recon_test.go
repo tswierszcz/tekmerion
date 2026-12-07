@@ -63,16 +63,16 @@ func (d *discovery) Query(_ context.Context, raw []byte) (*ariadne.Result, error
 			records = append(records, map[string]any{"record_type": "root", "node_id": fmt.Sprintf("node-%d", i)})
 		}
 	case "methods":
-		if request.Filters.ClassPrefix == "x.Path" {
+		if request.Filters.ClassPrefix == "ex.pkg.Helper" {
 			// Constructors of the callee helpers' class: one configuring
 			// constructor and a two-line delegating one (trivial).
 			line := func(a, b int) map[string]any {
 				return map[string]any{"binding": "declared", "line_start": a, "line_end": b}
 			}
 			records = append(records,
-				map[string]any{"node_id": "ctor-config", "node_kind": "method", "method": map[string]any{"class": "x.Path", "name": "<init>", "descriptor": "(Z)V"}, "source": line(10, 20)},
-				map[string]any{"node_id": "ctor-delegate", "node_kind": "method", "method": map[string]any{"class": "x.Path", "name": "<init>", "descriptor": "()V"}, "source": line(30, 31)},
-				map[string]any{"node_id": "ctor-other", "node_kind": "method", "method": map[string]any{"class": "x.PathHelper", "name": "<init>", "descriptor": "()V"}, "source": line(40, 50)})
+				map[string]any{"node_id": "ctor-config", "node_kind": "method", "method": map[string]any{"class": "ex.pkg.Helper", "name": "<init>", "descriptor": "(Z)V"}, "source": line(10, 20)},
+				map[string]any{"node_id": "ctor-delegate", "node_kind": "method", "method": map[string]any{"class": "ex.pkg.Helper", "name": "<init>", "descriptor": "()V"}, "source": line(30, 31)},
+				map[string]any{"node_id": "ctor-other", "node_kind": "method", "method": map[string]any{"class": "ex.pkg.HelperOther", "name": "<init>", "descriptor": "()V"}, "source": line(40, 50)})
 			break
 		}
 		if len(request.Filters.Nodes) > 0 && (strings.HasPrefix(request.Filters.Nodes[0], "sink-") || strings.HasPrefix(request.Filters.Nodes[0], "src-")) {
@@ -95,7 +95,7 @@ func (d *discovery) Query(_ context.Context, raw []byte) (*ariadne.Result, error
 					e := d.entries[i]
 					records = append(records, map[string]any{"node_id": id, "node_kind": "method", "method": map[string]any{"class": e.Class, "name": e.Name, "descriptor": e.Descriptor, "class_sha256": e.ClassSHA256, "instance_id": "app"}})
 				} else if !strings.HasPrefix(id, "src-") {
-					records = append(records, map[string]any{"node_id": id, "node_kind": "method", "method": map[string]any{"class": "x.Path", "name": strings.ReplaceAll(id, "-", "_"), "descriptor": "()V", "class_sha256": "sha", "instance_id": "app"}})
+					records = append(records, map[string]any{"node_id": id, "node_kind": "method", "method": map[string]any{"class": "ex.pkg.Helper", "name": strings.ReplaceAll(id, "-", "_"), "descriptor": "()V", "class_sha256": "sha", "instance_id": "app"}})
 				}
 			}
 			break

@@ -74,7 +74,7 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 	} else {
 		c.Gaps = append(c.Gaps, "user threat model is unspecified; no attacker authority is established")
 	}
-	a := querier{ctx: ctx, s: s, q: q, c: &c, callees: callees}
+	a := querier{ctx: ctx, s: s, q: q, c: &c, callees: callees, app: func(m sourceindex.Method) bool { return verified.Index.HasClass(m.Class) }}
 	records := map[string][]json.RawMessage{}
 	roots, err := a.discover("entries", "entries", nil, inventoryRecords, inventoryPages)
 	if err != nil {
@@ -428,7 +428,7 @@ func (a querier) addWitnesses(inventory, selected []Entry, effect, sources map[s
 		inventory[i].Witness = w
 	}
 	if a.callees && len(picks) > 0 {
-		a.c.Gaps = append(a.c.Gaps, fmt.Sprintf("unit witness paths include a bounded callee closure from the entry (Ariadne callees over application methods, at most %d hops and %d explored methods, %d kept): methods whose names suggest quoting, escaping, normalisation or validation come first with the call chain to them and their callers, then the non-trivial constructors of those methods' classes (receiver configuration such as quote delimiters; at most %d classes, %d each), then other non-trivial methods breadth-first; graph callees and a naming heuristic only, not evidence that data flows through them, that they run, or that they sanitise anything", calleeMaxDepth, calleeMaxVisit, calleeMaxNodes, ctorMaxClasses, ctorMaxPerClass))
+		a.c.Gaps = append(a.c.Gaps, fmt.Sprintf("unit witness paths include a bounded callee closure from the entry (Ariadne callees over application methods, at most %d hops and %d explored methods, %d kept): methods whose names suggest quoting, escaping, normalisation or validation come first with the call chain to them and their callers, then the non-trivial constructors of those methods' classes (receiver configuration such as quote delimiters; at most %d classes, %d each), then the application methods those sanitiser-named methods delegate to (at most %d hits expanded, %d callees kept, for the handler a dispatch hands the value to), then other non-trivial methods breadth-first; graph callees and a naming heuristic only, not evidence that data flows through them, that they run, or that they sanitise anything", calleeMaxDepth, calleeMaxVisit, calleeMaxNodes, ctorMaxClasses, ctorMaxPerClass, hitCalleeMaxHits, hitCalleeMaxNodes))
 	}
 	if unresolved {
 		a.c.Gaps = append(a.c.Gaps, "some witness path nodes have no method record; they are left out of unit witness paths")

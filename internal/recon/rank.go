@@ -11,6 +11,7 @@ import (
 	"github.com/tswierszcz/tekmerion/internal/ariadne"
 	"github.com/tswierszcz/tekmerion/internal/jsonx"
 	"github.com/tswierszcz/tekmerion/internal/prepare"
+	"github.com/tswierszcz/tekmerion/internal/sourceindex"
 	"github.com/tswierszcz/tekmerion/internal/state"
 )
 
@@ -67,6 +68,10 @@ type querier struct {
 	q       ariadne.Querier
 	c       *Context
 	callees bool
+	// app reports whether a method belongs to the prepared application (its
+	// class is in the source index); nil treats every method with bytecode
+	// as application code.
+	app func(sourceindex.Method) bool
 }
 
 // ask sends one request and returns the raw bundle-validated response.
