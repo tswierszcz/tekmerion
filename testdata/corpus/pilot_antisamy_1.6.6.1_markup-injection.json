@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_antisamy_1.6.6.1_markup-injection",
+  "target": "github.com/nahsra/antisamy",
+  "revision": "b6e76de85a07549f2c97941437dd73430d7287a8",
+  "property": "markup-injection-1",
+  "unit": "org.owasp.validator.html.scan.AntiSamyDOMScanner#scan(Ljava/lang/String;)Lorg/owasp/validator/html/CleanResults;",
+  "verdict": "true_positive",
+  "cve": "CVE-2022-29577",
+  "provenance": "confirmed Wave 3 pilot (held-out pre-fix 1.6.6.1; fixed in 1.6.7 32e2735); recon->hunt->experiment(O5a markup-structure)->validate reached confirmed, verifier supported all prerequisites with reproduced + fresh replay",
+  "note": "processStyleTag rewrites only the first child of a policy-allowed style element and its removal loop skips nodes because it advances the index while the live child list shrinks; surviving children (e.g. text from CDATA via stripCData) are never CSS-scanned and the serializer emits them unencoded, so attacker markup after a literal closing style tag breaks out of the raw-text element. Root cause AntiSamyDOMScanner.java:435-443."
+}
