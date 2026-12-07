@@ -1,0 +1,13 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_antisamy_1.6.7_style-removal-fixed",
+  "target": "github.com/nahsra/antisamy",
+  "revision": "a42865ce3956c0e1c8c1993533209d825ff9a19b",
+  "property": "markup-injection-1",
+  "unit": "org.owasp.validator.html.scan.AntiSamyDOMScanner#scan(Ljava/lang/String;)Lorg/owasp/validator/html/CleanResults;",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "cve": "CVE-2022-29577",
+  "provenance": "corrected control in the Wave 3 AntiSamy pilot; the same select/style breakout payload stays held under O5a markup-structure against 1.6.7",
+  "note": "1.6.7 fix (32e2735, \"Fix child node removal on style tag processing\") snapshots the child-node count before cleaning and removes the smuggled trailing children from the end, so children smuggled past the style tag no longer survive into the serialized output."
+}
