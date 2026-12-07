@@ -33,7 +33,9 @@ func TestWitnessMethodsJoinContext(t *testing.T) {
 		}
 		return rel, hash(raw)
 	}
-	// Outer has the entry plus 20 sibling methods, more than the 16-method cap.
+	// Outer has the entry plus 20 sibling methods, wider than the base method
+	// budget, so the adaptive budget grows to admit the whole class alongside
+	// the witness methods.
 	outer := []string{"package x;", "class Outer {", "  void extract() { }", "  void extractFile(String n) { new java.io.FileOutputStream(n); }"}
 	for i := range 20 {
 		outer = append(outer, fmt.Sprintf("  void m%d() { }", i))
@@ -81,10 +83,14 @@ func TestWitnessMethodsJoinContext(t *testing.T) {
 	for _, m := range c.Methods {
 		names = append(names, m.Method.Class+"#"+m.Method.Name)
 	}
-	if len(c.Methods) != 16 || !slices.Contains(names, "y.Zip#execute") || !slices.Contains(names, "y.Zip#include") || !slices.Contains(names, "x.Outer#extractFile") || names[0] != "x.Outer#extract" {
+	// The entry class has 22 methods; the witness contributes execute, include
+	// and extractFile (extractFile is already an entry method, so it dedupes).
+	// The adaptive budget (22 entries + witness reservation) admits all 22 entry
+	// methods plus the two cross-class witness methods: 24 in all.
+	if len(c.Methods) != 24 || !slices.Contains(names, "y.Zip#execute") || !slices.Contains(names, "y.Zip#include") || !slices.Contains(names, "x.Outer#extractFile") || names[0] != "x.Outer#extract" {
 		t.Fatalf("witness methods missing from Hunt context: %v", names)
 	}
-	if !slices.Contains(c.Gaps, "witness path methods without build-verified application source are not shown: lib.ZipFile#<init>()V") || !slices.Contains(c.Gaps, "Hunt method limit reached") {
+	if !slices.Contains(c.Gaps, "witness path methods without build-verified application source are not shown: lib.ZipFile#<init>()V") {
 		t.Fatalf("gaps %v", c.Gaps)
 	}
 	// Without witness paths the context stays within the entry class.
