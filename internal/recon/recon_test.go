@@ -808,13 +808,63 @@ func TestSelectEntriesOrder(t *testing.T) {
 		}
 		return strings.Join(got, ",")
 	}
-	selectEntries(entries, map[string]int{"r-b1": 5, "r-b2": 2, "r-c": 2, "r-d": 1}, nil, nil)
+	selectEntries(entries, map[string]int{"r-b1": 5, "r-b2": 2, "r-c": 2, "r-d": 1}, nil, nil, nil)
 	if got := order(); got != "d1/0,b2/0,c2/0,a0/0" {
 		t.Fatalf("effect order %s", got)
 	}
-	selectEntries(entries, map[string]int{"r-a": 1, "r-b2": 2, "r-c": 4, "r-d": 1}, map[string]int{"r-a": 5, "r-b1": 1, "r-c": 1}, nil)
+	selectEntries(entries, map[string]int{"r-a": 1, "r-b2": 2, "r-c": 4, "r-d": 1}, map[string]int{"r-a": 5, "r-b1": 1, "r-c": 1}, nil, nil)
 	if got := order(); got != "b2/1,c4/1,a1/5,d1/0" || !entries[3].outside {
 		t.Fatalf("source order %s", got)
+	}
+}
+
+// TestSelectEntriesDelegationTarget checks that an effect-less entry named as a
+// delegation target ranks above the effect-less accessors it would otherwise
+// sort beside in identity order, while never outranking an entry with an effect
+// path and never rescuing an entry the declared-source filter places outside.
+func TestSelectEntriesDelegationTarget(t *testing.T) {
+	ids := func(entries []Entry) string {
+		got := []string{}
+		for _, e := range entries {
+			got = append(got, e.ID)
+		}
+		return strings.Join(got, ",")
+	}
+	// No declared sources. "a-getter" sorts first by identity but has no effect
+	// path; "z-sink" and "a-low" have no effect path but are delegation targets,
+	// so they rank ahead of the accessors, ordered by closure rank (z-sink 0
+	// before a-low 5) not identity; "m-effect" has an effect path and leads;
+	// "n-effect" has an effect path and is also a named target, but keeps its
+	// effect rank (the target mark only lifts effect-less entries).
+	entries := []Entry{
+		{ID: "a-getter", RootNodes: []string{"r-a"}},
+		{ID: "z-sink", RootNodes: []string{"r-z"}},
+		{ID: "m-effect", RootNodes: []string{"r-m"}},
+		{ID: "n-effect", RootNodes: []string{"r-n"}},
+		{ID: "b-getter", RootNodes: []string{"r-b"}},
+		{ID: "a-low", RootNodes: []string{"r-l"}},
+	}
+	targets := map[string]int{"z-sink": 0, "a-low": 5, "n-effect": 0}
+	selectEntries(entries, map[string]int{"r-m": 1, "r-n": 2}, nil, nil, targets)
+	if got := ids(entries); got != "m-effect,n-effect,z-sink,a-low,a-getter,b-getter" {
+		t.Fatalf("delegation order %s", got)
+	}
+	flag := map[string]bool{}
+	for _, e := range entries {
+		flag[e.ID] = e.DelegationTarget
+	}
+	if !flag["z-sink"] || !flag["a-low"] || flag["n-effect"] || flag["a-getter"] {
+		t.Fatalf("delegation flags %v", flag)
+	}
+	// With declared sources, an effect-less target gets no source path either,
+	// so it stays outside (last) rather than being rescued into the context.
+	entries = []Entry{
+		{ID: "z-sink", RootNodes: []string{"r-z"}},
+		{ID: "p-both", RootNodes: []string{"r-p"}},
+	}
+	selectEntries(entries, map[string]int{"r-p": 1}, map[string]int{"r-p": 1}, nil, map[string]int{"z-sink": 0})
+	if got := ids(entries); got != "p-both,z-sink" || !entries[1].outside {
+		t.Fatalf("source-mode target order %s outside=%v", got, entries[1].outside)
 	}
 }
 

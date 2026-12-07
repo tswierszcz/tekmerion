@@ -126,6 +126,126 @@ explore:
 	return prioritize(nodes, order, callers, ctors, hitCallees, maxNodes)
 }
 
+// calleeEmitted returns the root's prioritised callee closure, reusing the
+// cached result the delegation-target pre-pass stored for an effect-reaching
+// entry so the closure is computed at most once per root.
+func (a querier) calleeEmitted(root string) []string {
+	if a.calleeCache != nil {
+		if v, ok := a.calleeCache[root]; ok {
+			return v
+		}
+	}
+	emitted := a.calleeClosure(root, calleeMaxDepth, calleeMaxVisit, calleeMaxNodes)
+	if a.calleeCache != nil {
+		a.calleeCache[root] = emitted
+	}
+	return emitted
+}
+
+// delegationSourceCap bounds the effect-reaching entries whose callee closure
+// the delegation-target pre-pass takes, keeping its Ariadne queries bounded
+// regardless of how many entries reach a catalogued effect call.
+const delegationSourceCap = 32
+
+// delegationTargets finds, with the callee closure, the application methods the
+// effect-reaching entries delegate their work to, and returns the API inventory
+// entries among them keyed to a rank (lower is more prominent). These internal
+// methods — a DOM scanner, a request handler, a style-tag processor — are where
+// an effect-performing public entry does its work; ranking them lets
+// selectEntries surface a sink that sits behind a delegating entry as a
+// huntable unit rather than bury it below effect-less accessors.
+//
+// The signal is the prioritised closure the witness itself uses (calleeEmitted,
+// at most calleeMaxNodes per root), not the raw breadth-first frontier: that
+// curation already drops trivial accessors, constructors and static
+// initialisers and puts the direct sink first, so a method's position in it is
+// a meaningful rank. An entry's rank is the best (smallest) position it reaches
+// across the effect entries, so the method a delegator forwards to directly
+// outranks a peripheral helper. Opt-in (-callees) and bounded: it takes the
+// closure of at most delegationSourceCap effect-reaching entries (in
+// effect-distance then identity order), caching each for the witness step, then
+// resolves the emitted nodes to methods once. Best-effort: a query error
+// records a gap and yields no targets, so the pre-pass never fails Recon.
+// Returns nil when callees are off or no entry reaches an effect call.
+func (a querier) delegationTargets(entries []Entry, effect map[string]int) map[string]int {
+	if !a.callees || len(effect) == 0 {
+		return nil
+	}
+	inventory := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		inventory[e.ID] = true
+	}
+	type effEntry struct {
+		id    string
+		dist  int
+		roots []string
+	}
+	reaching := []effEntry{}
+	for _, e := range entries {
+		best := 0
+		for _, root := range e.RootNodes {
+			if v, ok := effect[root]; ok && (best == 0 || v < best) {
+				best = v
+			}
+		}
+		if best > 0 {
+			reaching = append(reaching, effEntry{id: e.ID, dist: best, roots: e.RootNodes})
+		}
+	}
+	sort.Slice(reaching, func(i, j int) bool {
+		if reaching[i].dist != reaching[j].dist {
+			return reaching[i].dist < reaching[j].dist
+		}
+		return reaching[i].id < reaching[j].id
+	})
+	if len(reaching) > delegationSourceCap {
+		reaching = reaching[:delegationSourceCap]
+	}
+	// bestPos is the smallest emitted position each reached node reaches.
+	bestPos := map[string]int{}
+	for _, e := range reaching {
+		for _, root := range e.roots {
+			for pos, id := range a.calleeEmitted(root) {
+				if cur, ok := bestPos[id]; !ok || pos < cur {
+					bestPos[id] = pos
+				}
+			}
+		}
+	}
+	if len(bestPos) == 0 {
+		return map[string]int{}
+	}
+	nodeIDs := make([]string, 0, len(bestPos))
+	for id := range bestPos {
+		nodeIDs = append(nodeIDs, id)
+	}
+	sort.Strings(nodeIDs)
+	records, err := a.discover("methods", "delegation-methods", map[string]any{"node_ids": nodeIDs}, inventoryRecords, inventoryPages)
+	if err != nil {
+		a.c.Gaps = append(a.c.Gaps, "delegation-target discovery stopped early: "+err.Error())
+		return map[string]int{}
+	}
+	targets := map[string]int{}
+	for _, raw := range records {
+		var n node
+		if err := jsonx.Decode(raw, &n, true); err != nil {
+			a.c.Gaps = append(a.c.Gaps, "delegation-target method resolution was unreadable")
+			return map[string]int{}
+		}
+		if n.Method == nil {
+			continue
+		}
+		id := stable(a.c.Repository, methodKey(n.Method.Method))
+		if !inventory[id] {
+			continue
+		}
+		if cur, ok := targets[id]; !ok || bestPos[n.ID] < cur {
+			targets[id] = bestPos[n.ID]
+		}
+	}
+	return targets
+}
+
 // Hit-expansion bounds: discovered sanitizer-named methods given an extra
 // callees query, and application callees of those methods folded into the
 // witness.

@@ -72,6 +72,11 @@ type querier struct {
 	// class is in the source index); nil treats every method with bytecode
 	// as application code.
 	app func(sourceindex.Method) bool
+	// calleeCache memoises a root node's prioritised callee closure, keyed by
+	// root node id. The delegation-target pre-pass and the witness step both
+	// take the closure of the effect-reaching entries, so the closure is
+	// computed once per root. nil disables memoisation.
+	calleeCache map[string][]string
 }
 
 // ask sends one request and returns the raw bundle-validated response.
@@ -376,7 +381,17 @@ func witnessPaths(roots []string, effect, sources map[string][][]string) (source
 // disconnected upon removing sanitizer-calling vertices, entries whose
 // effect-reaching roots are all cut receive SanitizerCut=true and rank below
 // unguarded entries. They are never excluded or marked safe.
-func selectEntries(entries []Entry, effect, sources map[string]int, sanitizerCut map[string]bool) {
+//
+// delegationTargets (opt-in -callees) maps the entries an effect-reaching entry
+// delegates its work to (its callee closure) to a rank, lower meaning more
+// prominent in the closure. Such an entry with no effect path of its own is
+// marked DelegationTarget and, among the entries that share its ranking
+// position (no effect/source path), ranks ahead of the effect-less accessors it
+// would otherwise sort beside in identity order — by closure rank, then
+// identity — so a sink behind a delegating public entry becomes a huntable
+// unit. It never outranks an entry that has an effect or source path, and never
+// rescues an entry the declared-source filter places outside.
+func selectEntries(entries []Entry, effect, sources map[string]int, sanitizerCut map[string]bool, delegationTargets map[string]int) {
 	shortest := func(roots []string, d map[string]int) int {
 		best := 0
 		for _, root := range roots {
@@ -392,6 +407,8 @@ func selectEntries(entries []Entry, effect, sources map[string]int, sanitizerCut
 			entries[i].SourcePathNodes = shortest(entries[i].RootNodes, sources)
 			entries[i].outside = entries[i].EffectPathNodes == 0 || entries[i].SourcePathNodes == 0
 		}
+		_, isTarget := delegationTargets[entries[i].ID]
+		entries[i].DelegationTarget = isTarget && entries[i].EffectPathNodes == 0
 		entries[i].SanitizerCut = false
 		if len(sanitizerCut) > 0 && entries[i].EffectPathNodes > 0 {
 			allCut := true
@@ -428,6 +445,18 @@ func selectEntries(entries []Entry, effect, sources map[string]int, sanitizerCut
 		}
 		if ei != ej {
 			return ei < ej
+		}
+		// Among entries that share a ranking position (typically the effect-less
+		// ones), a delegation target — an internal method an effect-reaching
+		// entry forwards to — ranks ahead of the accessors it would otherwise
+		// sort beside in identity order, and targets order by closure rank
+		// (how directly the delegator forwards to them), then identity.
+		if ti, tj := entries[i].DelegationTarget, entries[j].DelegationTarget; ti != tj {
+			return ti
+		} else if ti && tj {
+			if ri, rj := delegationTargets[entries[i].ID], delegationTargets[entries[j].ID]; ri != rj {
+				return ri < rj
+			}
 		}
 		return entries[i].ID < entries[j].ID
 	})
