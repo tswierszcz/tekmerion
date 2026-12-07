@@ -28,7 +28,7 @@ func TestSanitizerCutRanksFixedBelowVulnerable(t *testing.T) {
 		"r-cut-1": true,
 	}
 
-	selectEntries(entries, effect, nil, cut)
+	selectEntries(entries, effect, nil, cut, nil)
 
 	got := make([]string, len(entries))
 	for i, e := range entries {
@@ -53,7 +53,7 @@ func TestSanitizerCutWithSources(t *testing.T) {
 	sources := map[string]int{"r-fixed": 1, "r-vuln": 4}
 	cut := map[string]bool{"r-fixed": true}
 
-	selectEntries(entries, effect, sources, cut)
+	selectEntries(entries, effect, sources, cut, nil)
 	if entries[0].ID != "vuln" || entries[0].SanitizerCut {
 		t.Fatalf("expected unguarded vuln first, got %+v", entries[0])
 	}

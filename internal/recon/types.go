@@ -65,6 +65,15 @@ type Entry struct {
 	// declaring a catalogued sanitizer call. It is a ranking signal only, never
 	// a proof of safety.
 	SanitizerCut bool `json:"sanitizer_cut,omitempty"`
+	// DelegationTarget (opt-in -callees) is true when this entry has no effect
+	// path of its own yet appears in the bounded callee closure of an
+	// effect-reaching entry: an internal method a delegating public entry
+	// forwards its work to (a DOM scanner, a request handler). Such a method is
+	// where the effect actually happens, so it is ranked as a huntable unit
+	// above effect-less accessors rather than buried in identity order below
+	// them. It is a ranking signal only, never a claim that the method is
+	// reached at runtime or that data flows into it.
+	DelegationTarget bool `json:"delegation_target,omitempty"`
 	// Witness holds the Ariadne call paths behind the selection, resolved to
 	// methods. Only units carry it (the Recon model context does not); Hunt
 	// uses it to admit the cross-class methods on those paths.
