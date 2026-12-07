@@ -663,7 +663,12 @@ func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc r
 		c.Gaps = append(c.Gaps, "witness path methods without build-verified application source are not shown: "+strings.Join(missing, ", "))
 	}
 	pool := []poolEntry{}
-	split := min(len(entries), 16-min(len(witness), 8))
+	// Reserve most of the method budget for the witness when it is wide: its
+	// cross-class callee closure is where a sink or a delegated handler lives,
+	// while the entry class often contributes near-identical API overloads. The
+	// reservation only bites when the witness has more than this many methods;
+	// a narrow witness still leaves the entry class its usual room.
+	split := min(len(entries), 16-min(len(witness), 12))
 	for _, e := range entries[:split] {
 		pool = append(pool, poolEntry{e, p.Entry.InstanceID})
 	}

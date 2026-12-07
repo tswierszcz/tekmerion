@@ -65,8 +65,9 @@ type Index struct {
 	Roots         []Root  `json:"roots"`
 	Entries       []Entry `json:"entries"`
 
-	byHash map[string]int
-	byName map[string][]int
+	byHash  map[string]int
+	byName  map[string][]int
+	classes map[string]bool
 }
 
 func methodKey(a, b, c string) string { return a + "\x00" + b + "\x00" + c }
@@ -145,8 +146,9 @@ func Build(checkout, outDir string, roots []Root) (*Index, error) {
 }
 
 func (ix *Index) reindex() {
-	ix.byHash, ix.byName = map[string]int{}, map[string][]int{}
+	ix.byHash, ix.byName, ix.classes = map[string]int{}, map[string][]int{}, map[string]bool{}
 	for i, e := range ix.Entries {
+		ix.classes[e.Class] = true
 		ix.byHash[methodKey(e.ClassSHA256, e.Name, e.Descriptor)] = i
 		k := methodKey(e.Class, e.Name, e.Descriptor)
 		ix.byName[k] = append(ix.byName[k], i)
@@ -192,6 +194,11 @@ type Method struct {
 	Descriptor  string `json:"descriptor"`
 	ClassSHA256 string `json:"class_sha256,omitempty"`
 }
+
+// HasClass reports whether the indexed application artifacts declare class
+// (binary name, nested classes with '$'). Dependency-jar classes are never
+// indexed, so false means library or JDK code.
+func (ix *Index) HasClass(class string) bool { return ix.classes[class] }
 
 // Lookup finds the entry for m: by class file hash when m has one, else by
 // name when exactly one indexed class file has that name.

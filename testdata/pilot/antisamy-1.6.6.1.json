@@ -1,0 +1,82 @@
+{
+  "schema_version": "tekmerion-project-1",
+  "target": {
+    "repository": "https://github.com/nahsra/antisamy",
+    "revision": "b6e76de85a07549f2c97941437dd73430d7287a8",
+    "coordinates": "org.owasp.antisamy:antisamy:1.6.6.1",
+    "paths": [
+      "pom.xml",
+      "src/main/java",
+      "src/main/resources"
+    ],
+    "source_roots": [
+      {
+        "path": "src/main/java",
+        "artifact": "antisamy.jar"
+      }
+    ]
+  },
+  "build": {
+    "network": "allowed",
+    "steps": [
+      {
+        "name": "dirs",
+        "argv": [
+          "mkdir",
+          "-p",
+          "${OUT}/deps",
+          "${WORK}/tmp/compile-deps",
+          "${WORK}/tmp/classes"
+        ]
+      },
+      {
+        "name": "deps",
+        "argv": [
+          "sh",
+          "-c",
+          "for p in net/sourceforge/htmlunit/neko-htmlunit/2.60.0/neko-htmlunit-2.60.0.jar org/apache/xmlgraphics/batik-css/1.14/batik-css-1.14.jar org/apache/xmlgraphics/batik-util/1.14/batik-util-1.14.jar org/apache/xmlgraphics/batik-shared-resources/1.14/batik-shared-resources-1.14.jar org/apache/xmlgraphics/batik-constants/1.14/batik-constants-1.14.jar org/apache/xmlgraphics/batik-i18n/1.14/batik-i18n-1.14.jar org/apache/xmlgraphics/xmlgraphics-commons/2.6/xmlgraphics-commons-2.6.jar commons-io/commons-io/2.11.0/commons-io-2.11.0.jar org/slf4j/slf4j-api/1.7.36/slf4j-api-1.7.36.jar xerces/xercesImpl/2.12.2/xercesImpl-2.12.2.jar xml-apis/xml-apis/1.4.01/xml-apis-1.4.01.jar xml-apis/xml-apis-ext/1.3.04/xml-apis-ext-1.3.04.jar org/apache/httpcomponents/client5/httpclient5/5.1.3/httpclient5-5.1.3.jar org/apache/httpcomponents/core5/httpcore5/5.1.3/httpcore5-5.1.3.jar; do curl -fsSL \"https://repo1.maven.org/maven2/$$p\" -o \"$$1/$$(basename \"$$p\")\" || exit 1; done && curl -fsSL https://repo1.maven.org/maven2/com/github/spotbugs/spotbugs-annotations/4.6.0/spotbugs-annotations-4.6.0.jar -o \"$$2/spotbugs-annotations-4.6.0.jar\"",
+          "deps",
+          "${OUT}/deps",
+          "${WORK}/tmp/compile-deps"
+        ]
+      },
+      {
+        "name": "compile",
+        "argv": [
+          "sh",
+          "-c",
+          "find src/main/java -name '*.java' | LC_ALL=C sort > \"$$1/files.txt\" && cp=\"$$(printf '%s:' \"$$2\"/*.jar \"$$1\"/compile-deps/*.jar | sed 's/:$$//')\" && java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -nowarn -Xlint:-options -encoding UTF-8 -cp \"$$cp\" -d \"$$1/classes\" @\"$$1/files.txt\" && cp -R src/main/resources/. \"$$1/classes/\"",
+          "compile",
+          "${WORK}/tmp",
+          "${OUT}/deps"
+        ]
+      },
+      {
+        "name": "jar",
+        "argv": [
+          "sh",
+          "-c",
+          "java -m jdk.jartool/sun.tools.jar.Main --create --date=\"$$(date -u -d @\"$$SOURCE_DATE_EPOCH\" +%Y-%m-%dT%H:%M:%SZ)\" --file \"$$1\" -C \"$$2\" .",
+          "jar",
+          "${OUT}/antisamy.jar",
+          "${WORK}/tmp/classes"
+        ]
+      }
+    ],
+    "outputs": {
+      "app": "antisamy.jar",
+      "deps": "deps"
+    }
+  },
+  "scenario": {
+    "roots": "api",
+    "profile": "generic"
+  },
+  "property": "markup-injection",
+  "threat_model": {
+    "principal": "A web application accepts rich-text HTML from external users (comments, profiles, posts) and passes it to AntiSamy.scan with a policy before storing or rendering it.",
+    "lower_trust_input": "The HTML string passed to AntiSamy.scan comes from a lower-trust author than the users whose browsers render the cleaned output.",
+    "authority": "The application relies on AntiSamy's clean HTML (CleanResults.getCleanHTML) to contain only the elements and attributes its policy allows, and embeds that output directly into pages served to other users.",
+    "expectation": "Scanning lower-trust HTML must never yield clean output in which a browser's HTML parser finds an element or attribute that the policy did not allow, including through content of elements the scanner treats as raw text."
+  }
+}

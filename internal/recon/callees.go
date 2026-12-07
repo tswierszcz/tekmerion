@@ -53,6 +53,7 @@ func (a querier) calleeClosure(root string, maxDepth, maxVisit, maxNodes int) []
 	order := []string{}              // application nodes in discovery order
 	callers := map[string][]string{} // application callee -> application callers
 	frontier := []string{root}
+	expanded := map[string]bool{} // nodes whose callees were queried
 	n, visited := 0, 0
 explore:
 	for depth := 1; depth <= maxDepth && len(frontier) > 0 && visited < maxVisit; depth++ {
@@ -64,6 +65,7 @@ explore:
 				break
 			}
 			visited++
+			expanded[from] = true
 			n++
 			raw, err := a.ask(map[string]any{"request_id": fmt.Sprintf("recon-callees-%d", n), "operation": "callees", "node_id": from, "limits": map[string]int{"max_records": 64}, "cursor": nil})
 			if err != nil {
@@ -120,7 +122,99 @@ explore:
 		}
 	}
 	ctors := a.receiverConstructors(root, nodes, order)
-	return prioritize(nodes, order, callers, ctors, maxNodes)
+	hitCallees := a.expandHits(root, nodes, &order, callers, expanded)
+	return prioritize(nodes, order, callers, ctors, hitCallees, maxNodes)
+}
+
+// Hit-expansion bounds: discovered sanitizer-named methods given an extra
+// callees query, and application callees of those methods folded into the
+// witness.
+const (
+	hitCalleeMaxHits  = 8
+	hitCalleeMaxNodes = 8
+)
+
+// expandHits gives the sanitizer-named methods the breadth-first pass
+// discovered but never expanded — its visit budget ran out first — one extra
+// callees query each, so the helper a hit hands the value to (the method that
+// actually transforms or emits it, often the defect's own body) joins the
+// witness even when it sits a hop past the budget frontier. Plexus-utils put
+// the quoting chain deep enough that a flat breadth-first cut reached the
+// helper; AntiSamy puts the style-tag handler one call past a sanitizer-named
+// dispatch method the budget discovered last, so the handler is never queried.
+// Bounded and best-effort: a query error records a gap and returns what was
+// gathered. It returns the new application callees in hit-then-discovery order
+// for a dedicated emission tier.
+func (a querier) expandHits(root string, nodes map[string]*calleeNode, order *[]string, callers map[string][]string, expanded map[string]bool) []string {
+	hits := []string{}
+	for _, id := range *order {
+		if n := nodes[id]; !expanded[id] && !n.trivial && sanitizerName(n.name) {
+			hits = append(hits, id)
+			if len(hits) >= hitCalleeMaxHits {
+				break
+			}
+		}
+	}
+	for i, from := range hits {
+		raw, err := a.ask(map[string]any{"request_id": fmt.Sprintf("recon-hit-callees-%d", i), "operation": "callees", "node_id": from, "limits": map[string]int{"max_records": 64}, "cursor": nil})
+		if err != nil {
+			a.c.Gaps = append(a.c.Gaps, "callee-closure hit expansion stopped early: "+err.Error())
+			break
+		}
+		var resp struct {
+			Records []struct {
+				To string `json:"to"`
+			} `json:"records"`
+		}
+		if err := jsonx.Decode(raw, &resp, true); err != nil {
+			a.c.Gaps = append(a.c.Gaps, "callee-closure hit expansion response was unreadable")
+			break
+		}
+		fresh, seen, tos := []string{}, map[string]bool{}, []string{}
+		for _, e := range resp.Records {
+			if e.To == "" || e.To == root {
+				continue
+			}
+			tos = append(tos, e.To)
+			if _, known := nodes[e.To]; !known && !seen[e.To] {
+				seen[e.To] = true
+				fresh = append(fresh, e.To)
+			}
+		}
+		if len(fresh) > 0 {
+			info, err := a.calleeMethods(fmt.Sprintf("hit-callee-methods-%d", i), map[string]any{"node_ids": fresh})
+			if err != nil {
+				a.c.Gaps = append(a.c.Gaps, "callee-closure hit expansion method resolution stopped early: "+err.Error())
+				break
+			}
+			for _, id := range fresh {
+				m, ok := info[id]
+				if !ok || m.external {
+					continue
+				}
+				nodes[id] = &calleeNode{id: id, class: m.class, name: m.name, depth: nodes[from].depth + 1, parent: from, trivial: m.trivial}
+				*order = append(*order, id)
+			}
+		}
+		for _, to := range tos {
+			if _, ok := nodes[to]; ok && to != root && !slices.Contains(callers[to], from) {
+				callers[to] = append(callers[to], from)
+			}
+		}
+	}
+	out, seen := []string{}, map[string]bool{}
+	for _, from := range hits {
+		for _, id := range *order {
+			if n := nodes[id]; n.parent == from && !n.trivial && !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+				if len(out) >= hitCalleeMaxNodes {
+					return out
+				}
+			}
+		}
+	}
+	return out
 }
 
 // Constructor context bounds: classes whose constructors are added, and
@@ -189,9 +283,12 @@ type calleeMethod struct {
 	external, trivial bool
 }
 
-// calleeMethods resolves node ids to methods. A method whose body Ariadne
-// reports as external (library or JDK, no application bytecode) is marked
-// external. A method is trivial when it is a static initialiser, an exception
+// calleeMethods resolves node ids to methods. A method is marked external
+// when Ariadne reports its body as external (JDK, no bytecode) or when its
+// class is not in the prepared application's source index (a dependency
+// jar such as a logging or XML library: Ariadne analyses its bytecode, but
+// Hunt shows no source for it, and expanding it spends the visit budget on
+// library internals before the application's own deeper helpers). A method is trivial when it is a static initialiser, an exception
 // constructor, or spans at most two source lines (an accessor): such methods
 // are explored but emitted last.
 func (a querier) calleeMethods(label string, filters map[string]any) (map[string]calleeMethod, error) {
@@ -211,7 +308,7 @@ func (a querier) calleeMethods(label string, filters map[string]any) (map[string
 		if n.Method == nil {
 			continue
 		}
-		m := calleeMethod{class: n.Method.Class, name: n.Method.Name, external: n.Body == "external"}
+		m := calleeMethod{class: n.Method.Class, name: n.Method.Name, external: n.Body == "external" || (a.app != nil && !a.app(n.Method.Method))}
 		if n.Source != nil && n.Source.LineStart != nil {
 			m.line = *n.Source.LineStart
 		}
@@ -233,11 +330,12 @@ func (a querier) calleeMethods(label string, filters map[string]any) (map[string
 // every method whose name matches a sanitizer hint (shallowest first,
 // non-trivial only), each preceded by the shortest chain of non-trivial
 // callers from the root to it (hitPass). Then ctors, the constructors that
-// configure those methods' classes. Then the application callers of the hits,
-// each with its own chain — a caller is where the helper is applied to a
+// configure those methods' classes. Then hitCallees, the application methods a
+// hit hands the value to (expandHits). Then the application callers of the
+// hits, each with its own chain — a caller is where the helper is applied to a
 // value. Then every other non-trivial method breadth-first, then the trivial
 // ones. The root is never emitted. At most maxNodes ids are returned.
-func prioritize(nodes map[string]*calleeNode, order []string, callers map[string][]string, ctors []string, maxNodes int) []string {
+func prioritize(nodes map[string]*calleeNode, order []string, callers map[string][]string, ctors, hitCallees []string, maxNodes int) []string {
 	out := []string{}
 	emitted := map[string]bool{}
 	emit := func(id string) {
@@ -249,10 +347,25 @@ func prioritize(nodes map[string]*calleeNode, order []string, callers map[string
 			out = append(out, id)
 		}
 	}
+	// A hit's delegates are emitted right after the hit itself, not in a block
+	// of their own: the handler actionValidate hands a style tag to must ride
+	// in with actionValidate, before a wide scanner's other sanitizer-named
+	// siblings exhaust the budget.
+	delegates := map[string][]string{}
+	for _, id := range hitCallees {
+		p := nodes[id].parent
+		delegates[p] = append(delegates[p], id)
+	}
 	for _, id := range hitPass(nodes, order) {
 		emit(id)
+		for _, d := range delegates[id] {
+			emit(d)
+		}
 	}
 	for _, id := range ctors {
+		emit(id)
+	}
+	for _, id := range hitCallees {
 		emit(id)
 	}
 	for _, id := range order {
