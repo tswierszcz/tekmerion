@@ -590,11 +590,41 @@ func callArity(text string, open int) int {
 	return -1
 }
 
+// Method-budget bounds for a Hunt unit context. baseMethodBudget is the budget
+// for a unit whose entry class fits it; it is unchanged from the historical
+// flat cap, so narrow units keep their exact context. witnessReserve is the
+// most slots the cross-class witness may hold. maxMethodBudget caps how far the
+// budget may grow for a wide entry class so a very large class cannot fill the
+// prompt on its own; the context byte guard is the ultimate limit regardless.
+const (
+	baseMethodBudget = 16
+	witnessReserve   = 12
+	maxMethodBudget  = 32
+
+	// Context byte budgets. The base values are the historical limits; a unit
+	// whose entry class fits baseMethodBudget keeps them exactly. The wide
+	// values apply only when the method budget grows for a wide entry class,
+	// because that unit's per-unit overhead (recon observations, the entry,
+	// method and excerpt metadata, gaps) leaves little room for the deeper
+	// method excerpts under the base limit. They stay well within the model's
+	// input bound. Method excerpts stop at the soft limit, documentation and
+	// test excerpts at the doc limit, and the ceiling is the hard maximum.
+	baseMethodBytes  = 60 << 10
+	baseDocBytes     = 62 << 10
+	baseCeilingBytes = 64 << 10
+	wideMethodBytes  = 120 << 10
+	wideDocBytes     = 124 << 10
+	wideCeilingBytes = 128 << 10
+)
+
 // Expansion covers the entry's class and classes nested in the same top-level
 // class and source file, plus the methods on the Ariadne witness paths Recon
 // recorded for the entry (to a property-effect call or a lower-trust source).
-// Witness methods take precedence over the textual tail of the pool. Every
-// method is read from the build-verified source index; nothing is queried.
+// Witness methods take precedence over the textual tail of the pool. The method
+// budget is adaptive: a wide entry class may contribute more than the base
+// budget so its deeper sink methods fit, bounded by maxMethodBudget and the
+// context byte guard. Every method is read from the build-verified source
+// index; nothing is queried.
 func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc recon.Context, architecture recon.Output, u state.CoverageSeed, p recon.UnitPayload) (Context, error) {
 	property, err := recon.SelectProperty(rc.Property)
 	if err != nil {
@@ -608,7 +638,7 @@ func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc r
 			c.Leads = append(c.Leads, Lead{Question: l.Question, Status: l.Status, Observation: l.Observation})
 		}
 	}
-	c.Gaps = append(c.Gaps, "Hunt context expands at most 16 methods from the exact entry class and classes nested in the same top-level class and source file, ordered by method and nested-class constructor names referenced in source starting from the entry (a textual heuristic, not a verified call graph; every overload and every nested class with a matching method name is included by name); other classes and runtime behavior remain unexamined", "source review and graph reachability do not establish caller authority or a reproduced security effect")
+	c.Gaps = append(c.Gaps, "Hunt context expands a bounded number of methods (a base budget that grows with the entry class's own size, up to a hard ceiling and the context byte limit) from the exact entry class and classes nested in the same top-level class and source file, ordered by method and nested-class constructor names referenced in source starting from the entry (a textual heuristic, not a verified call graph; every overload and every nested class with a matching method name is included by name); other classes and runtime behavior remain unexamined", "source review and graph reachability do not establish caller authority or a reproduced security effect")
 	artifacts := map[string]string{v.Run.Artifacts.App.Path: v.Run.Artifacts.App.SHA256}
 	for _, a := range v.Run.Artifacts.Deps {
 		artifacts[a.Path] = a.SHA256
@@ -668,7 +698,28 @@ func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc r
 	// while the entry class often contributes near-identical API overloads. The
 	// reservation only bites when the witness has more than this many methods;
 	// a narrow witness still leaves the entry class its usual room.
-	split := min(len(entries), 16-min(len(witness), 12))
+	wReserve := min(len(witness), witnessReserve)
+	// Adaptive method budget. A narrow entry class fits the base budget with
+	// room for the witness reservation, so narrow units are unchanged. But a
+	// wide entry class (a large scanner or validator selected as its own unit)
+	// reaches its sink method and that method's helpers only several references
+	// deep from the entry; a flat budget truncates the reference traversal
+	// before them while the generous byte budget still has ample room. Grow the
+	// budget with the entry class's own width so its deeper call-ordered methods
+	// fit alongside the witness, up to a hard ceiling. The context byte guard
+	// below stays the real backstop, and because the extra budget only extends
+	// the same ordered pool, a wide unit's method set is a superset of what the
+	// base budget alone would have selected.
+	budget := min(max(baseMethodBudget, len(entries)+wReserve), maxMethodBudget)
+	// A wide entry class also needs a larger byte budget: its fixed per-unit
+	// overhead consumes most of the base limit and would truncate the method
+	// excerpts long before the adaptive method budget is spent. Narrow units
+	// keep the base limits, so their context is unchanged byte for byte.
+	methodBytes, docBytes, ceilingBytes := baseMethodBytes, baseDocBytes, baseCeilingBytes
+	if budget > baseMethodBudget {
+		methodBytes, docBytes, ceilingBytes = wideMethodBytes, wideDocBytes, wideCeilingBytes
+	}
+	split := min(len(entries), budget-wReserve)
 	for _, e := range entries[:split] {
 		pool = append(pool, poolEntry{e, p.Entry.InstanceID})
 	}
@@ -679,7 +730,7 @@ func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc r
 	seenMethods := map[string]bool{}
 	for _, pe := range pool {
 		e := pe.Entry
-		if len(c.Methods) >= 16 {
+		if len(c.Methods) >= budget {
 			c.Gaps = append(c.Gaps, "Hunt method limit reached")
 			break
 		}
@@ -711,7 +762,7 @@ func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc r
 		c.Methods = append(c.Methods, method)
 		c.Excerpts = append(c.Excerpts, excerpt)
 		b, _ := json.Marshal(c)
-		if len(b) > 60<<10 {
+		if len(b) > methodBytes {
 			c.Methods = c.Methods[:len(c.Methods)-1]
 			c.Excerpts = c.Excerpts[:len(c.Excerpts)-1]
 			c.Gaps = append(c.Gaps, "Hunt context byte limit reached")
@@ -730,7 +781,7 @@ func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc r
 		}
 		c.Excerpts = append(c.Excerpts, e)
 		b, _ := json.Marshal(c)
-		if len(b) > 62<<10 {
+		if len(b) > docBytes {
 			c.Excerpts = c.Excerpts[:len(c.Excerpts)-1]
 			c.Gaps = append(c.Gaps, "documentation/test excerpt context limit")
 			break
@@ -744,8 +795,8 @@ func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc r
 	}
 	c.Identity = identity(c)
 	b, _ := json.Marshal(c)
-	if len(b) > 64<<10 {
-		return c, fmt.Errorf("Hunt context exceeds 64 KiB")
+	if len(b) > ceilingBytes {
+		return c, fmt.Errorf("Hunt context exceeds its byte ceiling (%d KiB)", ceilingBytes>>10)
 	}
 	return c, nil
 }
