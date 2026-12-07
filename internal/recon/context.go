@@ -74,7 +74,7 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 	} else {
 		c.Gaps = append(c.Gaps, "user threat model is unspecified; no attacker authority is established")
 	}
-	a := querier{ctx: ctx, s: s, q: q, c: &c, callees: callees, app: func(m sourceindex.Method) bool { return verified.Index.HasClass(m.Class) }}
+	a := querier{ctx: ctx, s: s, q: q, c: &c, callees: callees, app: func(m sourceindex.Method) bool { return verified.Index.HasClass(m.Class) }, calleeCache: map[string][]string{}}
 	records := map[string][]json.RawMessage{}
 	roots, err := a.discover("entries", "entries", nil, inventoryRecords, inventoryPages)
 	if err != nil {
@@ -175,7 +175,9 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 	if err != nil {
 		return nil, fmt.Errorf("sanitizer vertex cut: %w", err)
 	}
-	selectEntries(entries, distances(effect), distances(sources), sanitizerCut)
+	effectDist := distances(effect)
+	delegationTargets := a.delegationTargets(entries, effectDist)
+	selectEntries(entries, effectDist, distances(sources), sanitizerCut, delegationTargets)
 	cutCount := 0
 	for _, e := range entries {
 		if e.SanitizerCut {
@@ -184,6 +186,15 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 	}
 	if cutCount > 0 {
 		c.Gaps = append(c.Gaps, property.sanitizerCutGap(cutCount))
+	}
+	delegationCount := 0
+	for _, e := range entries {
+		if e.DelegationTarget {
+			delegationCount++
+		}
+	}
+	if delegationCount > 0 {
+		c.Gaps = append(c.Gaps, fmt.Sprintf("delegation-target ranking (-callees): %d API entry(s) with no effect path of their own were found in the bounded callee closure of an effect-reaching entry (an internal method a delegating public entry forwards to) and ranked above effect-less entries that share their position, so a sink behind a delegating entry is a huntable unit; graph callees only, not evidence that the method runs or that data flows into it", delegationCount))
 	}
 	for i := range entries {
 		entry := entries[i]
@@ -353,7 +364,7 @@ func (a querier) addWitnesses(inventory, selected []Entry, effect, sources map[s
 		if a.callees {
 			seen := map[string]bool{}
 			for _, root := range e.RootNodes {
-				for _, id := range a.calleeClosure(root, calleeMaxDepth, calleeMaxVisit, calleeMaxNodes) {
+				for _, id := range a.calleeEmitted(root) {
 					if !seen[id] && len(callees) < calleeMaxNodes {
 						seen[id] = true
 						callees = append(callees, id)
