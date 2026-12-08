@@ -571,8 +571,8 @@ Increments:
   Resume criterion: both items implemented and passing offline on old
   pilots; then rerun SDJ recon → Hunt (`-max-units 16`, ~$3) → experiment
   (`sdj-experiment.json`) → validate → export + corpus entry.
-- **W3-4 — O6 forgery acceptance + `trust-verification`.** ✅ Oracle and
-  catalogue done (2026-12-08, `properties-6`); pilot next. O6 TLS mode
+- **W3-4 — O6 forgery acceptance + `trust-verification`.** ✅ Oracle,
+  catalogue (2026-12-08, `properties-6`) and held-out pilot confirmed. O6 TLS mode
   (`internal/experiment/o6.go`): Prepare mints a per-case test CA (its
   private key never leaves memory) and starts three TLS servers on 127.0.0.1
   inside the worker's private network namespace (sandbox prelude, Python
@@ -592,9 +592,23 @@ Increments:
   with Go clients, real Java (trust-all + permissive verifier violates both
   forged servers; the control completes the trusted exchange and is refused
   by both forged ones) and the full sandbox path. **Not yet:** signature/token
-  forgeries (CWE-347, JWT) and `credential-check` (A07) — later O6 modes;
-  a held-out W3-4 pilot (candidates: a JVM HTTP/TLS client CVE with a
-  permissive default TrustManager or HostnameVerifier and a fix commit).
+  forgeries (CWE-347, JWT) and `credential-check` (A07) — later O6 modes.
+  **Pilot CONFIRMED (2026-12-08):** Java-WebSocket 1.4.1 → 1.5.0
+  (CVE-2020-11050, GHSA-gw55-jm4h-x339; fix `2dbe2d3` enables endpoint
+  identification in `WebSocketClient.run()`), spec
+  `testdata/pilot/java-websocket-1.4.1.json` (built from source, neutral
+  threat model naming only the public `WebSocketClient`/`wss://` API).
+  Offline Recon ranked `WebSocketClient.run()` 2nd of 534 entries; Sonnet
+  Hunt over 14 units ($1.55) proposed one candidate rooted at `run()`
+  (`missing-endpoint-identification`, both the default wrap and the
+  configured-socketFactory path); experiment with a checked-in harness
+  (normal `trusted`, candidate `wrong-host`, corrected controls with the
+  `2dbe2d3` WebSocketClient hunk) reproduced — 1.4.1 sent
+  `GET …/wrong-host` over the forged session, the fix raised
+  `SSLHandshakeException`; validate (Gemini 3.8 Flash, $0.03) confirmed with
+  every claim supported and a fresh replay; export verified. Corpus: one TP
+  and the corrected FP. Candidate pilots not run: Calcite CVE-2020-13955,
+  Log4j CVE-2025-68161/CVE-2026-34477, Paho CVE-2019-11777.
 
 Query injection into LDAP filters (CWE-90) and XPath (CWE-643) needs its own
 lexers; it is deferred until the SQL parser is proven on a pilot.

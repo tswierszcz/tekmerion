@@ -1,0 +1,54 @@
+{
+  "schema_version": "tekmerion-project-1",
+  "target": {
+    "repository": "https://github.com/TooTallNate/Java-WebSocket",
+    "revision": "1c7096294e4f5f99c117bba84a52b8fe9af65e6c",
+    "coordinates": "org.java-websocket:Java-WebSocket:1.4.1",
+    "paths": [
+      "pom.xml",
+      "src/main/java"
+    ],
+    "source_roots": [
+      {
+        "path": "src/main/java",
+        "artifact": "java-websocket.jar"
+      }
+    ]
+  },
+  "build": {
+    "network": "allowed",
+    "steps": [
+      {
+        "name": "dirs",
+        "argv": ["mkdir", "-p", "${OUT}/deps", "${WORK}/tmp/cc"]
+      },
+      {
+        "name": "deps",
+        "argv": ["sh", "-c", "curl -fsSL \"https://repo1.maven.org/maven2/org/slf4j/slf4j-api/1.7.25/slf4j-api-1.7.25.jar\" -o \"$$1/slf4j-api-1.7.25.jar\"", "deps", "${OUT}/deps"]
+      },
+      {
+        "name": "compile",
+        "argv": ["sh", "-c", "find src/main/java -name '*.java' | LC_ALL=C sort > \"$$2.sources\" && java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -nowarn -Xlint:-options -encoding UTF-8 -cp \"$$1/slf4j-api-1.7.25.jar\" -d \"$$2\" @\"$$2.sources\"", "compile", "${OUT}/deps", "${WORK}/tmp/cc"]
+      },
+      {
+        "name": "jar",
+        "argv": ["sh", "-c", "java -m jdk.jartool/sun.tools.jar.Main --create --date=\"$$(date -u -d @\"$$SOURCE_DATE_EPOCH\" +%Y-%m-%dT%H:%M:%SZ)\" --file \"$$1\" -C \"$$2\" .", "jar", "${OUT}/java-websocket.jar", "${WORK}/tmp/cc"]
+      }
+    ],
+    "outputs": {
+      "app": "java-websocket.jar",
+      "deps": "deps"
+    }
+  },
+  "scenario": {
+    "roots": "api",
+    "profile": "generic"
+  },
+  "property": "trust-verification",
+  "threat_model": {
+    "principal": "An application uses Java-WebSocket's WebSocketClient to open wss:// connections to a server it names by host, configuring TLS the documented way: an SSLContext that trusts the application's chosen certificate authorities, passed to the client as its socket factory.",
+    "lower_trust_input": "The TLS server certificate presented on a wss:// connection comes from a network peer that is less trusted than the application: an attacker on the path can present any certificate issued by a CA the application trusts, including one issued for a different host.",
+    "authority": "The application relies on the WebSocket client to complete a TLS session, and to send its WebSocket handshake and messages, only to a server whose certificate is valid for the host named in the wss:// URI.",
+    "expectation": "Connecting to a wss:// URI must never send application data over a TLS session whose server certificate was issued by an untrusted authority or is not valid for the host named in the URI."
+  }
+}
