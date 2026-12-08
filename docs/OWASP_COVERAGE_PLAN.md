@@ -534,6 +534,43 @@ Increments:
   (an `isValid` differential, not an output). Original scope: One public-advisory pilot per property with a
   fix commit (pre-fix target, fix as corrected control), confirmed end to end
   like Waves 1–2; corpus entries and an export metrics note.
+  **Outcome (2026-12-08):** log (support-log-formatter) and markup
+  (AntiSamy) confirmed end to end. **Query (Spring Data JPA 1.10.2,
+  CVE-2016-6652) closed as a held-out DEFERRAL** — see W3-3q below.
+- **W3-3q — query-injection pilot deferral and backlog (2026-12-08).**
+  Target: `testdata/pilot/spring-data-jpa-1.10.2.json` (released-jar
+  recipe, recompiled `QueryUtils` only; neutral threat model — an earlier
+  draft named `QueryUtils.applySorting` and leaked into Hunt prompts, so that
+  run does not count). Needed Ariadne ariadne#175 (witness selection that
+  avoids dispatch edges consistently with the supplied/client flags) for
+  Recon to pass. Pilot artefacts (states, harness, fix patch, experiment
+  spec) are in `/opt/src/tekmerion-pilot/wave3` (`*-sdj*`,
+  `QueryInjectionHarness.java`, `sdj-fix.patch`, `sdj-experiment.json`);
+  the offline driver already shows the oracle split (1.10.2 violates,
+  1.10.3 holds). Three Sonnet Hunts over the 16 planned units ($6.91 in
+  total, 0 candidates) located two walls:
+  1. *Producer depth.* PR #90 brings effect-path value producers
+     (`applySorting`, `toOrders`) into unit context; Hunt then saw
+     `applySorting` but named the next hop as missing:
+     `QueryUtils.getOrderClause` (the defective line) and
+     `toJpaOrder`/`toExpressionRecursively`. **Backlog:** a bounded second
+     hop (producers of tier-1 producers, ~2 each), verified offline on every
+     earlier pilot (plexus, zt-zip, AntiSamy, SLF, Wave 1–2) so that no
+     existing key method drops out of the 16-method unit budget, then
+     tested on a NEW held-out CVE before any paid SDJ rerun (avoid tuning to
+     one pilot).
+  2. *Unit fit / ranking.* The CVE path enters through
+     `AbstractJpaQuery.createQuery` (rank 18 of 513, outside the 16
+     selected units); the selected `createCountQuery` unit correctly scoped
+     sorting out of the count path. 147 entries reach `createQuery`
+     directly, so effect-reach alone cannot rank it. **Backlog:** rank by a
+     second signal among effect-reaching entries (e.g. whether the entry's
+     witness or producers consume a declared lower-trust input type such as
+     `Sort`), or a cheap model pre-ranking; no `-max-entries` widening
+     tailored to this pilot.
+  Resume criterion: both items implemented and passing offline on old
+  pilots; then rerun SDJ recon → Hunt (`-max-units 16`, ~$3) → experiment
+  (`sdj-experiment.json`) → validate → export + corpus entry.
 - **W3-4 — O6 forgery acceptance + `trust-verification`** (loopback TLS with a
   forged certificate, reusing O3), then its pilot.
 
