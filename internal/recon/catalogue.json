@@ -1,6 +1,6 @@
 {
   "schema_version": "tekmerion-property-catalogue-3",
-  "revision": "properties-5",
+  "revision": "properties-6",
   "properties": [
     {
       "id": "file-confinement",
@@ -984,6 +984,136 @@
         "skills/security-audit/ATTACK-CLASSES.md#Resource and file handling"
       ],
       "adaptation": "Original Tekmerion wording: source-linked architecture questions and canonical coverage tuples, bounded to a JVM library. No upstream agent orchestration or finding labels are executed."
+    },
+    {
+      "id": "trust-verification",
+      "version": "trust-verification-1",
+      "boundary": "peer-presented-credential=>trust-decision",
+      "invariant": "Under the declared caller/configuration assumptions, a TLS peer is trusted only when its certificate chains to a configured trust anchor and is valid for the host the caller asked to reach; a certificate from another issuer, or one issued for another host, is rejected before any application data is sent.",
+      "unit_noun": "trust-verification",
+      "effect_phrase": "establishes a TLS session or installs TLS trust configuration through javax.net.ssl (SSLContext, HttpsURLConnection, SSLSocket, SSLEngine), java.net.http.HttpClient, Apache HttpClient or OkHttp",
+      "effect_noun": "TLS trust effect",
+      "cwe": [
+        "295",
+        "297"
+      ],
+      "owasp": "A04",
+      "oracle": "forgery-acceptance",
+      "evidence_class": "observable",
+      "sanitizers": [
+        {
+          "declared_class_prefix": "javax.net.ssl.SSLParameters",
+          "methods": [
+            "setEndpointIdentificationAlgorithm"
+          ]
+        },
+        {
+          "declared_class_prefix": "javax.net.ssl.TrustManagerFactory",
+          "methods": [
+            "init",
+            "getTrustManagers"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.security.cert.CertPathValidator",
+          "methods": [
+            "validate"
+          ]
+        },
+        {
+          "declared_class_prefix": "okhttp3.CertificatePinner",
+          "methods": [
+            "check"
+          ]
+        }
+      ],
+      "sast_rules": [
+        "java/insecure-trustmanager",
+        "java/unsafe-hostname-verification",
+        "java-insecure-trust-manager",
+        "java-insecure-hostname-verifier",
+        "raptor.java.insecure-tls"
+      ],
+      "negative_space": [
+        "Is any X509TrustManager or HostnameVerifier installed that accepts every certificate or host, including in a test, debug or 'lenient' code path reachable from production configuration?",
+        "When the library builds its own SSLContext or socket factory, is endpoint identification (host-name verification) enabled, or only chain validation?",
+        "Do alternate transports (raw SSLSocket, SSLEngine, async clients, proxies, redirects) apply the same trust and host-name policy as the main client?"
+      ],
+      "exemplars": [
+        {
+          "cve": "CVE-2014-3577",
+          "sink": "org.apache.http.conn.ssl.AbstractVerifier.verify(String, X509Certificate)",
+          "mechanism": "hostname-matching-flaw",
+          "note": "Host-name verification took the expected name from any CN-like substring of the subject (for example inside an O= field), so a certificate issued for another subject could be accepted for the requested host."
+        }
+      ],
+      "mechanism_keys": [
+        "trust-all-trust-manager",
+        "permissive-hostname-verifier",
+        "missing-endpoint-identification",
+        "hostname-matching-flaw",
+        "chain-validation-bypass",
+        "alternate-entry",
+        "other"
+      ],
+      "effect_calls": [
+        {
+          "declared_class_prefix": "javax.net.ssl.SSLContext",
+          "methods": [
+            "init"
+          ]
+        },
+        {
+          "declared_class_prefix": "javax.net.ssl.HttpsURLConnection",
+          "methods": [
+            "setSSLSocketFactory",
+            "setHostnameVerifier",
+            "setDefaultSSLSocketFactory",
+            "setDefaultHostnameVerifier",
+            "connect",
+            "getInputStream"
+          ]
+        },
+        {
+          "declared_class_prefix": "javax.net.ssl.SSLSocket",
+          "methods": [
+            "startHandshake"
+          ]
+        },
+        {
+          "declared_class_prefix": "javax.net.ssl.SSLEngine",
+          "methods": [
+            "beginHandshake"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.net.http.HttpClient$Builder",
+          "methods": [
+            "sslContext",
+            "sslParameters"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.apache.http.conn.ssl.SSLConnectionSocketFactory",
+          "methods": [
+            "<init>"
+          ]
+        },
+        {
+          "declared_class_prefix": "okhttp3.OkHttpClient$Builder",
+          "methods": [
+            "sslSocketFactory",
+            "hostnameVerifier"
+          ]
+        }
+      ],
+      "questions": [
+        "Which trust anchors, TrustManagers and HostnameVerifiers does the code install, and can a caller or configuration value select a permissive one?",
+        "Is host-name verification performed against the host the caller asked to reach, with IP and wildcard rules, before application data is sent?",
+        "Which transports or code paths build TLS sessions without the main client's trust policy?",
+        "Which deployment trust-store and caller-authority facts remain unknown?"
+      ],
+      "status": "candidate property; applicability requires source-grounded assessment"
     }
   ]
 }

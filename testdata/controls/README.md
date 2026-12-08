@@ -37,3 +37,10 @@ implementation.
   single-quoted SQL literal, doubling quotes and rejecting backslash and NUL, so
   it cannot leave the literal under either string dialect (O5c
   `query-structure`).
+
+## Wave 4
+- `trust-verification/SafeTlsClient.java` — trusts exactly the supplied CA
+  through the platform `TrustManagerFactory` and keeps the default
+  `HttpsURLConnection` host-name verification, so a certificate from another
+  issuer or for another host is rejected before any request is sent (O6
+  `forgery-acceptance`).

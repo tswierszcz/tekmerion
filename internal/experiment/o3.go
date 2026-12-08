@@ -26,6 +26,11 @@ type LoopbackConnection struct {
 	Remote  string `json:"remote"`
 	Request string `json:"request"`
 	Bytes   int    `json:"bytes"`
+	// Role and TLS are set by the O6 forgery-acceptance servers only: the
+	// server (certificate) the client reached, and "accepted" or
+	// "rejected: <error>" for its TLS handshake.
+	Role string `json:"role,omitempty"`
+	TLS  string `json:"tls,omitempty"`
 }
 
 // o3ListenerScript runs strictly on 127.0.0.1 inside the worker's private
