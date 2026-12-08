@@ -77,6 +77,9 @@ type querier struct {
 	// take the closure of the effect-reaching entries, so the closure is
 	// computed once per root. nil disables memoisation.
 	calleeCache map[string][]string
+	// edgeCache memoises a node's direct callees for the effect-path
+	// producer pass, keyed by node id; nil disables memoisation.
+	edgeCache map[string][]string
 }
 
 // ask sends one request and returns the raw bundle-validated response.

@@ -399,6 +399,7 @@ func (a querier) receiverConstructors(root string, nodes map[string]*calleeNode,
 // calleeMethod is what the closure needs to know about a reached method.
 type calleeMethod struct {
 	class, name       string
+	descriptor        string
 	line              int // first source line, 0 when unknown
 	external, trivial bool
 }
@@ -428,7 +429,7 @@ func (a querier) calleeMethods(label string, filters map[string]any) (map[string
 		if n.Method == nil {
 			continue
 		}
-		m := calleeMethod{class: n.Method.Class, name: n.Method.Name, external: n.Body == "external" || (a.app != nil && !a.app(n.Method.Method))}
+		m := calleeMethod{class: n.Method.Class, name: n.Method.Name, descriptor: n.Method.Descriptor, external: n.Body == "external" || (a.app != nil && !a.app(n.Method.Method))}
 		if n.Source != nil && n.Source.LineStart != nil {
 			m.line = *n.Source.LineStart
 		}

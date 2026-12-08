@@ -1,0 +1,93 @@
+{
+  "schema_version": "tekmerion-project-1",
+  "target": {
+    "repository": "https://github.com/spring-projects/spring-data-jpa",
+    "revision": "7a8e366ef4dc55cd39e18fe2862164985c9c17b3",
+    "coordinates": "org.springframework.data:spring-data-jpa:1.10.2.RELEASE",
+    "paths": [
+      "pom.xml",
+      "src/main/java"
+    ],
+    "source_roots": [
+      {
+        "path": "src/main/java",
+        "artifact": "spring-data-jpa.jar"
+      }
+    ]
+  },
+  "build": {
+    "network": "allowed",
+    "steps": [
+      {
+        "name": "dirs",
+        "argv": [
+          "mkdir",
+          "-p",
+          "${OUT}/deps",
+          "${WORK}/tmp/cc"
+        ]
+      },
+      {
+        "name": "deps",
+        "argv": [
+          "sh",
+          "-c",
+          "for p in org/springframework/data/spring-data-commons/1.12.2.RELEASE/spring-data-commons-1.12.2.RELEASE.jar org/springframework/spring-core/4.2.7.RELEASE/spring-core-4.2.7.RELEASE.jar org/springframework/spring-beans/4.2.7.RELEASE/spring-beans-4.2.7.RELEASE.jar org/springframework/spring-context/4.2.7.RELEASE/spring-context-4.2.7.RELEASE.jar org/springframework/spring-aop/4.2.7.RELEASE/spring-aop-4.2.7.RELEASE.jar org/springframework/spring-tx/4.2.7.RELEASE/spring-tx-4.2.7.RELEASE.jar org/springframework/spring-orm/4.2.7.RELEASE/spring-orm-4.2.7.RELEASE.jar org/hibernate/javax/persistence/hibernate-jpa-2.1-api/1.0.0.Final/hibernate-jpa-2.1-api-1.0.0.Final.jar commons-logging/commons-logging/1.2/commons-logging-1.2.jar org/slf4j/slf4j-api/1.7.21/slf4j-api-1.7.21.jar aopalliance/aopalliance/1.0/aopalliance-1.0.jar; do curl -fsSL \"https://repo1.maven.org/maven2/$$p\" -o \"$$1/$$(basename \"$$p\")\" || exit 1; done",
+          "deps",
+          "${OUT}/deps"
+        ]
+      },
+      {
+        "name": "base",
+        "argv": [
+          "sh",
+          "-c",
+          "curl -fsSL \"$$2\" -o \"$$1\"",
+          "base",
+          "${WORK}/tmp/base.jar",
+          "https://repo1.maven.org/maven2/org/springframework/data/spring-data-jpa/1.10.2.RELEASE/spring-data-jpa-1.10.2.RELEASE.jar"
+        ]
+      },
+      {
+        "name": "compile",
+        "argv": [
+          "sh",
+          "-c",
+          "cp=\"$$1:$$(printf '%s:' \"$$2\"/*.jar | sed 's/:$$//')\" && java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -nowarn -Xlint:-options -encoding UTF-8 -cp \"$$cp\" -d \"$$3\" src/main/java/org/springframework/data/jpa/repository/query/QueryUtils.java",
+          "compile",
+          "${WORK}/tmp/base.jar",
+          "${OUT}/deps",
+          "${WORK}/tmp/cc"
+        ]
+      },
+      {
+        "name": "jar",
+        "argv": [
+          "sh",
+          "-c",
+          "rm -rf \"$$2\" && mkdir -p \"$$2\" && (cd \"$$2\" && java -m jdk.jartool/sun.tools.jar.Main --extract --file \"$$3\") && cp \"$$4/org/springframework/data/jpa/repository/query/QueryUtils.class\" \"$$2/org/springframework/data/jpa/repository/query/QueryUtils.class\" && java -m jdk.jartool/sun.tools.jar.Main --create --date=\"$$(date -u -d @\"$$SOURCE_DATE_EPOCH\" +%Y-%m-%dT%H:%M:%SZ)\" --file \"$$1\" -C \"$$2\" .",
+          "jar",
+          "${OUT}/spring-data-jpa.jar",
+          "${WORK}/tmp/jarroot",
+          "${WORK}/tmp/base.jar",
+          "${WORK}/tmp/cc"
+        ]
+      }
+    ],
+    "outputs": {
+      "app": "spring-data-jpa.jar",
+      "deps": "deps"
+    }
+  },
+  "scenario": {
+    "roots": "api",
+    "profile": "generic"
+  },
+  "property": "query-injection",
+  "threat_model": {
+    "principal": "An application defines Spring Data JPA repositories, including query methods whose JPQL is declared manually with @Query, and lets external callers influence the Sort or Pageable arguments passed to repository methods (for example a sort field chosen from a request parameter).",
+    "lower_trust_input": "The property names and directions inside Sort and Pageable arguments passed to repository methods come from a lower-trust source than the application that declared the repositories and their queries.",
+    "authority": "The application relies on Spring Data JPA to treat each sort property only as a reference to an entity attribute or query alias, so that the structure of every executed JPQL/SQL query is fixed by the repository declaration.",
+    "expectation": "Running a repository query with a lower-trust Sort must never let a sort property contribute query syntax beyond a single attribute or alias reference to the executed query."
+  }
+}
