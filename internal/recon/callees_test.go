@@ -2,6 +2,7 @@ package recon
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -174,5 +175,121 @@ func TestCalleeMethodsDependencyIsExternal(t *testing.T) {
 	a.app = nil
 	if got, err = a.calleeMethods("t", map[string]any{"node_ids": []string{"n-dep"}}); err != nil || got["n-dep"].external {
 		t.Fatalf("without an index a bytecode method stays application code: %v %v", got["n-dep"], err)
+	}
+}
+
+// graphQuerier answers `callees` from a fixed edge map and every other
+// query (method resolution) with one fixed `methods` page.
+type graphQuerier struct {
+	edges   map[string][]string
+	methods []byte
+	asked   *[]string
+}
+
+func (g graphQuerier) Query(_ context.Context, request []byte) (*ariadne.Result, error) {
+	var req struct {
+		Operation string `json:"operation"`
+		NodeID    string `json:"node_id"`
+	}
+	if err := json.Unmarshal(request, &req); err != nil {
+		return nil, err
+	}
+	raw := g.methods
+	if req.Operation == "callees" {
+		*g.asked = append(*g.asked, req.NodeID)
+		recs := []map[string]string{}
+		for _, to := range g.edges[req.NodeID] {
+			recs = append(recs, map[string]string{"to": to})
+		}
+		raw, _ = json.Marshal(map[string]any{"records": recs, "page": map[string]any{"next_cursor": nil, "truncated": false, "work_complete": true}})
+	}
+	return &ariadne.Result{Outcome: ariadne.OutcomeResult, ValidationScope: "bundle", RawResponse: raw}, nil
+}
+
+// TestEffectProducersSpringDataSort models Spring Data JPA 1.10.2: the effect
+// witness runs createCountQuery → NamedQuery.doCreateCountQuery →
+// AbstractJpaQuery.createQuery → AbstractStringBasedJpaQuery.doCreateQuery →
+// NativeJpaQuery.createJpaQuery, and doCreateQuery hands
+// QueryUtils.applySorting(query, sort, alias) to createJpaQuery. applySorting is
+// off the path, so only the producer pass brings it in; accessors, void
+// helpers, constructors, path methods and library methods stay out, and the
+// helper beside the effect comes before helpers near the entry.
+func TestEffectProducersSpringDataSort(t *testing.T) {
+	page := []byte(`{"records":[
+{"node_id":"n-sort","node_kind":"method","body":"bytecode","method":{"class":"org.springframework.data.jpa.repository.query.QueryUtils","name":"applySorting","descriptor":"(Ljava/lang/String;Lorg/springframework/data/domain/Sort;Ljava/lang/String;)Ljava/lang/String;","class_sha256":"sha256:a","instance_id":"c-1"},"source":{"path":"Q.java","sha256":"sha256:q","line_start":215,"line_end":237}},
+{"node_id":"n-getq","node_kind":"method","body":"bytecode","method":{"class":"org.springframework.data.jpa.repository.query.AbstractStringBasedJpaQuery","name":"getQuery","descriptor":"()Lorg/springframework/data/jpa/repository/query/StringQuery;","class_sha256":"sha256:a","instance_id":"c-1"},"source":{"path":"A.java","sha256":"sha256:q","line_start":90,"line_end":92}},
+{"node_id":"n-hints","node_kind":"method","body":"bytecode","method":{"class":"org.springframework.data.jpa.repository.query.AbstractJpaQuery","name":"applyHints","descriptor":"(Ljavax/persistence/Query;Lorg/springframework/data/jpa/repository/query/JpaQueryMethod;)V","class_sha256":"sha256:a","instance_id":"c-1"},"source":{"path":"A.java","sha256":"sha256:q","line_start":100,"line_end":110}},
+{"node_id":"n-count","node_kind":"method","body":"bytecode","method":{"class":"org.springframework.data.jpa.repository.query.QueryUtils","name":"createCountQueryFor","descriptor":"(Ljava/lang/String;)Ljava/lang/String;","class_sha256":"sha256:a","instance_id":"c-1"},"source":{"path":"Q.java","sha256":"sha256:q","line_start":300,"line_end":330}},
+{"node_id":"n-init","node_kind":"method","body":"bytecode","method":{"class":"org.springframework.data.jpa.repository.query.StringQuery","name":"<init>","descriptor":"(Ljava/lang/String;)V","class_sha256":"sha256:a","instance_id":"c-1"},"source":{"path":"S.java","sha256":"sha256:q","line_start":10,"line_end":30}},
+{"node_id":"n-trim","node_kind":"method","body":"bytecode","method":{"class":"org.springframework.data.jpa.repository.query.NativeJpaQuery","name":"normalise","descriptor":"(Ljava/lang/String;)Ljava/lang/String;","class_sha256":"sha256:a","instance_id":"c-1"},"source":{"path":"N.java","sha256":"sha256:q","line_start":40,"line_end":50}},
+{"node_id":"p-native","node_kind":"method","body":"bytecode","method":{"class":"org.springframework.data.jpa.repository.query.NativeJpaQuery","name":"createJpaQuery","descriptor":"(Ljava/lang/String;)Ljavax/persistence/Query;","class_sha256":"sha256:a","instance_id":"c-1"},"source":{"path":"N.java","sha256":"sha256:q","line_start":60,"line_end":70}},
+{"node_id":"n-lib","node_kind":"method","body":"bytecode","method":{"class":"org.springframework.util.StringUtils","name":"hasText","descriptor":"(Ljava/lang/String;)Z","class_sha256":"sha256:b","instance_id":"c-2"}}
+],"page":{"next_cursor":null,"truncated":false,"work_complete":true}}`)
+	edges := map[string][]string{
+		"p-named":  {"n-count", "p-create"},
+		"p-doq":    {"n-getq", "n-sort", "p-native", "n-hints", "n-init", "n-lib"},
+		"p-native": {"n-lib", "n-trim"},
+	}
+	s, err := state.Create(context.Background(), filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	asked := []string{}
+	a := querier{ctx: context.Background(), s: s, q: graphQuerier{edges: edges, methods: page, asked: &asked}, c: &Context{}, edgeCache: map[string][]string{},
+		app: func(m sourceindex.Method) bool { return m.Class != "org.springframework.util.StringUtils" }}
+	effect := [][]string{{"root", "p-named", "p-create", "p-doq", "p-native"}}
+	got := a.effectProducers([]string{"root"}, effect)
+	// n-trim is called nearest the effect, but applySorting's String return
+	// is the parameter type of createJpaQuery, the next call on the path, so
+	// it leads; the rest keep path order (nearest the effect first).
+	if want := []string{"n-sort", "n-trim", "n-count"}; !slices.Equal(got, want) {
+		t.Fatalf("producers %v, want %v", got, want)
+	}
+	// Nearest the effect first: the last path method is queried first.
+	if len(asked) == 0 || asked[0] != "p-native" {
+		t.Fatalf("query order %v", asked)
+	}
+	// Memoised per node: a second unit sharing the path asks only for its
+	// own root.
+	n := len(asked)
+	a.effectProducers([]string{"root2"}, [][]string{{"root2", "p-doq", "p-native"}})
+	if !slices.Equal(asked[n:], []string{"root2"}) {
+		t.Fatalf("callees re-queried: %v", asked[n:])
+	}
+	if a.effectProducers([]string{"root"}, nil) != nil {
+		t.Fatal("no effect path must give no producers")
+	}
+}
+
+func TestProducerShape(t *testing.T) {
+	for _, c := range []struct {
+		m    calleeMethod
+		want bool
+	}{
+		{calleeMethod{name: "applySorting", descriptor: "(Ljava/lang/String;)Ljava/lang/String;"}, true},
+		{calleeMethod{name: "toArray", descriptor: "(I)[B"}, true},
+		{calleeMethod{name: "getQuery", descriptor: "()Ljava/lang/String;"}, false},
+		{calleeMethod{name: "bind", descriptor: "(Ljava/lang/Object;)V"}, false},
+		{calleeMethod{name: "<init>", descriptor: "(Ljava/lang/String;)V"}, false},
+		{calleeMethod{name: "build", descriptor: "(I)I", trivial: true}, false},
+		{calleeMethod{name: "build", descriptor: "(I)I", external: true}, false},
+		{calleeMethod{name: "build", descriptor: ""}, false},
+	} {
+		if got := producerShape(c.m); got != c.want {
+			t.Errorf("producerShape(%s%s) = %v", c.m.name, c.m.descriptor, got)
+		}
+	}
+}
+
+func TestDescriptorTypes(t *testing.T) {
+	params, ret := descriptorTypes("(Ljava/lang/String;[[IJLorg/x/Sort;Z)[Ljava/lang/String;")
+	if !slices.Equal(params, []string{"Ljava/lang/String;", "[[I", "J", "Lorg/x/Sort;", "Z"}) || ret != "[Ljava/lang/String;" {
+		t.Fatalf("params %v ret %q", params, ret)
+	}
+	for _, bad := range []string{"", "V", "(Ljava/lang/String", "([", "(I"} {
+		if p, r := descriptorTypes(bad); p != nil || r != "" {
+			t.Errorf("descriptorTypes(%q) = %v %q", bad, p, r)
+		}
 	}
 }

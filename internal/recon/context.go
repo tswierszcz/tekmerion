@@ -74,7 +74,7 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 	} else {
 		c.Gaps = append(c.Gaps, "user threat model is unspecified; no attacker authority is established")
 	}
-	a := querier{ctx: ctx, s: s, q: q, c: &c, callees: callees, app: func(m sourceindex.Method) bool { return verified.Index.HasClass(m.Class) }, calleeCache: map[string][]string{}}
+	a := querier{ctx: ctx, s: s, q: q, c: &c, callees: callees, app: func(m sourceindex.Method) bool { return verified.Index.HasClass(m.Class) }, calleeCache: map[string][]string{}, edgeCache: map[string][]string{}}
 	records := map[string][]json.RawMessage{}
 	roots, err := a.discover("entries", "entries", nil, inventoryRecords, inventoryPages)
 	if err != nil {
@@ -351,6 +351,7 @@ func (a querier) addWitnesses(inventory, selected []Entry, effect, sources map[s
 	}
 	picks := map[int]pick{}
 	ids := map[string]bool{}
+	producers := 0
 	for i, e := range inventory {
 		if !chosen[e.ID] {
 			continue
@@ -363,6 +364,15 @@ func (a querier) addWitnesses(inventory, selected []Entry, effect, sources map[s
 		var callees []string
 		if a.callees {
 			seen := map[string]bool{}
+			// Value producers beside the effect call come first: the
+			// entry's closure spends its budget near the entry.
+			for _, id := range a.effectProducers(e.RootNodes, f) {
+				if !seen[id] {
+					seen[id] = true
+					callees = append(callees, id)
+					producers++
+				}
+			}
 			for _, root := range e.RootNodes {
 				for _, id := range a.calleeEmitted(root) {
 					if !seen[id] && len(callees) < calleeMaxNodes {
@@ -440,6 +450,9 @@ func (a querier) addWitnesses(inventory, selected []Entry, effect, sources map[s
 	}
 	if a.callees && len(picks) > 0 {
 		a.c.Gaps = append(a.c.Gaps, fmt.Sprintf("unit witness paths include a bounded callee closure from the entry (Ariadne callees over application methods, at most %d hops and %d explored methods, %d kept): methods whose names suggest quoting, escaping, normalisation or validation come first with the call chain to them and their callers, then the non-trivial constructors of those methods' classes (receiver configuration such as quote delimiters; at most %d classes, %d each), then the application methods those sanitiser-named methods delegate to (at most %d hits expanded, %d callees kept, for the handler a dispatch hands the value to), then other non-trivial methods breadth-first; graph callees and a naming heuristic only, not evidence that data flows through them, that they run, or that they sanitise anything", calleeMaxDepth, calleeMaxVisit, calleeMaxNodes, ctorMaxClasses, ctorMaxPerClass, hitCalleeMaxHits, hitCalleeMaxNodes))
+	}
+	if producers > 0 {
+		a.c.Gaps = append(a.c.Gaps, fmt.Sprintf("unit callee closures start with %d effect-path value producer(s): application methods called by a method on the unit's effect witness paths (at most %d path methods, nearest the effect first; at most %d kept per unit) that are not on those paths, take arguments and return a value, such as a helper that builds the text an effect call consumes; a call-graph and signature heuristic only, not evidence that the returned value reaches the effect", producers, producerMaxPathMethods, producerMaxNodes))
 	}
 	if unresolved {
 		a.c.Gaps = append(a.c.Gaps, "some witness path nodes have no method record; they are left out of unit witness paths")
