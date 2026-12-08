@@ -572,7 +572,7 @@ Increments:
   pilots; then rerun SDJ recon → Hunt (`-max-units 16`, ~$3) → experiment
   (`sdj-experiment.json`) → validate → export + corpus entry.
 - **W3-4 — O6 forgery acceptance + `trust-verification`.** ✅ Oracle,
-  catalogue (2026-12-08, `properties-6`) and held-out pilot confirmed. O6 TLS mode
+  catalogue (2026-12-08, `properties-6`; token mode `properties-7`) and held-out pilot confirmed. O6 TLS mode
   (`internal/experiment/o6.go`): Prepare mints a per-case test CA (its
   private key never leaves memory) and starts three TLS servers on 127.0.0.1
   inside the worker's private network namespace (sandbox prelude, Python
@@ -591,8 +591,28 @@ Increments:
   tests cover the certificate set, the verdict table, the real server script
   with Go clients, real Java (trust-all + permissive verifier violates both
   forged servers; the control completes the trusted exchange and is refused
-  by both forged ones) and the full sandbox path. **Not yet:** signature/token
-  forgeries (CWE-347, JWT) and `credential-check` (A07) — later O6 modes.
+  by both forged ones) and the full sandbox path. **Token mode (CWE-347,
+  2026-12-08, `properties-7`):** `internal/experiment/o6_token.go` — Prepare
+  also writes `/o6/tokens` (appended as the last harness argument): a per-case
+  RSA public key (`rsa-public.pem`, `rsa-public.jwk.json`; private keys stay
+  in memory) and five JWS tokens, `valid` (RS256), `alg-none`,
+  `hs256-public-key` (HMAC keyed with the PEM bytes), `bad-signature` (valid
+  signature over another payload) and `other-key` (rogue RSA key), each with
+  jti `tkm-<role>-<case token>`. The harness prints
+  `tekmerion-o6-accepted <jti>` only for claims the target's verification API
+  returned (or `tekmerion-o6-rejected <role>`); a forged role's jti on an
+  accepted line (harness-result line excluded) violates, no TLS contact and
+  no token line is `not_evaluated`. This channel passes through the harness;
+  the three-case shape with one harness (valid accepted, forged against the
+  original and the corrected build) keeps it honest. Catalogue: CWE 347,
+  effects on jjwt `JwtParser`, auth0 `JWTVerifier`, Nimbus `JWSObject` /
+  `JWTProcessor`, jose4j `JwtConsumer`; sanitizer `Signature.verify`; keys
+  `alg-none-accepted`, `algorithm-confusion`, `signature-not-verified`,
+  `key-not-bound`. Control `SafeJwtVerifier.java`; tests: Go crypto check of
+  the token set, verdict table, real Java (weak verifier violates alg-none
+  and HS256 confusion, control holds on all forged tokens and accepts the
+  valid one), sandbox. **Not yet:** a JWT held-out pilot and
+  `credential-check` (A07).
   **Pilot CONFIRMED (2026-12-08):** Java-WebSocket 1.4.1 → 1.5.0
   (CVE-2020-11050, GHSA-gw55-jm4h-x339; fix `2dbe2d3` enables endpoint
   identification in `WebSocketClient.run()`), spec

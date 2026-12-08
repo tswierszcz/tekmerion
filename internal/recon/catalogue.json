@@ -1,6 +1,6 @@
 {
   "schema_version": "tekmerion-property-catalogue-3",
-  "revision": "properties-6",
+  "revision": "properties-7",
   "properties": [
     {
       "id": "file-confinement",
@@ -976,13 +976,14 @@
       "id": "trust-verification",
       "version": "trust-verification-1",
       "boundary": "peer-presented-credential=>trust-decision",
-      "invariant": "Under the declared caller/configuration assumptions, a TLS peer is trusted only when its certificate chains to a configured trust anchor and is valid for the host the caller asked to reach; a certificate from another issuer, or one issued for another host, is rejected before any application data is sent.",
+      "invariant": "Under the declared caller/configuration assumptions, a TLS peer is trusted only when its certificate chains to a configured trust anchor and is valid for the host the caller asked to reach; a certificate from another issuer, or one issued for another host, is rejected before any application data is sent; likewise a signed token (JWS/JWT) is accepted only when its signature verifies under the configured key with the configured algorithm, so an unsigned (alg none) token, an algorithm-confused one, or one signed by another key is rejected before its claims are returned.",
       "unit_noun": "trust-verification",
-      "effect_phrase": "establishes a TLS session or installs TLS trust configuration through javax.net.ssl (SSLContext, HttpsURLConnection, SSLSocket, SSLEngine), java.net.http.HttpClient, Apache HttpClient or OkHttp",
-      "effect_noun": "TLS trust effect",
+      "effect_phrase": "establishes a TLS session or installs TLS trust configuration through javax.net.ssl (SSLContext, HttpsURLConnection, SSLSocket, SSLEngine), java.net.http.HttpClient, Apache HttpClient or OkHttp, or verifies a signed token (JWS/JWT) or a signature through java.security.Signature, jjwt, java-jwt, Nimbus JOSE or jose4j",
+      "effect_noun": "trust-decision effect",
       "cwe": [
         "295",
-        "297"
+        "297",
+        "347"
       ],
       "owasp": "A04",
       "oracle": "forgery-acceptance",
@@ -1012,6 +1013,12 @@
           "methods": [
             "check"
           ]
+        },
+        {
+          "declared_class_prefix": "java.security.Signature",
+          "methods": [
+            "verify"
+          ]
         }
       ],
       "sast_rules": [
@@ -1019,12 +1026,14 @@
         "java/unsafe-hostname-verification",
         "java-insecure-trust-manager",
         "java-insecure-hostname-verifier",
-        "raptor.java.insecure-tls"
+        "raptor.java.insecure-tls",
+        "java/missing-jwt-signature-check"
       ],
       "negative_space": [
         "Is any X509TrustManager or HostnameVerifier installed that accepts every certificate or host, including in a test, debug or 'lenient' code path reachable from production configuration?",
         "When the library builds its own SSLContext or socket factory, is endpoint identification (host-name verification) enabled, or only chain validation?",
-        "Do alternate transports (raw SSLSocket, SSLEngine, async clients, proxies, redirects) apply the same trust and host-name policy as the main client?"
+        "Do alternate transports (raw SSLSocket, SSLEngine, async clients, proxies, redirects) apply the same trust and host-name policy as the main client?",
+        "When a token (JWS/JWT) is verified, does the code take the algorithm from the token header (alg none, HS256 keyed with an RSA/EC public key), parse claims without checking the signature, or accept a key named by the token (jwk, jku, x5u, kid) instead of the configured one?"
       ],
       "exemplars": [
         {
@@ -1040,6 +1049,10 @@
         "missing-endpoint-identification",
         "hostname-matching-flaw",
         "chain-validation-bypass",
+        "alg-none-accepted",
+        "algorithm-confusion",
+        "signature-not-verified",
+        "key-not-bound",
         "alternate-entry",
         "other"
       ],
@@ -1092,12 +1105,47 @@
             "sslSocketFactory",
             "hostnameVerifier"
           ]
+        },
+        {
+          "declared_class_prefix": "io.jsonwebtoken.JwtParser",
+          "methods": [
+            "parse",
+            "parseClaimsJws",
+            "parseSignedClaims",
+            "parseClaimsJwt"
+          ]
+        },
+        {
+          "declared_class_prefix": "com.auth0.jwt.interfaces.JWTVerifier",
+          "methods": [
+            "verify"
+          ]
+        },
+        {
+          "declared_class_prefix": "com.nimbusds.jose.JWSObject",
+          "methods": [
+            "verify"
+          ]
+        },
+        {
+          "declared_class_prefix": "com.nimbusds.jwt.proc.JWTProcessor",
+          "methods": [
+            "process"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.jose4j.jwt.consumer.JwtConsumer",
+          "methods": [
+            "process",
+            "processToClaims"
+          ]
         }
       ],
       "questions": [
         "Which trust anchors, TrustManagers and HostnameVerifiers does the code install, and can a caller or configuration value select a permissive one?",
         "Is host-name verification performed against the host the caller asked to reach, with IP and wildcard rules, before application data is sent?",
         "Which transports or code paths build TLS sessions without the main client's trust policy?",
+        "For signed tokens, which algorithm and key does verification use, who chooses them (configuration or the token header), and can any code path return claims before the signature is checked?",
         "Which deployment trust-store and caller-authority facts remain unknown?"
       ],
       "status": "candidate property; applicability requires source-grounded assessment"
