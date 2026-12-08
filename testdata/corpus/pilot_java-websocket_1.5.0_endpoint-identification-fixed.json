@@ -1,0 +1,13 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_java-websocket_1.5.0_endpoint-identification-fixed",
+  "target": "github.com/TooTallNate/Java-WebSocket",
+  "revision": "54ca4f47138f89ff3e00b6286c95ec8d6e130b2c",
+  "property": "trust-verification-1",
+  "unit": "org.java_websocket.client.WebSocketClient#run()V",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "cve": "CVE-2020-11050",
+  "provenance": "corrected control in the Wave 4 Java-WebSocket pilot; the same wrong-host connection is refused (SSLHandshakeException, no application data) under O6 forgery-acceptance with the 1.5.0 fix",
+  "note": "1.5.0 fix (2dbe2d3, \"API for SSLParameters / Enabled hostname validation by default\") applies SSLParameters to every SSLSocket in run() through the onSetSSLParameters hook, whose default sets the endpoint identification algorithm to HTTPS before the handshake request is written."
+}

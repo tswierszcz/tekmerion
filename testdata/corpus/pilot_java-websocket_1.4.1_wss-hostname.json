@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_java-websocket_1.4.1_wss-hostname",
+  "target": "github.com/TooTallNate/Java-WebSocket",
+  "revision": "1c7096294e4f5f99c117bba84a52b8fe9af65e6c",
+  "property": "trust-verification-1",
+  "unit": "org.java_websocket.client.WebSocketClient#run()V",
+  "verdict": "true_positive",
+  "cve": "CVE-2020-11050",
+  "provenance": "confirmed Wave 4 pilot (held-out pre-fix 1.4.1; fixed in 1.5.0 2dbe2d3); recon->hunt->experiment(O6 forgery-acceptance, wrong-host)->validate reached confirmed, verifier supported all prerequisites with reproduced + fresh replay",
+  "note": "WebSocketClient.run() builds or accepts the wss socket (default SSLContext wrap, or the configured socketFactory's socket unchanged) and calls sendHandshake() without enabling endpoint identification; JSSE then validates the chain but not the host, so a certificate from a trusted CA issued for another host is accepted and the upgrade request is sent to it."
+}
