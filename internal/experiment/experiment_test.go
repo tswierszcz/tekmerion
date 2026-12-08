@@ -101,7 +101,7 @@ func TestFilesystemEscapeOracle(t *testing.T) {
 			t.Errorf("%s not selectable: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "structural-parse", "forgery-acceptance", "nope"} {
+	for _, bad := range []string{"", "structural-parse", "static-only", "nope"} {
 		if _, err := selectOracle(bad); err == nil {
 			t.Errorf("selectOracle(%q) accepted an unimplemented oracle", bad)
 		}

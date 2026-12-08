@@ -571,8 +571,30 @@ Increments:
   Resume criterion: both items implemented and passing offline on old
   pilots; then rerun SDJ recon → Hunt (`-max-units 16`, ~$3) → experiment
   (`sdj-experiment.json`) → validate → export + corpus entry.
-- **W3-4 — O6 forgery acceptance + `trust-verification`** (loopback TLS with a
-  forged certificate, reusing O3), then its pilot.
+- **W3-4 — O6 forgery acceptance + `trust-verification`.** ✅ Oracle and
+  catalogue done (2026-12-08, `properties-6`); pilot next. O6 TLS mode
+  (`internal/experiment/o6.go`): Prepare mints a per-case test CA (its
+  private key never leaves memory) and starts three TLS servers on 127.0.0.1
+  inside the worker's private network namespace (sandbox prelude, Python
+  `ssl`, the O3 pattern): `trusted` (127.0.0.1/localhost, issued by the test
+  CA), `untrusted-issuer` (same hosts, issued by a rogue CA with the same
+  subject name — CWE-295) and `wrong-host` (issued by the test CA for
+  `tkm-<hex>.invalid` only — CWE-297). Harness arguments appended after the
+  case arguments: the three `https://127.0.0.1:<port>/<token>/<role>` URLs in
+  that order, then `/o6/ca.pem`. Violation = a forged server logged a
+  completed handshake **and** application data (a client that finishes the
+  handshake but rejects the host name afterwards and sends nothing holds). No
+  connection at all is `not_evaluated`, so a control that never contacts the
+  forged peer cannot pass as held. Property `trust-verification-1` (CWE 295,
+  297; A04; exemplar CVE-2014-3577, Apache HttpClient host-name matching),
+  negative control `testdata/controls/trust-verification/SafeTlsClient.java`;
+  tests cover the certificate set, the verdict table, the real server script
+  with Go clients, real Java (trust-all + permissive verifier violates both
+  forged servers; the control completes the trusted exchange and is refused
+  by both forged ones) and the full sandbox path. **Not yet:** signature/token
+  forgeries (CWE-347, JWT) and `credential-check` (A07) — later O6 modes;
+  a held-out W3-4 pilot (candidates: a JVM HTTP/TLS client CVE with a
+  permissive default TrustManager or HostnameVerifier and a fix commit).
 
 Query injection into LDAP filters (CWE-90) and XPath (CWE-643) needs its own
 lexers; it is deferred until the SQL parser is proven on a pilot.
