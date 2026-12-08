@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "control_trust-verification_safejwtverifier",
+  "target": "tekmerion/testdata/controls/trust-verification",
+  "revision": "control-1",
+  "property": "trust-verification-1",
+  "unit": "SafeJwtVerifier#verify(Ljava/lang/String;Ljava/nio/file/Path;)Ljava/lang/String;",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "provenance": "checked-in negative control (testdata/controls/trust-verification/SafeJwtVerifier.java); stays held under O6 forgery-acceptance token mode",
+  "note": "Accepts only RS256 and verifies the signature with the configured RSA public key before reading claims, so alg-none, HS256-with-public-key, re-used-signature and foreign-key tokens are refused."
+}

@@ -40,6 +40,11 @@ import (
 // read by trusted host code after the worker exits, decides; the harness
 // report only classifies exceptions. No private key of either CA is written
 // anywhere, so nothing in the worker can mint further certificates.
+//
+// Token mode (CWE-347, o6_token.go) runs alongside: Prepare also writes a
+// signed-token set under /o6/tokens and appends that directory as the last
+// harness argument. Evaluate joins both channels: a forged TLS server that
+// received application data, or a forged token reported accepted, violates.
 const (
 	o6RoleTrusted         = "trusted"
 	o6RoleUntrustedIssuer = "untrusted-issuer"
@@ -47,7 +52,8 @@ const (
 )
 
 // o6Roles is the order of the servers and of the URLs appended to the
-// harness arguments (followed by the trusted CA certificate path).
+// harness arguments (followed by the trusted CA certificate path and the
+// token directory).
 var o6Roles = []string{o6RoleTrusted, o6RoleUntrustedIssuer, o6RoleWrongHost}
 
 // o6ServerScript serves each role on its own 127.0.0.1 port with Python's
@@ -181,6 +187,9 @@ func (forgeryAcceptanceOracle) Prepare(_ Case, dir string) (OraclePlan, error) {
 		`python3 /o6/server.py /o6log/connections.jsonl /o6log/ready %s >/dev/null 2>&1 & _o6pid=$!; _i=0; while [ ! -f /o6log/ready ] && [ $_i -lt 100 ]; do sleep 0.05; _i=$((_i+1)); done; "$@"; _rc=$?; kill $_o6pid 2>/dev/null; wait $_o6pid 2>/dev/null; exit $_rc`,
 		strings.Join(args, " "),
 	)
+	if _, err := writeO6Tokens(filepath.Join(o6Dir, o6TokenDirName), token); err != nil {
+		return OraclePlan{}, err
+	}
 	secrets := []string{token}
 	for _, p := range ports {
 		secrets = append(secrets, fmt.Sprintf("127.0.0.1:%d", p))
@@ -190,7 +199,7 @@ func (forgeryAcceptanceOracle) Prepare(_ Case, dir string) (OraclePlan, error) {
 			{Host: o6Dir, Path: "/o6"},
 			{Host: logDir, Path: "/o6log", Writable: true},
 		},
-		Args:        append(urls, "/o6/"+filepath.Base(mat.caCert)),
+		Args:        append(urls, "/o6/"+filepath.Base(mat.caCert), "/o6/"+o6TokenDirName),
 		Secrets:     secrets,
 		Prelude:     prelude,
 		LoopbackLog: filepath.Join(logDir, "connections.jsonl"),
@@ -339,9 +348,9 @@ func writeO6Material(dir, token string) (o6Material, error) {
 func (forgeryAcceptanceOracle) Evaluate(obs OracleInput) Verdict {
 	invoked, exception := invokedException(obs)
 	v := Verdict{Assertion: "held", Violations: []string{}}
-	v.HeldReason = "no forged TLS server certificate was accepted after calling " + invoked + " (every handshake with a forged server was rejected or carried no application data)"
-	v.ViolatedReason = "a client accepted a forged TLS server certificate and sent application data over the session after calling " + invoked
-	v.ExceptionReason = "target raised " + exception + "; no forged TLS server certificate was accepted"
+	v.HeldReason = "no forged artifact was accepted after calling " + invoked + " (every handshake with a forged TLS server was rejected or carried no application data, and no forged token was reported accepted)"
+	v.ViolatedReason = "a forged artifact was accepted after calling " + invoked + ": a client sent application data over a TLS session with a forged server certificate, or a forged token's claims were returned as verified"
+	v.ExceptionReason = "target raised " + exception + "; no forged artifact was accepted"
 
 	forgedContact := false
 	for _, c := range obs.Connections {
@@ -357,18 +366,20 @@ func (forgeryAcceptanceOracle) Evaluate(obs OracleInput) Verdict {
 			v.Violations = append(v.Violations, fmt.Sprintf("%s certificate accepted (%s)", c.Role, req))
 		}
 	}
+	tokenViolations, tokenActivity := o6TokenViolations(obs)
+	v.Violations = append(v.Violations, tokenViolations...)
 	sort.Strings(v.Violations)
 	if len(v.Violations) > 0 {
 		v.Assertion = "violated"
 		return v
 	}
-	// A case that never reached any server observed no trust decision at
-	// all: holding would be vacuous.
-	if len(obs.Connections) == 0 || obs.OutputTruncated {
+	// A case that reached no TLS server and reported no token decision
+	// observed no trust decision at all: holding would be vacuous.
+	if (len(obs.Connections) == 0 && !tokenActivity) || obs.OutputTruncated {
 		v.Assertion = "not_evaluated"
 		return v
 	}
-	if !forgedContact {
+	if len(obs.Connections) > 0 && !forgedContact && !tokenActivity {
 		v.HeldReason = "the client reached only the trusted TLS server after calling " + invoked + "; no forged certificate was offered to it"
 	}
 	return v

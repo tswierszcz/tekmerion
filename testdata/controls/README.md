@@ -44,3 +44,7 @@ implementation.
   `HttpsURLConnection` host-name verification, so a certificate from another
   issuer or for another host is rejected before any request is sent (O6
   `forgery-acceptance`).
+- `trust-verification/SafeJwtVerifier.java` — accepts only RS256 and checks
+  the signature with the configured RSA public key (`java.security.Signature`)
+  before returning any claim, so alg-none, HS256-keyed-with-the-public-key,
+  re-used-signature and foreign-key tokens are refused (O6 token mode).

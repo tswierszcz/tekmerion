@@ -69,7 +69,7 @@ func TestO6PrepareMaterial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.Args) != len(o6Roles)+1 || plan.Args[len(o6Roles)] != "/o6/ca.pem" {
+	if len(plan.Args) != len(o6Roles)+2 || plan.Args[len(o6Roles)] != "/o6/ca.pem" || plan.Args[len(o6Roles)+1] != "/o6/tokens" {
 		t.Fatalf("args %v", plan.Args)
 	}
 	for i, role := range o6Roles {
