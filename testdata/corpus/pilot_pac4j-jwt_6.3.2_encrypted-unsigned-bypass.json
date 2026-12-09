@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_pac4j-jwt_6.3.2_encrypted-unsigned-bypass",
+  "target": "github.com/pac4j/pac4j",
+  "revision": "4c0d7854015cb823515714618246ee7d0411b631",
+  "property": "trust-verification-1",
+  "unit": "org.pac4j.jwt.credentials.authenticator.JwtAuthenticator#validate(Lorg/pac4j/core/context/CallContext;Lorg/pac4j/core/credentials/Credentials;)Ljava/util/Optional;",
+  "verdict": "true_positive",
+  "cve": "CVE-2026-29000",
+  "provenance": "confirmed Wave 5 pilot (held-out pre-fix 6.3.2; fixed in 6.3.3 commit 2bef15dd0); recon->hunt(z-ai/glm-5.3; Anthropic and Google models refused this vuln class)->experiment(O6 forgery-acceptance, encrypted-unsigned payload)->validate reached confirmed, verifier supported all claims with reproduced + fresh replay. The vulnerable validate() method is 98 lines, so this pilot required dropping Hunt's fixed 80-line per-method excerpt cap so the target method could be cited in full (see the complete-target-method-excerpt fix).",
+  "note": "JwtAuthenticator.validate() runs signature verification only when the token, after any decryption, is a SignedJWT. An EncryptedJWT is decrypted by the first supporting encryption configuration and signedJWT = encryptedJWT.getPayload().toSignedJWT(); when the decrypted payload is an unsigned JWT this returns null, signedJWT stays null, the whole signature-verification block is skipped, and createJwtProfile() returns the attacker-chosen claims as an authenticated UserProfile. The bare unencrypted PlainJWT path is correctly rejected, so acceptance rests on decryption alone; an attacker needs only the service's published encryption public key."
+}
