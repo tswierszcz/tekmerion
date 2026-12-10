@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_kafka-oauth_4.1.1_unverified-jwt-accept",
+  "target": "github.com/apache/kafka",
+  "revision": "be816b82d25370ceac697ccf7c88cea873e9b4e3",
+  "property": "trust-verification-1",
+  "unit": "org.apache.kafka.common.security.oauthbearer.ClientJwtValidator#validate(Ljava/lang/String;)Lorg/apache/kafka/common/security/oauthbearer/OAuthBearerToken;",
+  "verdict": "true_positive",
+  "cve": "CVE-2026-33557",
+  "provenance": "confirmed held-out pilot (pre-fix kafka-clients 4.1.1; fixed in 4.1.2 commit 01d8e7db8d08dbd538892b409457ea6bfcc2a422); offline recon -> hunt(z-ai/glm-5.3; Anthropic and Google models refuse this vuln class) -> experiment(O6 forgery-acceptance, rogue-key RS256 token) -> validate reached confirmed, verifier supported every claim with reproduced recorded and fresh-worker replay. Second held-out JWT/CWE-347 pilot after pac4j CVE-2026-29000, in a different library and code path.",
+  "note": "A default-constructed DefaultJwtValidator (no VerificationKeyResolver) always delegates to ClientJwtValidator, whose validate(String) wraps the presented token in a SerializedJwt, maps only its payload segment through OAuthBearerUnsecuredJws.toMap, reads scope/exp/sub/iat as plain payload lookups, applies ClaimValidationUtils presence/type/lifetime checks, and returns a BasicOAuthBearerToken. The token's header and signature segments are never accessed and no verification key is ever consulted (configure loads only claim-name overrides), so acceptance is a function of attacker-controlled payload bytes alone: a token signed under an attacker-chosen key, or with no verifiable signature, is returned as an authenticated identity even when sasl.oauthbearer.jwks.endpoint.url is configured for broker-side verification."
+}

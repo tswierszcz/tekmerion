@@ -1,0 +1,13 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_kafka-oauth_4.1.2_jwks-verification-fixed",
+  "target": "github.com/apache/kafka",
+  "revision": "01d8e7db8d08dbd538892b409457ea6bfcc2a422",
+  "property": "trust-verification-1",
+  "unit": "org.apache.kafka.common.security.oauthbearer.DefaultJwtValidator#validate(Ljava/lang/String;)Lorg/apache/kafka/common/security/oauthbearer/OAuthBearerToken;",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "cve": "CVE-2026-33557",
+  "provenance": "corrected control in the Kafka CVE-2026-33557 pilot; the same rogue-key RS256 token is refused (JwtValidatorException, no forged token accepted) under O6 forgery-acceptance with the 4.1.2 fix, while an issuer-signed token is still accepted.",
+  "note": "4.1.2 fix (commit 01d8e7db8d08dbd538892b409457ea6bfcc2a422): DefaultJwtValidator.configure, when no VerificationKeyResolver is supplied, now selects BrokerJwtValidator whenever sasl.oauthbearer.jwks.endpoint.url is configured, instead of always delegating to the non-verifying ClientJwtValidator. BrokerJwtValidator builds a jose4j JwtConsumer with the JWKS-resolved verification key (DISALLOW_NONE, required exp/iat), so a token signed under an attacker-chosen key fails signature verification and is rejected, closing the bypass for broker-side deployments."
+}
