@@ -746,11 +746,17 @@ func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc r
 			return c, fmt.Errorf("Hunt source changed or is not UTF-8")
 		}
 		lines := strings.Split(string(raw), "\n")
+		// The method excerpt covers the complete method (plus a few lead lines
+		// for its signature); it is never truncated to a fixed line count,
+		// because a candidate's target method must be cited in full for a
+		// stable root-cause anchor (see Validate), and a method truncated to a
+		// line cap could never be a valid target. The context byte guard below
+		// is the sole backstop: a method whose complete excerpt would overflow
+		// the budget is rolled back whole, never admitted half.
 		start, end := max(1, *e.LineStart-4), *e.LineEnd
 		if end < start || end > len(lines) {
 			return c, fmt.Errorf("invalid indexed method range")
 		}
-		end = min(end, start+79)
 		m := sourceindex.Method{Class: e.Class, Name: e.Name, Descriptor: e.Descriptor, ClassSHA256: e.ClassSHA256}
 		key, _ := json.Marshal([]string{pe.instance, methodKey(m), m.ClassSHA256})
 		if seenMethods[hash(key)] {
@@ -767,9 +773,6 @@ func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc r
 			c.Excerpts = c.Excerpts[:len(c.Excerpts)-1]
 			c.Gaps = append(c.Gaps, "Hunt context byte limit reached")
 			break
-		}
-		if end < *e.LineEnd {
-			c.Gaps = append(c.Gaps, "method excerpt truncated: "+methodKey(m))
 		}
 		if _, err := s.Put(ctx, raw, "text/x-java"); err != nil {
 			return c, err

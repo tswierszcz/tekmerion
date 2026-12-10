@@ -1,0 +1,13 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_pac4j-jwt_6.3.3_signature-required-fixed",
+  "target": "github.com/pac4j/pac4j",
+  "revision": "2bef15dd0",
+  "property": "trust-verification-1",
+  "unit": "org.pac4j.jwt.credentials.authenticator.JwtAuthenticator#validate(Lorg/pac4j/core/context/CallContext;Lorg/pac4j/core/credentials/Credentials;)Ljava/util/Optional;",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "cve": "CVE-2026-29000",
+  "provenance": "corrected control in the Wave 5 pac4j-jwt pilot; the same forged encrypted-unsigned token is refused (no forged token accepted) under O6 forgery-acceptance with the 6.3.3 fix, while a properly signed token is still accepted.",
+  "note": "6.3.3 fix (2bef15dd0, \"security config in JwtAuthenticator\"): when any signature configuration is defined, JwtAuthenticator requires a SignedJWT and rejects a token that carries no signature (if (signedJWT == null) throw), instead of silently skipping signature verification when the parsed or decrypted JWT is not a SignedJWT."
+}
