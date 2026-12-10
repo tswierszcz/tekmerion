@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_spring-data-jpa_1.10.2_order-by-injection",
+  "target": "github.com/spring-projects/spring-data-jpa",
+  "revision": "7a8e366ef4dc55cd39e18fe2862164985c9c17b3",
+  "property": "query-injection-1",
+  "unit": "org.springframework.data.jpa.repository.query.AbstractJpaQuery#createCountQuery([Ljava/lang/Object;)Ljavax/persistence/Query;",
+  "verdict": "true_positive",
+  "cve": "CVE-2016-6652",
+  "provenance": "confirmed pilot (Spring Data JPA 1.10.2.RELEASE; fixed in 1.10.3 / DATAJPA-965, commit b8e7fec): offline recon (default 64 KiB cap, after the recon context-cap fix PR #99 that keeps QueryUtils.getOrderClause in the planned unit's witness instead of overflowing on the Ariadne audit log) -> hunt(z-ai/glm-5.3; Anthropic and Google models refuse this vuln class; needed provider=z-ai and use_json_schema:true or GLM leaves the answer in the reasoning channel) -> experiment(query-structure oracle: a LENGTH(marker) Sort property is spliced into the ORDER BY clause on 1.10.2 while the 1.10.3 ORDER BY guard throws InvalidDataAccessApiUsageException and a benign single-column sort holds on both builds) -> validate reached confirmed, the verifier supported every claim with reproduced recorded and fresh-worker replay. Third confirmed Wave-3 pilot, completing the log (SLF4J) / markup (AntiSamy) / query (Spring Data JPA) trio.",
+  "note": "AbstractJpaQuery.createCountQuery delegates to doCreateCountQuery; the NamedQuery count fallback calls createQuery(values), whose AbstractStringBasedJpaQuery.doCreateQuery applies the caller-supplied Sort through QueryUtils.applySorting, which appends getOrderClause's result for each Sort.Order by string concatenation. QueryUtils.getOrderClause splices order.getProperty() into the order-by clause via String.format('%s.%s', alias, property), or as the raw property for an aliased/function-like value, with no quoting, escaping or syntax validation, so a lower-trust Sort property (for example a sort field chosen from a request parameter and applied to a manual @Query) contributes arbitrary query syntax that ends up both in the executed query and in the derived count query string. CWE-89 / CWE-943. The 1.10.3 fix adds checkSortExpression(order), which rejects a property containing punctuation/whitespace via PUNCTATION_PATTERN."
+}
