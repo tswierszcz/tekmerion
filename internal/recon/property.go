@@ -68,17 +68,17 @@ type Exemplar struct {
 // experiment spec can default to it; the unimplemented ones are named so a
 // catalogue typo is caught now, while their implementation lands later.
 var knownOracles = []string{
-	"filesystem-escape",   // O1
-	"canary-disclosure",   // O2
-	"loopback-listener",   // O3
-	"evaluation-sentinel", // O4
-	"markup-structure",    // O5a
-	"line-structure",      // O5b
-	"query-structure",     // O5c
+	"filesystem-escape",     // O1
+	"canary-disclosure",     // O2
+	"loopback-listener",     // O3
+	"evaluation-sentinel",   // O4
+	"markup-structure",      // O5a
+	"line-structure",        // O5b
+	"query-structure",       // O5c
 	"forgery-acceptance",    // O6
 	"credential-acceptance", // O6 (A07 credential-check)
 	"bounded-measurement",   // O7
-	"static-only",         // O8
+	"static-only",           // O8
 }
 
 type catalogueDoc struct {
