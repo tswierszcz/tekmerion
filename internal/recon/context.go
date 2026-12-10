@@ -35,6 +35,23 @@ func (l Limits) Validate() error {
 	return nil
 }
 
+// contextBytes is the serialized size the -max-context-bytes cap bounds: the
+// model-facing source and API context. It excludes the Ariadne query audit log
+// (Evidence / ariadne_evidence), which is provenance, not context the model
+// reasons over — contextIdentity already leaves it out of the context's
+// identity. On a wide unit explored with -callees the audit log dwarfs the
+// source context (a per-query record, three SHA-256s each, for every bounded
+// graph query — over a thousand on Spring Data JPA), so counting it would let
+// the audit trail, not the source and API evidence, decide the cap and could
+// abort collection whose actual model context is well within budget. Evidence
+// stays in the stored and model-sent context for audit; it is only never
+// counted against, or allowed to crowd out, the evidence the cap is for.
+func contextBytes(c Context) int {
+	c.Evidence = nil
+	raw, _ := json.Marshal(c)
+	return len(raw)
+}
+
 type Inventory struct {
 	Context Context
 	Entries []Entry
@@ -231,8 +248,7 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 		if excerpt != nil {
 			c.Excerpts = append(c.Excerpts, *excerpt)
 		}
-		raw, _ := json.Marshal(c)
-		if len(raw) > limits.MaxBytes-2048 {
+		if contextBytes(c) > limits.MaxBytes-2048 {
 			c.Entries = c.Entries[:beforeEntries]
 			c.Excerpts = c.Excerpts[:beforeExcerpts]
 			entries[i].SelectionReason = "context byte limit"
@@ -265,8 +281,7 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 			continue
 		}
 		c.Calls = append(c.Calls, raw)
-		data, _ := json.Marshal(c)
-		if len(data) > limits.MaxBytes-1024 {
+		if contextBytes(c) > limits.MaxBytes-1024 {
 			c.Calls = c.Calls[:len(c.Calls)-1]
 			c.Gaps = append(c.Gaps, "call context deferred after byte limit")
 			break
@@ -317,8 +332,7 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 		c.Gaps = append(c.Gaps, "no concrete API methods were resolved; absence is not a safety conclusion")
 	}
 	c.Identity = contextIdentity(c)
-	raw, _ := json.Marshal(c)
-	if len(raw) > limits.MaxBytes {
+	if contextBytes(c) > limits.MaxBytes {
 		return nil, fmt.Errorf("Recon metadata exceeds context cap")
 	}
 	// Save the verified preparation and index as immutable evidence as well.

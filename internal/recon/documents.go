@@ -9,7 +9,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"encoding/json"
 	"github.com/tswierszcz/tekmerion/internal/prepare"
 	"github.com/tswierszcz/tekmerion/internal/state"
 )
@@ -62,8 +61,7 @@ func addDocuments(ctx context.Context, s *state.Store, v *prepare.Verified, c *C
 		end := min(len(lines), limits.Lines)
 		excerpt := Excerpt{Kind: doc.kind, Citation: Citation{Path: doc.path, SHA: hash(raw), Start: 1, End: end}, Text: strings.Join(lines[:end], "\n")}
 		c.Excerpts = append(c.Excerpts, excerpt)
-		data, _ := json.Marshal(c)
-		if len(data) > limits.MaxBytes-2048 {
+		if contextBytes(*c) > limits.MaxBytes-2048 {
 			c.Excerpts = c.Excerpts[:len(c.Excerpts)-1]
 			c.Gaps = append(c.Gaps, "documentation/test context deferred after byte limit")
 			break
