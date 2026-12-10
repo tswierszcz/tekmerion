@@ -1149,6 +1149,116 @@
         "Which deployment trust-store and caller-authority facts remain unknown?"
       ],
       "status": "candidate property; applicability requires source-grounded assessment"
+    },
+    {
+      "id": "credential-check",
+      "version": "credential-check-1",
+      "boundary": "presented-credential=>authentication-decision",
+      "invariant": "Under the declared caller/configuration assumptions, an authentication or verification routine reports success only for a credential that exactly matches the expected secret under a full, constant-time comparison; a wrong credential, an empty one, a correct prefix that is truncated, and the same secret with its letter case altered are all refused, and the comparison does not reveal the secret through an observable timing difference.",
+      "unit_noun": "credential-check",
+      "effect_phrase": "decides whether a presented secret, password, token, MAC or digest authenticates by comparing it against an expected value through java.security.MessageDigest.isEqual, java.util.Arrays.equals, java.lang.String (equals, equalsIgnoreCase, contentEquals, regionMatches, startsWith), javax.crypto.Mac, or org.springframework.security.crypto.password.PasswordEncoder.matches",
+      "effect_noun": "authentication-decision effect",
+      "cwe": [
+        "287",
+        "290",
+        "208"
+      ],
+      "owasp": "A07",
+      "oracle": "credential-acceptance",
+      "evidence_class": "observable",
+      "sanitizers": [
+        {
+          "declared_class_prefix": "java.security.MessageDigest",
+          "methods": [
+            "isEqual"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.bouncycastle.util.Arrays",
+          "methods": [
+            "constantTimeAreEqual"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.springframework.security.crypto.password.PasswordEncoder",
+          "methods": [
+            "matches"
+          ]
+        }
+      ],
+      "sast_rules": [
+        "java/non-constant-time-comparison",
+        "java/timing-attack",
+        "java/user-controlled-bypass-of-sensitive-method",
+        "java-non-constant-time-comparison"
+      ],
+      "negative_space": [
+        "Does any authentication path compare a secret, token or MAC with String.equals, String.equalsIgnoreCase, Arrays.equals or == instead of a constant-time, full-length comparison (MessageDigest.isEqual)?",
+        "Can an empty, null, truncated or prefix credential satisfy the check because it short-circuits on length or uses startsWith/regionMatches?",
+        "Is any part of the decision taken from spoofable input (a request header, host name, remembered-me cookie or client-supplied role) rather than from the verified credential?",
+        "Are there debug, test or 'skip authentication' branches reachable from a production configuration flag?"
+      ],
+      "exemplars": [
+        {
+          "cve": "CVE-2009-3875",
+          "sink": "java.security.MessageDigest.isEqual(byte[], byte[])",
+          "mechanism": "non-constant-time-compare",
+          "note": "MessageDigest.isEqual returned as soon as two byte arrays differed, so the time it took leaked how many leading bytes matched; an attacker could recover an HMAC or digest byte by byte. Fixed to a constant-time comparison."
+        }
+      ],
+      "mechanism_keys": [
+        "non-constant-time-compare",
+        "short-circuit-compare",
+        "case-insensitive-compare",
+        "prefix-or-truncated-accepted",
+        "empty-credential-accepted",
+        "spoofable-input-trusted",
+        "missing-check",
+        "other"
+      ],
+      "effect_calls": [
+        {
+          "declared_class_prefix": "java.security.MessageDigest",
+          "methods": [
+            "isEqual"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.util.Arrays",
+          "methods": [
+            "equals"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.lang.String",
+          "methods": [
+            "equals",
+            "equalsIgnoreCase",
+            "contentEquals",
+            "regionMatches",
+            "startsWith"
+          ]
+        },
+        {
+          "declared_class_prefix": "javax.crypto.Mac",
+          "methods": [
+            "doFinal"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.springframework.security.crypto.password.PasswordEncoder",
+          "methods": [
+            "matches"
+          ]
+        }
+      ],
+      "questions": [
+        "Which comparison does each authentication path use, and is it constant-time over the full credential?",
+        "Can a wrong, empty, truncated or case-altered credential reach a positive decision?",
+        "Which inputs to the decision come from the client rather than from the verified secret?",
+        "Which deployment credential-store and caller-authority facts remain unknown?"
+      ],
+      "status": "candidate property; applicability requires source-grounded assessment"
     }
   ],
   "instruction_sources": [

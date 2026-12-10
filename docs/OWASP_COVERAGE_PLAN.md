@@ -90,7 +90,7 @@ column points at §4.
 | A05 Injection | `markup-injection` | 79, 116 | O5 | medium | 3 |
 | A09 Logging | `log-and-header-injection` | 117, 93, 113 | O5 | medium | 3 |
 | A04 Crypto | `trust-verification` | 295, 297, 347 | O6 | medium | 3 |
-| A07 Authentication | `credential-check` | 287, 290, 208 | O6 / static | low | 4 |
+| A07 Authentication | `credential-check` ✅ | 287, 290, 208 | O6 / static | low | done (acceptance; held-out pilot deferred) |
 | A04 Crypto | `crypto-misuse` | 327, 328, 330, 338 | O8 (static) | medium | 4 |
 | A01 | `open-redirect` | 601 | O5 (value oracle) | low | 4 |
 | A06 Insecure design | — | — | Recon "negative space" (OW-11) | — | 4 |
@@ -611,8 +611,50 @@ Increments:
   `key-not-bound`. Control `SafeJwtVerifier.java`; tests: Go crypto check of
   the token set, verdict table, real Java (weak verifier violates alg-none
   and HS256 confusion, control holds on all forged tokens and accepts the
-  valid one), sandbox. **Not yet:** a JWT held-out pilot and
-  `credential-check` (A07).
+  valid one), sandbox.
+  **`credential-check` LANDED (2026-12-10):** new property `credential-check-1`
+  (CWE 287/290/208, A07) on a new O6-family oracle `credential-acceptance`
+  (`internal/experiment/o6_credential.go`). Prepare mints one secret and five
+  attempts — `correct` (the secret), `wrong` (same-length random), `empty`,
+  `truncated` (the secret less its last character) and `case-fold` (letter case
+  swapped) — writing the secret as `/o6cred/secret` and each attempt as
+  `/o6cred/<role>.cred` ({"jti","credential"}), with the directory appended as
+  the last harness argument. A verifier reports acceptance by printing
+  `tekmerion-o6-accepted <jti>`; a forged role's jti on an accepted line (the
+  harness-result line excluded) violates, and the three-case shape keeps a
+  lying harness honest. The oracle observes acceptance (CWE-287/290); the
+  CWE-208 timing face stays the static companion. Mechanism keys
+  `non-constant-time-compare`, `short-circuit-compare`, `case-insensitive-compare`,
+  `prefix-or-truncated-accepted`, `empty-credential-accepted`,
+  `spoofable-input-trusted`, `missing-check`; sanitizers `MessageDigest.isEqual`,
+  BouncyCastle `Arrays.constantTimeAreEqual`, Spring `PasswordEncoder.matches`;
+  exemplar CVE-2009-3875 (non-constant-time `MessageDigest.isEqual`). Control
+  `SafeCredentialChecker.java` (constant-time exact match) + corpus FP; tests:
+  attempt-set check, verdict table, real Java (a case-insensitive prefix
+  checker violates on empty/truncated/case-fold, control holds on all forged
+  and accepts the exact secret), sandbox.
+  **`credential-check` held-out pilot DEFERRED (2026-12-10):** the oracle is
+  proven by construction — the checked-in weak checker (a case-insensitive
+  prefix match) violates on `empty`/`truncated`/`case-fold` under a real JVM
+  and the control holds — but a held-out real target that *exercises this
+  oracle* is not readily available. A survey (web + the GitHub Advisory
+  database) found that buildable, deterministic credential-**comparison**
+  acceptance bugs (CWE-287/290, not signature) are scarce in Java libraries:
+  the real "verifier accepts a forged credential" Java CVEs are JWS/JWT
+  signature bypasses (CWE-347 — already the `trust-verification` pilots pac4j
+  CVE-2026-29000 and Kafka CVE-2026-33557, and handled by the
+  `forgery-acceptance` token oracle, not this one) or timing side channels
+  (CWE-208, which this acceptance oracle deliberately does not assert), while
+  the clean auth-bypass cases (CrushFTP CVE-2025-2825, WSO2, the Ruoyi-Vue-Pro
+  mock-token `startsWith` trust) live in closed or large applications or in
+  dev-only features. DataEase CVE-2026-46684, picked as an "A07-pure"
+  candidate, turned out at v2.10.22 to be `TokenUtils.validate` gating only on
+  `isBlank` + `length >= 100` before `JWT.decode()` with no signature check —
+  i.e. signature-not-verified, a `trust-verification` (CWE-347) bug, not a
+  credential comparison. Return point: run the held-out pilot if a buildable
+  comparison-class target surfaces (candidate to probe: the Ruoyi-Vue-Pro
+  mock-token prefix-trust bypass). This mirrors the AntiSamy (pilot 2) and SDJ
+  query-injection (pilot 3) deferrals.
   **Pilot CONFIRMED (2026-12-08):** Java-WebSocket 1.4.1 → 1.5.0
   (CVE-2020-11050, GHSA-gw55-jm4h-x339; fix `2dbe2d3` enables endpoint
   identification in `WebSocketClient.run()`), spec
