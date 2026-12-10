@@ -75,8 +75,9 @@ var knownOracles = []string{
 	"markup-structure",    // O5a
 	"line-structure",      // O5b
 	"query-structure",     // O5c
-	"forgery-acceptance",  // O6
-	"bounded-measurement", // O7
+	"forgery-acceptance",    // O6
+	"credential-acceptance", // O6 (A07 credential-check)
+	"bounded-measurement",   // O7
 	"static-only",         // O8
 }
 
