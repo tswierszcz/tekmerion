@@ -26,8 +26,15 @@ const (
 	// producerMaxPathMethods bounds the effect-path methods whose callees
 	// are queried per unit (one Ariadne query each, memoised per node).
 	producerMaxPathMethods = 12
-	// producerMaxNodes bounds the producers kept per unit.
+	// producerMaxNodes bounds the first-hop producers kept per unit.
 	producerMaxNodes = 6
+	// producerSecondHopPerNode bounds the producers taken from one kept
+	// first-hop producer, and producerSecondHopMax bounds them in all. The
+	// second hop is the helper a producer calls to build its value (Spring
+	// Data JPA: applySorting calls getOrderClause, the defective line); it
+	// follows the first-hop producers so it only takes unit budget they left.
+	producerSecondHopPerNode = 2
+	producerSecondHopMax     = 4
 )
 
 // effectProducers returns, for one unit, at most producerMaxNodes application
@@ -121,6 +128,73 @@ func (a querier) effectProducers(roots []string, effect [][]string) []string {
 		for _, id := range candidates {
 			if m, ok := info[id]; ok && producerShape(m) && feeds(id) == tier && len(out) < producerMaxNodes {
 				out = append(out, id)
+			}
+		}
+	}
+	return append(out, a.secondHopProducers(out, onPath)...)
+}
+
+// secondHopProducers returns the value producers one hop past the kept
+// first-hop producers: for each first-hop producer in order, up to
+// producerSecondHopPerNode of the producer-shaped methods it calls that are
+// not on an effect path, not already a first-hop producer and not already
+// taken, capped at producerSecondHopMax in all. First-hop producers stop at
+// the method that assembles the effect's argument (applySorting); the method
+// that argument's value flows through (getOrderClause, the injection point)
+// is one call further and is what Hunt needs to root the defect. Callee
+// queries are memoised per node, so a producer shared across units is asked
+// once. A query error records a gap and returns what was gathered.
+func (a querier) secondHopProducers(first []string, onPath map[string]bool) []string {
+	isFirst := map[string]bool{}
+	for _, id := range first {
+		isFirst[id] = true
+	}
+	calleesOf := map[string][]string{} // first-hop producer -> its callees, in order
+	all := []string{}
+	seen := map[string]bool{}
+	for _, pid := range first {
+		to, err := a.directCallees(pid)
+		if err != nil {
+			a.c.Gaps = append(a.c.Gaps, "second-hop producer discovery stopped early: "+err.Error())
+			break
+		}
+		for _, id := range to {
+			if onPath[id] || isFirst[id] {
+				continue
+			}
+			calleesOf[pid] = append(calleesOf[pid], id)
+			if !seen[id] {
+				seen[id] = true
+				all = append(all, id)
+			}
+		}
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	info, err := a.calleeMethods(fmt.Sprintf("producer-methods-2nd-%d", len(a.edgeCache)), map[string]any{"node_ids": all})
+	if err != nil {
+		a.c.Gaps = append(a.c.Gaps, "second-hop producer resolution stopped early: "+err.Error())
+		return nil
+	}
+	out := []string{}
+	taken := map[string]bool{}
+	for _, pid := range first {
+		perNode := 0
+		for _, id := range calleesOf[pid] {
+			if len(out) >= producerSecondHopMax {
+				return out
+			}
+			if perNode >= producerSecondHopPerNode {
+				break
+			}
+			if taken[id] {
+				continue
+			}
+			if m, ok := info[id]; ok && producerShape(m) {
+				taken[id] = true
+				out = append(out, id)
+				perNode++
 			}
 		}
 	}

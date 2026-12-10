@@ -262,6 +262,56 @@ func TestEffectProducersSpringDataSort(t *testing.T) {
 	}
 }
 
+// TestEffectProducersSecondHop models the Spring Data JPA 1.10.2 wall the
+// first hop left: applySorting (the kept first-hop producer) itself calls
+// QueryUtils.getOrderClause — the method that appends the unchecked order
+// property, the injection point — plus toJpaOrder and toExpressionRecursively.
+// The second hop brings in at most producerSecondHopPerNode of a first-hop
+// producer's own producer-shaped callees, after the first-hop producers, and
+// skips the void helper, on-path methods and the first-hop producer itself.
+func TestEffectProducersSecondHop(t *testing.T) {
+	page := []byte(`{"records":[
+{"node_id":"n-sort","node_kind":"method","body":"bytecode","method":{"class":"org.springframework.data.jpa.repository.query.QueryUtils","name":"applySorting","descriptor":"(Ljava/lang/String;Lorg/springframework/data/domain/Sort;Ljava/lang/String;)Ljava/lang/String;","class_sha256":"sha256:a","instance_id":"c-1"},"source":{"path":"Q.java","sha256":"sha256:q","line_start":215,"line_end":237}},
+{"node_id":"p-native","node_kind":"method","body":"bytecode","method":{"class":"org.springframework.data.jpa.repository.query.NativeJpaQuery","name":"createJpaQuery","descriptor":"(Ljava/lang/String;)Ljavax/persistence/Query;","class_sha256":"sha256:a","instance_id":"c-1"},"source":{"path":"N.java","sha256":"sha256:q","line_start":60,"line_end":70}},
+{"node_id":"p-order","node_kind":"method","body":"bytecode","method":{"class":"org.springframework.data.jpa.repository.query.QueryUtils","name":"getOrderClause","descriptor":"(Lorg/springframework/data/domain/Sort;Ljava/lang/String;)Ljava/lang/String;","class_sha256":"sha256:a","instance_id":"c-1"},"source":{"path":"Q.java","sha256":"sha256:q","line_start":260,"line_end":290}},
+{"node_id":"p-jpaorder","node_kind":"method","body":"bytecode","method":{"class":"org.springframework.data.jpa.repository.query.QueryUtils","name":"toJpaOrder","descriptor":"(Lorg/springframework/data/domain/Sort$Order;Ljava/lang/String;)Ljava/lang/String;","class_sha256":"sha256:a","instance_id":"c-1"},"source":{"path":"Q.java","sha256":"sha256:q","line_start":292,"line_end":310}},
+{"node_id":"p-expr","node_kind":"method","body":"bytecode","method":{"class":"org.springframework.data.jpa.repository.query.QueryUtils","name":"toExpressionRecursively","descriptor":"(Ljava/lang/String;)Ljava/lang/String;","class_sha256":"sha256:a","instance_id":"c-1"},"source":{"path":"Q.java","sha256":"sha256:q","line_start":312,"line_end":330}},
+{"node_id":"n-void","node_kind":"method","body":"bytecode","method":{"class":"org.springframework.data.jpa.repository.query.QueryUtils","name":"assertSort","descriptor":"(Lorg/springframework/data/domain/Sort;)V","class_sha256":"sha256:a","instance_id":"c-1"},"source":{"path":"Q.java","sha256":"sha256:q","line_start":340,"line_end":350}}
+],"page":{"next_cursor":null,"truncated":false,"work_complete":true}}`)
+	edges := map[string][]string{
+		"p-doq":  {"n-sort", "p-native"},
+		"n-sort": {"n-void", "p-order", "p-jpaorder", "p-expr"},
+	}
+	s, err := state.Create(context.Background(), filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	asked := []string{}
+	a := querier{ctx: context.Background(), s: s, q: graphQuerier{edges: edges, methods: page, asked: &asked}, c: &Context{}, edgeCache: map[string][]string{},
+		app: func(sourceindex.Method) bool { return true }}
+	effect := [][]string{{"root", "p-doq", "p-native"}}
+	got := a.effectProducers([]string{"root"}, effect)
+	// n-sort first (the first-hop producer, its String return feeds
+	// createJpaQuery), then two of its producer-shaped callees in callee
+	// order (producerSecondHopPerNode = 2). The void helper is dropped, and
+	// p-expr falls past the per-node cap.
+	if want := []string{"n-sort", "p-order", "p-jpaorder"}; !slices.Equal(got, want) {
+		t.Fatalf("producers %v, want %v", got, want)
+	}
+	// The first-hop producer's callees are queried exactly once (the second
+	// hop goes through the memoised directCallees).
+	nSort := 0
+	for _, id := range asked {
+		if id == "n-sort" {
+			nSort++
+		}
+	}
+	if nSort != 1 {
+		t.Fatalf("n-sort callees queried %d times, want 1 (asked %v)", nSort, asked)
+	}
+}
+
 func TestProducerShape(t *testing.T) {
 	for _, c := range []struct {
 		m    calleeMethod
