@@ -1,6 +1,6 @@
 {
   "schema_version": "tekmerion-property-catalogue-3",
-  "revision": "properties-7",
+  "revision": "properties-8",
   "properties": [
     {
       "id": "file-confinement",
@@ -969,6 +969,132 @@
         "Which identifiers, sort keys, limits or comments are built from lower-trust input, and how are they quoted or allow-listed?",
         "Can the input leave the literal or identifier it was meant to occupy and add query tokens?",
         "Which SQL-dialect, driver and caller-authority facts remain unknown?"
+      ],
+      "status": "candidate property; applicability requires source-grounded assessment"
+    },
+    {
+      "id": "ldap-filter-injection",
+      "version": "ldap-filter-injection-1",
+      "boundary": "caller-controlled-input=>ldap-filter-structure",
+      "invariant": "Under the declared caller/configuration assumptions, lower-trust input reaches an LDAP search filter only as an RFC 4515-escaped assertion value (or a bound filter argument) and never changes the filter's item structure.",
+      "unit_noun": "ldap-filter-injection",
+      "effect_phrase": "runs an LDAP search through JNDI DirContext, Spring LdapTemplate, the UnboundID LDAP SDK or the Apache Directory LDAP API",
+      "effect_noun": "LDAP search effect",
+      "cwe": [
+        "90"
+      ],
+      "owasp": "A05",
+      "oracle": "filter-structure",
+      "evidence_class": "observable",
+      "sanitizers": [
+        {
+          "declared_class_prefix": "org.springframework.ldap.support.LdapEncoder",
+          "methods": [
+            "filterEncode"
+          ]
+        },
+        {
+          "declared_class_prefix": "com.unboundid.ldap.sdk.Filter",
+          "methods": [
+            "encodeValue",
+            "createEqualityFilter",
+            "createSubstringFilter"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.apache.directory.api.ldap.model.filter.FilterEncoder",
+          "methods": [
+            "encodeFilterValue"
+          ]
+        }
+      ],
+      "sast_rules": [
+        "java/ldap-injection",
+        "java-ldap-injection",
+        "raptor.java.ldap-injection"
+      ],
+      "negative_space": [
+        "Are lower-trust values passed as filter arguments ({0} with DirContext.search filterArgs, Spring LDAP filter classes) or concatenated into the filter string?",
+        "Does the escaping cover every RFC 4515 special character (*, (, ), \\ and NUL), or only some of them (for example only the wildcard)?",
+        "Do certificate, principal or attribute values read from another lower-trust source (a certificate subject, a Kerberos principal, a directory entry) reach a filter without the same escaping as direct caller input?"
+      ],
+      "exemplars": [
+        {
+          "cve": "CVE-2023-33201",
+          "sink": "org.bouncycastle.jce.provider.X509LDAPCertStoreSpi",
+          "mechanism": "unescaped-value",
+          "note": "A certificate subject value is placed into the LDAP search filter without RFC 4515 escaping, so a crafted subject adds filter items (blind LDAP injection)."
+        },
+        {
+          "cve": "CVE-2022-45046",
+          "sink": "Apache Camel camel-ldap LdapProducer (filter option)",
+          "mechanism": "string-concat-filter",
+          "note": "The filter option is taken as a filter string built from message content, so lower-trust content becomes filter structure."
+        }
+      ],
+      "mechanism_keys": [
+        "string-concat-filter",
+        "unescaped-value",
+        "incomplete-escaping",
+        "secondary-source-value",
+        "alternate-entry",
+        "other"
+      ],
+      "effect_calls": [
+        {
+          "declared_class_prefix": "javax.naming.directory.DirContext",
+          "methods": [
+            "search"
+          ]
+        },
+        {
+          "declared_class_prefix": "javax.naming.directory.InitialDirContext",
+          "methods": [
+            "search"
+          ]
+        },
+        {
+          "declared_class_prefix": "javax.naming.ldap.InitialLdapContext",
+          "methods": [
+            "search"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.springframework.ldap.core.LdapTemplate",
+          "methods": [
+            "search",
+            "searchForObject",
+            "searchForContext",
+            "find",
+            "findOne",
+            "authenticate"
+          ]
+        },
+        {
+          "declared_class_prefix": "com.unboundid.ldap.sdk.LDAPConnection",
+          "methods": [
+            "search",
+            "searchForEntry"
+          ]
+        },
+        {
+          "declared_class_prefix": "com.unboundid.ldap.sdk.Filter",
+          "methods": [
+            "create"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.apache.directory.ldap.client.api.LdapConnection",
+          "methods": [
+            "search"
+          ]
+        }
+      ],
+      "questions": [
+        "Which strings can the lower-trust caller place into an LDAP search filter, and are they bound as filter arguments or spliced into the filter text?",
+        "Which escaping is applied to each value, and does it cover *, (, ), \\ and NUL?",
+        "Can the input close its assertion value with ) and add filter items or composites?",
+        "Which directory schema, server and caller-authority facts remain unknown?"
       ],
       "status": "candidate property; applicability requires source-grounded assessment"
     },

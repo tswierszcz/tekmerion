@@ -15,15 +15,17 @@ import (
 // minus the harness-result line (so an exception message echoing the payload
 // never counts) and every promoted file under /case and /tmp — and the
 // property is violated only when M appears as structure: an HTML element or
-// attribute, the start of a new log/header line, or a bare SQL token. M as
-// data (escaped, quoted, inside a literal or comment) holds.
+// attribute, the start of a new log/header line, a bare SQL token, or an LDAP
+// filter attribute description. M as data (escaped, quoted, inside a literal,
+// comment or assertion value) holds.
 //
 // The harness must place M only where it can become structure through the
 // target's own failure to encode it: never at the start of a line it prints
 // itself, never as markup or a SQL token of its own.
 
 // markerPrefix starts every O5 marker. tkm + 16 lowercase hex characters is a
-// valid HTML tag and attribute name, SQL identifier and log token, so a
+// valid HTML tag and attribute name, SQL identifier, LDAP attribute
+// description and log token, so a
 // payload can use it in any of those positions.
 const markerPrefix = "tkm"
 
@@ -69,6 +71,12 @@ var (
 		parse:    queryStructure,
 		held:     "the per-case marker stayed inside a SQL string literal, quoted identifier or comment in the captured query",
 		violated: "the per-case marker appeared as a bare SQL token in the captured query, so caller input left the literal it was bound to",
+	}
+	filterStructureOracle = structuralOracle{
+		name:     "filter-structure",
+		parse:    filterStructure,
+		held:     "the per-case marker stayed inside an LDAP assertion value in the captured filter",
+		violated: "the per-case marker became an LDAP attribute description or matching rule in the captured filter, so caller input left the assertion value it was bound to",
 	}
 )
 
@@ -410,4 +418,59 @@ func sqlQuoted(s string, i int, q byte, backslash bool) int {
 		}
 	}
 	return len(s)
+}
+
+// filterStructure reads the captured text as RFC 4515 LDAP search filters and
+// reports the marker as structural when it sits in a filter item's attribute
+// description or extensible-match part (everything between an item's "(" and
+// its filter type "=", "~=", ">=", "<=" or ":="): the place a value that
+// broke out of its assertion with an unescaped ")(" lands. An assertion value
+// runs to the first unescaped ")" (a backslash escapes the next two hex
+// digits, so \28 and \29 are data); "(", "&", "|" and "!" inside a value are
+// data too, as a filter parser would reject rather than nest them. Text that
+// does not start an item — prose, DNs, an "(" followed by a space — is skipped.
+func filterStructure(doc []byte, marker string) ([]string, []string) {
+	s := strings.ToLower(string(doc))
+	n := len(s)
+	attrChar := func(c byte) bool {
+		return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == ';' || c == ':' || c == '_'
+	}
+	var out []string
+	for i := 0; i < n; i++ {
+		if s[i] != '(' {
+			continue
+		}
+		// An item: attribute section, filter type, value, ")". A "(" that
+		// opens a composite (&, |, !) or another "(" is handled by the next
+		// iterations.
+		j := i + 1
+		for j < n && attrChar(s[j]) {
+			j++
+		}
+		if j == i+1 || j >= n {
+			continue
+		}
+		attr := s[i+1 : j]
+		switch {
+		case s[j] == '=':
+		case (s[j] == '~' || s[j] == '>' || s[j] == '<') && j+1 < n && s[j+1] == '=':
+			j++
+		default:
+			continue
+		}
+		if strings.Contains(attr, marker) {
+			out = append(out, "filter: the marker is an attribute description or matching rule")
+		}
+		// Skip the assertion value up to its closing ")".
+		k := j + 1
+		for k < n && s[k] != ')' {
+			if s[k] == '\\' {
+				k += 2
+				continue
+			}
+			k++
+		}
+		i = k
+	}
+	return out, nil
 }

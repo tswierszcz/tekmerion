@@ -8,8 +8,9 @@ import (
 	"testing"
 )
 
-// TestWave3OraclesAndNegativeControls exercises the three Wave 3 properties
-// (markup-injection, log-and-header-injection, query-injection) against real
+// TestWave3OraclesAndNegativeControls exercises the Wave 3 O5 properties
+// (markup-injection, log-and-header-injection, query-injection,
+// ldap-filter-injection) against real
 // Java execution: a deliberately weak fixture violates its O5 structural-parse
 // oracle for every breakout payload, while the checked-in negative control
 // under testdata/controls/<property>/ holds for the normal input and for the
@@ -201,6 +202,35 @@ func TestWave3OraclesAndNegativeControls(t *testing.T) {
 			t.Errorf("control with a backslash payload: want held with SecurityException, got %+v exc=%q", v, hr.Exception)
 		}
 	})
+
+	t.Run("ldap-filter-injection/O5d", func(t *testing.T) {
+		o := filterStructureOracle
+		dir := t.TempDir()
+		m := marker(t, o, dir)
+		// The weak builder escapes only the wildcard: incomplete escaping
+		// that leaves ( and ) free to close the assertion value.
+		weak := writeFixture(t, dir, "WeakLdapFilterBuilder", `public class WeakLdapFilterBuilder {
+    public static void main(String[] a) {
+        String exc = "";
+        try {
+            System.out.println("(&(objectClass=person)(uid=" + a[1].replace("*", "\\2a") + "))");
+        } catch (Throwable thr) {
+            exc = thr.getClass().getName();
+        }
+        System.out.println("{\"schema_version\":\"tekmerion-harness-result-1\",\"invoked\":\"WeakLdapFilterBuilder#filter\",\"exception\":\"" + exc + "\"}");
+    }
+}
+`)
+		ctrl := control("ldap-filter-injection", "SafeLdapFilterBuilder")
+		check(t, o, dir, weak, ctrl, "o'brien",
+			map[string]string{
+				"new-item":    "x)(" + m + "=y",
+				"or":          "x)(|(" + m + "=y)",
+				"not":         "x)(!(" + m + "~=y)",
+				"extensible":  "x)(cn:" + m + ":=y",
+				"escaped-nul": "x\\00)(" + m + ">=1",
+			}, m)
+	})
 }
 
 // TestWave3PropertiesResolveO5Oracles checks that an experiment spec naming a
@@ -212,6 +242,7 @@ func TestWave3PropertiesResolveO5Oracles(t *testing.T) {
 		"markup-injection-1":         "markup-structure",
 		"log-and-header-injection-1": "line-structure",
 		"query-injection-1":          "query-structure",
+		"ldap-filter-injection-1":    "filter-structure",
 	} {
 		s := Spec{Schema: SpecSchema, Property: version}
 		if got := s.oracleName(); got != want {

@@ -79,7 +79,7 @@ func substituteMarker(args []string, marker string) []string {
 // isStructuralOracle reports whether name is one of the O5 oracles, the only
 // ones that plant a marker for MarkerPlaceholder.
 func isStructuralOracle(name string) bool {
-	return name == markupStructureOracle.name || name == lineStructureOracle.name || name == queryStructureOracle.name
+	return name == markupStructureOracle.name || name == lineStructureOracle.name || name == queryStructureOracle.name || name == filterStructureOracle.name
 }
 
 // Verdict is an oracle's decision about one case: whether the security
@@ -110,7 +110,7 @@ type Oracle interface {
 // selectOracle maps an oracle name to its implementation. Ships O1
 // (filesystem-escape), O2 (canary-disclosure), O3 (loopback-listener), O4
 // (evaluation-sentinel), O5 structural parse (markup-structure,
-// line-structure, query-structure), O6 (forgery-acceptance, TLS server
+// line-structure, query-structure, filter-structure), O6 (forgery-acceptance, TLS server
 // certificates and signed tokens; credential-acceptance, forged credentials)
 // and O7 (bounded-measurement).
 func selectOracle(name string) (Oracle, error) {
@@ -135,6 +135,8 @@ func selectOracle(name string) (Oracle, error) {
 		return lineStructureOracle, nil
 	case queryStructureOracle.name:
 		return queryStructureOracle, nil
+	case filterStructureOracle.name:
+		return filterStructureOracle, nil
 	case "":
 		return nil, fmt.Errorf("no oracle named")
 	default:
