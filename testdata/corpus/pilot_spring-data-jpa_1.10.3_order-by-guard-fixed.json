@@ -1,0 +1,13 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_spring-data-jpa_1.10.3_order-by-guard-fixed",
+  "target": "github.com/spring-projects/spring-data-jpa",
+  "revision": "3ea69cb7c74757612fd1b410f71adc514c4720fb",
+  "property": "query-injection-1",
+  "unit": "org.springframework.data.jpa.repository.query.AbstractJpaQuery#createCountQuery([Ljava/lang/Object;)Ljavax/persistence/Query;",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "cve": "CVE-2016-6652",
+  "provenance": "corrected control in the W3-3q Spring Data JPA query-injection pilot; the same LENGTH(marker) sort property stays held (InvalidDataAccessApiUsageException, no query-structure violation) under the query-structure oracle against the 1.10.3 ORDER BY guard, while a benign single-column sort still produces 'alias.property asc' on both builds. Pairs the confirmed true_positive pilot_spring-data-jpa_1.10.2_order-by-injection.",
+  "note": "1.10.3.RELEASE fix (DATAJPA-965, commit b8e7fec) adds QueryUtils.checkSortExpression(order), called from getOrderClause before the property is spliced, which rejects a Sort property containing punctuation/whitespace (a function call or expression) via PUNCTATION_PATTERN by throwing InvalidDataAccessApiUsageException. A lower-trust sort property can therefore no longer contribute query syntax to the ORDER BY clause. The pilot's corrected build applied the essential function-rejection guard of this fix, without the official JpaSort.unsafe opt-out and function-alias whitelist, so it compiles against the 1.10.2 class set."
+}
