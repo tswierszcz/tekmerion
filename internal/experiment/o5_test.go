@@ -105,9 +105,43 @@ func TestQueryStructure(t *testing.T) {
 	}
 }
 
+func TestFilterStructure(t *testing.T) {
+	for _, tc := range []struct {
+		f    string
+		want int // structural occurrences
+	}{
+		// The marker as an assertion value holds, whatever it looks like.
+		{"(uid=" + m + ")", 0},
+		{"(uid=" + m + "=x)", 0},
+		{"(&(objectClass=person)(cn=" + m + "*))", 0},
+		{"(uid=x\\29\\28" + m + "=\\2a)", 0},
+		{"(uid=x(" + m + "=y)", 0},
+		// A backslash consumes the next two characters: "\\)(" is not a valid
+		// hex escape, so a filter parser rejects it rather than splitting.
+		{"(description=a\\)(" + m + "=*)", 0},
+		// Breakout: the value closed with ")" and opened a new item.
+		{"(uid=x)(" + m + "=*)", 1},
+		{"(&(uid=*)(|(" + m + "=*)))", 1},
+		{"(&(uid=x)(!(" + m + "~=y)))", 1},
+		{"(uid=x)(" + m + ">=1)", 1},
+		{"(uid=x)(cn:" + m + ":=y)", 1},
+		{"(uid=x)(" + strings.ToUpper(m) + "=*)", 1},
+		// Not a filter item: prose, DNs, an attribute section without a type.
+		{"cn=" + m + ",dc=example,dc=org", 0},
+		{"see (" + m + ") above", 0},
+		{"( " + m + "=x)", 0},
+		{"(" + m, 0},
+	} {
+		got, amb := filterStructure([]byte(tc.f), m)
+		if len(got) != tc.want || len(amb) != 0 {
+			t.Errorf("%q: structural %v ambiguous %v, want %d", tc.f, got, amb, tc.want)
+		}
+	}
+}
+
 func TestStructuralOracles(t *testing.T) {
 	report := `{"schema_version":"tekmerion-harness-result-1","invoked":"org.example.Api#render","exception":""}`
-	for _, name := range []string{"markup-structure", "line-structure", "query-structure"} {
+	for _, name := range []string{"markup-structure", "line-structure", "query-structure", "filter-structure"} {
 		o, err := selectOracle(name)
 		if err != nil {
 			t.Fatal(err)
@@ -149,6 +183,13 @@ func TestStructuralOracles(t *testing.T) {
 	// no violation is not evaluated; a missing marker is not evaluated.
 	if v := queryStructureOracle.Evaluate(in("SELECT 1 FROM t WHERE a = 'x\\' OR "+m+"=1 -- '", nil)); v.Assertion != "not_evaluated" || !strings.Contains(v.HeldReason, "dialect") {
 		t.Fatalf("ambiguous query: %+v", v)
+	}
+	// An LDAP breakout violates; the same value escaped holds.
+	if v := filterStructureOracle.Evaluate(in("(&(objectClass=person)(uid=x)("+m+"=*))", nil)); v.Assertion != "violated" || !strings.Contains(v.ViolatedReason, "LDAP") {
+		t.Fatalf("ldap breakout: %+v", v)
+	}
+	if v := filterStructureOracle.Evaluate(in("(&(objectClass=person)(uid=x\\29\\28"+m+"=\\2a))", nil)); v.Assertion != "held" {
+		t.Fatalf("ldap escaped: %+v", v)
 	}
 	tr := in("<p>ok</p>", nil)
 	tr.OutputTruncated = true

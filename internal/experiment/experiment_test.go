@@ -96,7 +96,7 @@ func TestFilesystemEscapeOracle(t *testing.T) {
 		t.Fatalf("truncated listing must not evaluate, got %+v", trunc)
 	}
 
-	for _, ok := range []string{"filesystem-escape", "canary-disclosure", "loopback-listener", "evaluation-sentinel", "bounded-measurement", "markup-structure", "line-structure", "query-structure"} {
+	for _, ok := range []string{"filesystem-escape", "canary-disclosure", "loopback-listener", "evaluation-sentinel", "bounded-measurement", "markup-structure", "line-structure", "query-structure", "filter-structure"} {
 		if _, err := selectOracle(ok); err != nil {
 			t.Errorf("%s not selectable: %v", ok, err)
 		}

@@ -32,6 +32,7 @@ func TestDarkCoverage(t *testing.T) {
 		"file-read-confinement", "xml-external-entity", "unsafe-deserialization",
 		"expression-injection", "outbound-request", "resource-exhaustion",
 		"markup-injection", "log-and-header-injection", "query-injection",
+		"ldap-filter-injection",
 	} {
 		p, err := recon.SelectProperty(id)
 		if err != nil {

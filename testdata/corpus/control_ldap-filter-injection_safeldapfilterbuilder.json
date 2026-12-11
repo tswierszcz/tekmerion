@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "control_ldap-filter-injection_safeldapfilterbuilder",
+  "target": "tekmerion/testdata/controls/ldap-filter-injection",
+  "revision": "control-1",
+  "property": "ldap-filter-injection-1",
+  "unit": "SafeLdapFilterBuilder#filter(Ljava/lang/String;)Ljava/lang/String;",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "provenance": "checked-in negative control (testdata/controls/ldap-filter-injection/SafeLdapFilterBuilder.java); stays held under O5d filter-structure",
+  "note": "Builds the filter by string concatenation but escapes every RFC 4515 special character (*, (, ), backslash, NUL) in the assertion value, so breakout payloads stay inside the uid value and never add filter items."
+}

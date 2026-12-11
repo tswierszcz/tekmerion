@@ -87,7 +87,8 @@ column points at §4.
 | A01 (SSRF) | `outbound-request` ✅ | 918, 441 | O3 | high | done (Wave 2) |
 | A10 Resource | `resource-exhaustion` ✅ | 400, 1333, 674, 770 | O7 | high | done (Wave 2) |
 | A05 Injection | `query-injection` ✅ (SQL) | 89, 943 | O5c | medium | done (Wave 3) |
-| A05 Injection | `query-injection` (LDAP, XPath) | 90, 643 | O5c + own lexers | medium | open (unblocked: SQL parser proven) |
+| A05 Injection | `ldap-filter-injection` ✅ | 90 | O5d | medium | oracle + catalogue + control done; held-out pilot open |
+| A05 Injection | `query-injection` (XPath) | 643 | own lexer | medium | open (unblocked: SQL parser proven) |
 | A05 Injection | `markup-injection` ✅ | 79, 116 | O5a | medium | done (Wave 3) |
 | A09 Logging | `log-and-header-injection` ✅ | 117, 93, 113 | O5b | medium | done (Wave 3) |
 | A04 Crypto | `trust-verification` ✅ (TLS + JWS/JWT) | 295, 297, 347 | O6 | medium | done (Wave 3) |
@@ -481,6 +482,7 @@ truncated capture with no violation is `not_evaluated`.
 | `markup-structure` (O5a) | `markup-injection` (CWE-79, 116) | an HTML5 tag-open state yields a start/end tag whose name contains `M`, or an attribute whose name contains `M` (raw-text elements follow the classic "in select" mode: inside select only script switches) |
 | `line-structure` (O5b) | `log-and-header-injection` (CWE-117, 93, 113) | after splitting on CR, LF, CRLF, NEL, U+2028/2029, a line begins (after spaces/tabs) with `M`: the input forged a new record/header |
 | `query-structure` (O5c) | `query-injection` (CWE-89, 943) | a SQL lexer finds `M` in a token that is not a string literal, quoted identifier or comment: the input left the literal it was bound to |
+| `filter-structure` (O5d) | `ldap-filter-injection` (CWE-90) | an RFC 4515 reader finds `M` in a filter item's attribute description or matching rule (between `(` and `=`/`~=`/`>=`/`<=`/`:=`): the input closed its assertion value and opened a new item. Values run to the first unescaped `)`, `\XX` escapes are data |
 
 Increments:
 
@@ -693,5 +695,24 @@ Increments:
   Log4j CVE-2025-68161/CVE-2026-34477, Paho CVE-2019-11777.
 
 Query injection into LDAP filters (CWE-90) and XPath (CWE-643) needs its own
-lexers; it was deferred until the SQL parser was proven on a pilot. That
-happened on 2026-12-10 (W3-3q), so both are now open work.
+lexers; it was deferred until the SQL parser was proven on a pilot (done
+2026-12-10, W3-3q).
+
+- **W3-5 — `ldap-filter-injection` (CWE-90, O5d).** ✅ Oracle
+  `filter-structure` (`internal/experiment/o5.go`, same marker and capture
+  contract as O5a–c, `{{marker}}` placeholder works unchanged); catalogue
+  `properties-8` property `ldap-filter-injection-1` (A05; effects on JNDI
+  `DirContext.search`, Spring `LdapTemplate`, UnboundID `LDAPConnection`,
+  Apache Directory `LdapConnection`; sanitizers `LdapEncoder.filterEncode`,
+  UnboundID `Filter.encodeValue`, `FilterEncoder.encodeFilterValue`;
+  exemplars CVE-2023-33201, CVE-2022-45046); negative control
+  `testdata/controls/ldap-filter-injection/SafeLdapFilterBuilder.java` +
+  corpus FP; real-Java test: a wildcard-only escaper violates on new-item,
+  OR, NOT, extensible-match and NUL-escape breakouts, the control holds.
+  A separate property rather than a CWE on `query-injection`, because a
+  catalogue property names one oracle and its effect calls differ. Not
+  covered by the oracle: wildcard-only injection (`*` in a value changes
+  matching, not structure) and DN injection. **Open:** held-out pilot —
+  candidate Apache Kerby `ldap-backend` CVE-2023-25613 (principal name into
+  the search filter; deliberately not an exemplar). XPath (CWE-643) stays
+  open.

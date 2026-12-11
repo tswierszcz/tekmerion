@@ -37,6 +37,10 @@ implementation.
   single-quoted SQL literal, doubling quotes and rejecting backslash and NUL, so
   it cannot leave the literal under either string dialect (O5c
   `query-structure`).
+- `ldap-filter-injection/SafeLdapFilterBuilder.java` — places input only inside
+  an LDAP equality assertion value, escaping `*`, `(`, `)`, `\` and NUL as
+  RFC 4515 hex escapes, so it cannot close its item or add filter items (O5d
+  `filter-structure`).
 
 ## Wave 4
 - `trust-verification/SafeTlsClient.java` — trusts exactly the supplied CA

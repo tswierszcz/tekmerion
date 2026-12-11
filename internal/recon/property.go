@@ -64,7 +64,7 @@ type Exemplar struct {
 }
 
 // knownOracles are the oracle names OW-0 pins. A catalogue property names the
-// experiment oracle itself (O5 is three oracles, one per parser), so an
+// experiment oracle itself (O5 is four oracles, one per parser), so an
 // experiment spec can default to it; the unimplemented ones are named so a
 // catalogue typo is caught now, while their implementation lands later.
 var knownOracles = []string{
@@ -75,6 +75,7 @@ var knownOracles = []string{
 	"markup-structure",      // O5a
 	"line-structure",        // O5b
 	"query-structure",       // O5c
+	"filter-structure",      // O5d
 	"forgery-acceptance",    // O6
 	"credential-acceptance", // O6 (A07 credential-check)
 	"bounded-measurement",   // O7
