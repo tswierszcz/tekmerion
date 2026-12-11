@@ -86,14 +86,15 @@ column points at §4.
 | A05 Injection | `expression-injection` ✅ | 917, 94, 1336 | O4 | high | done (Wave 2) |
 | A01 (SSRF) | `outbound-request` ✅ | 918, 441 | O3 | high | done (Wave 2) |
 | A10 Resource | `resource-exhaustion` ✅ | 400, 1333, 674, 770 | O7 | high | done (Wave 2) |
-| A05 Injection | `query-injection` | 89, 90, 643, 943 | O5 | medium | 3 |
-| A05 Injection | `markup-injection` | 79, 116 | O5 | medium | 3 |
-| A09 Logging | `log-and-header-injection` | 117, 93, 113 | O5 | medium | 3 |
-| A04 Crypto | `trust-verification` | 295, 297, 347 | O6 | medium | 3 |
+| A05 Injection | `query-injection` ✅ (SQL) | 89, 943 | O5c | medium | done (Wave 3) |
+| A05 Injection | `query-injection` (LDAP, XPath) | 90, 643 | O5c + own lexers | medium | open (unblocked: SQL parser proven) |
+| A05 Injection | `markup-injection` ✅ | 79, 116 | O5a | medium | done (Wave 3) |
+| A09 Logging | `log-and-header-injection` ✅ | 117, 93, 113 | O5b | medium | done (Wave 3) |
+| A04 Crypto | `trust-verification` ✅ (TLS + JWS/JWT) | 295, 297, 347 | O6 | medium | done (Wave 3) |
 | A07 Authentication | `credential-check` ✅ | 287, 290, 208 | O6 / static | low | done (acceptance; held-out pilot deferred) |
 | A04 Crypto | `crypto-misuse` | 327, 328, 330, 338 | O8 (static) | medium | 4 |
 | A01 | `open-redirect` | 601 | O5 (value oracle) | low | 4 |
-| A06 Insecure design | — | — | Recon "negative space" (OW-11) | — | 4 |
+| A06 Insecure design | — | — | Recon "negative space" (OW-11) | — | leads only (OW-11 done); oracle-backed coverage 4 |
 | A03 Supply chain | — | — | out of scope (SCA) — see §8 | — | — |
 
 Waves are ordered by (library fit) × (oracle reuse) ÷ (new infrastructure).
@@ -537,6 +538,8 @@ Increments:
   **Outcome (2026-12-08):** log (support-log-formatter) and markup
   (AntiSamy) confirmed end to end. **Query (Spring Data JPA 1.10.2,
   CVE-2016-6652) closed as a held-out DEFERRAL** — see W3-3q below.
+  **Update (2026-12-10):** query confirmed end to end too (W3-3q), so all
+  three Wave 3 O5 properties have a confirmed held-out pilot.
 - **W3-3q — query-injection pilot deferral and backlog (2026-12-08).**
   Target: `testdata/pilot/spring-data-jpa-1.10.2.json` (released-jar
   recipe, recompiled `QueryUtils` only; neutral threat model — an earlier
@@ -571,6 +574,23 @@ Increments:
   Resume criterion: both items implemented and passing offline on old
   pilots; then rerun SDJ recon → Hunt (`-max-units 16`, ~$3) → experiment
   (`sdj-experiment.json`) → validate → export + corpus entry.
+  **CONFIRMED (2026-12-10).** Measurement showed the real cap blocker was
+  neither of the two walls above: the Ariadne audit log (`ariadne_evidence`)
+  took ~97.6% of the Recon context and pushed `getOrderClause` out of the
+  witness. PR #99 excludes that evidence from `-max-context-bytes`; with the
+  default 64 KiB cap the planned `AbstractJpaQuery#createCountQuery` unit
+  then carries `QueryUtils.getOrderClause` (SLF and the other pilots
+  unchanged offline). Hunt on `z-ai/glm-5.3` (`use_json_schema: true`;
+  without a schema GLM answers only in the reasoning channel, which the
+  client rejects) proposed a candidate citing the `String.format` splice of
+  `order.getProperty()` into `ORDER BY`; experiment reproduced (a
+  `LENGTH(<marker>)` sort property is spliced on 1.10.2, the 1.10.3 guard
+  throws `InvalidDataAccessApiUsageException`, a benign sort holds on both);
+  validate confirmed with a fresh replay; export verified. Spend ≈ $1.28.
+  Corpus TP: PR #100. Sonnet Hunts had found nothing, so this pilot is also
+  a model-routing data point. The two backlog items above (second producer
+  hop, ranking by declared lower-trust input) stay open as general recall
+  improvements, no longer as blockers for this pilot.
 - **W3-4 — O6 forgery acceptance + `trust-verification`.** ✅ Oracle,
   catalogue (2026-12-08, `properties-6`; token mode `properties-7`) and held-out pilot confirmed. O6 TLS mode
   (`internal/experiment/o6.go`): Prepare mints a per-case test CA (its
@@ -673,4 +693,5 @@ Increments:
   Log4j CVE-2025-68161/CVE-2026-34477, Paho CVE-2019-11777.
 
 Query injection into LDAP filters (CWE-90) and XPath (CWE-643) needs its own
-lexers; it is deferred until the SQL parser is proven on a pilot.
+lexers; it was deferred until the SQL parser was proven on a pilot. That
+happened on 2026-12-10 (W3-3q), so both are now open work.
