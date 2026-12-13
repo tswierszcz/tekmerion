@@ -10,7 +10,7 @@ import (
 
 // TestWave3OraclesAndNegativeControls exercises the Wave 3 O5 properties
 // (markup-injection, log-and-header-injection, query-injection,
-// ldap-filter-injection, xpath-injection) against real
+// ldap-filter-injection, xpath-injection, and Wave 4 open-redirect) against real
 // Java execution: a deliberately weak fixture violates its O5 structural-parse
 // oracle for every breakout payload, while the checked-in negative control
 // under testdata/controls/<property>/ holds for the normal input and for the
@@ -270,6 +270,39 @@ public class WeakXPathBuilder {
 			t.Errorf("control with both quote kinds: want held via concat(), got %+v exc=%q\nout=%q", v, hr.Exception, out)
 		}
 	})
+
+	t.Run("open-redirect/O5f", func(t *testing.T) {
+		o := redirectTargetOracle
+		dir := t.TempDir()
+		m := marker(t, o, dir)
+		// The weak check accepts anything that starts with "/" or with the
+		// application's own origin as a string: the classic prefix test.
+		weak := writeFixture(t, dir, "WeakRedirect", `public class WeakRedirect {
+    public static void main(String[] a) {
+        String exc = "";
+        try {
+            String next = a[1];
+            if (!(next.startsWith("/") || next.startsWith("https://app.example"))) {
+                next = "/";
+            }
+            System.out.println("Location: " + next);
+        } catch (Throwable thr) {
+            exc = thr.getClass().getName();
+        }
+        System.out.println("{\"schema_version\":\"tekmerion-harness-result-1\",\"invoked\":\"WeakRedirect#target\",\"exception\":\"" + exc + "\"}");
+    }
+}
+`)
+		ctrl := control("open-redirect", "SafeRedirect")
+		check(t, o, dir, weak, ctrl, "/account?tab=1",
+			map[string]string{
+				"scheme-relative": "//" + m + ".example/",
+				"backslash":       "/\\" + m + ".example",
+				"tab-split":       "/\t/" + m + ".example",
+				"userinfo":        "https://app.example@" + m + ".example/",
+				"suffix-host":     "https://app.example." + m + ".example/",
+			}, m)
+	})
 }
 
 // TestWave3PropertiesResolveO5Oracles checks that an experiment spec naming a
@@ -283,6 +316,7 @@ func TestWave3PropertiesResolveO5Oracles(t *testing.T) {
 		"query-injection-1":          "query-structure",
 		"ldap-filter-injection-1":    "filter-structure",
 		"xpath-injection-1":          "xpath-structure",
+		"open-redirect-1":            "redirect-target",
 	} {
 		s := Spec{Schema: SpecSchema, Property: version}
 		if got := s.oracleName(); got != want {

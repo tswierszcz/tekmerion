@@ -170,9 +170,50 @@ func TestXPathStructure(t *testing.T) {
 	}
 }
 
+func TestRedirectTarget(t *testing.T) {
+	for _, tc := range []struct {
+		doc        string
+		structural bool
+		ambiguous  bool
+	}{
+		// Same origin: relative paths, the marker in a path, query or fragment.
+		{"Location: /home?next=" + m, false, false},
+		{"Location: https://app.example/" + m + "/x", false, false},
+		{"Location: https://app.example/?u=https://" + m + ".example", false, false},
+		{"Location: " + m + ".example/x", false, false},
+		{"Location: /" + m + ".example", false, false},
+		{"Location: https://app.example#//" + m, false, false},
+		// Not a navigation to a host.
+		{"Location: javascript:" + m, false, false},
+		{"Location: data:text/html," + m, false, false},
+		// Not a Location line.
+		{"X-Next: //" + m + ".example", false, false},
+		{"see //" + m + ".example", false, false},
+		// The marker chose the host.
+		{"Location: https://" + m + ".example/", true, false},
+		{"location:   http://" + m + ".example:8443/x", true, false},
+		{"Location: //" + m + ".example", true, false},
+		{"Location: /\\" + m + ".example", true, false},
+		{"Location: \\\\" + m + ".example", true, false},
+		{"Location: https:///\\" + m + ".example", true, false},
+		{"Location: https://app.example@" + m + ".example/", true, false},
+		{"Location: /\t/" + m + ".example", true, false},
+		{"Location: HTTPS://" + strings.ToUpper(m) + ".EXAMPLE", true, false},
+		{"Location: https://%74km" + m[3:] + ".example", true, false},
+		{"Location: \x01 //" + m + ".example\r", true, false},
+		// "https:host": a host only from a page on another scheme.
+		{"Location: https:" + m + ".example", false, true},
+	} {
+		got, amb := redirectTarget([]byte(tc.doc), m)
+		if (len(got) > 0) != tc.structural || (len(amb) > 0) != tc.ambiguous {
+			t.Errorf("%q: structural %v ambiguous %v, want %v %v", tc.doc, got, amb, tc.structural, tc.ambiguous)
+		}
+	}
+}
+
 func TestStructuralOracles(t *testing.T) {
 	report := `{"schema_version":"tekmerion-harness-result-1","invoked":"org.example.Api#render","exception":""}`
-	for _, name := range []string{"markup-structure", "line-structure", "query-structure", "filter-structure", "xpath-structure"} {
+	for _, name := range []string{"markup-structure", "line-structure", "query-structure", "filter-structure", "xpath-structure", "redirect-target"} {
 		o, err := selectOracle(name)
 		if err != nil {
 			t.Fatal(err)
@@ -228,6 +269,14 @@ func TestStructuralOracles(t *testing.T) {
 	}
 	if v := xpathStructureOracle.Evaluate(in("//user[name='x'' or "+m+" or ''a']", nil)); v.Assertion != "held" {
 		t.Fatalf("xpath doubled quotes: %+v", v)
+	}
+	// A redirect to the marker host violates; a scheme-only one is not
+	// evaluated, with the redirect-specific reason.
+	if v := redirectTargetOracle.Evaluate(in("Location: //"+m+".example/", nil)); v.Assertion != "violated" || !strings.Contains(v.ViolatedReason, "origin") {
+		t.Fatalf("redirect: %+v", v)
+	}
+	if v := redirectTargetOracle.Evaluate(in("Location: https:"+m+".example", nil)); v.Assertion != "not_evaluated" || !strings.Contains(v.HeldReason, "scheme of the page") {
+		t.Fatalf("ambiguous redirect: %+v", v)
 	}
 	tr := in("<p>ok</p>", nil)
 	tr.OutputTruncated = true

@@ -1,0 +1,13 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_shiro-web_1.13.0_savedrequest-fixed",
+  "target": "github.com/apache/shiro",
+  "revision": "d62387dc576a56a694f0353b3245a892f2f28835",
+  "property": "open-redirect-1",
+  "unit": "org.apache.shiro.web.util.WebUtils#redirectToSavedRequest(Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljava/lang/String;)V",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "cve": "CVE-2023-46750",
+  "provenance": "corrected control in the Shiro CVE-2023-46750 pilot; under O5f redirect-target the same '//<marker>.example/account' request URI redirects to a local path (redirect-target held) with the 1.13.0 fix, and an ordinary saved page is unchanged.",
+  "note": "1.13.0 fix (commit d62387dc576a56a694f0353b3245a892f2f28835, 'Add tests for SavedRequest redirects'): SavedRequest.getRequestUrl removes duplicate leading slashes from the saved request URI before appending the query string, so //evil.example/account becomes /evil.example/account and the post-login redirect stays on the application's origin."
+}

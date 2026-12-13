@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"net/url"
 	"sort"
 	"strings"
 )
@@ -16,8 +17,9 @@ import (
 // never counts) and every promoted file under /case and /tmp — and the
 // property is violated only when M appears as structure: an HTML element or
 // attribute, the start of a new log/header line, a bare SQL token, an LDAP
-// filter attribute description, or a bare XPath token. M as data (escaped,
-// quoted, inside a literal, comment or assertion value) holds.
+// filter attribute description, a bare XPath token, or the host of a
+// redirect target. M as data (escaped, quoted, inside a literal, comment,
+// assertion value, or the path or query of a same-origin redirect) holds.
 //
 // The harness must place M only where it can become structure through the
 // target's own failure to encode it: never at the start of a line it prints
@@ -25,8 +27,8 @@ import (
 
 // markerPrefix starts every O5 marker. tkm + 16 lowercase hex characters is a
 // valid HTML tag and attribute name, SQL identifier, LDAP attribute
-// description, XPath name and log token, so a payload can use it in any of
-// those positions.
+// description, XPath name, DNS label and log token, so a payload can use it
+// in any of those positions.
 const markerPrefix = "tkm"
 
 func newMarker() (string, error) {
@@ -51,6 +53,9 @@ type structuralOracle struct {
 	parse    structureParser
 	held     string // "... did not ..." clause
 	violated string // "... so the target ..." clause
+	// ambiguous opens the not-evaluated reason when the parser reports a
+	// reading that depends on something the capture does not show.
+	ambiguous string
 }
 
 var (
@@ -67,10 +72,11 @@ var (
 		violated: "the per-case marker began a new line in the captured output, so a line break in caller input forged a new log record or header",
 	}
 	queryStructureOracle = structuralOracle{
-		name:     "query-structure",
-		parse:    queryStructure,
-		held:     "the per-case marker stayed inside a SQL string literal, quoted identifier or comment in the captured query",
-		violated: "the per-case marker appeared as a bare SQL token in the captured query, so caller input left the literal it was bound to",
+		name:      "query-structure",
+		parse:     queryStructure,
+		held:      "the per-case marker stayed inside a SQL string literal, quoted identifier or comment in the captured query",
+		violated:  "the per-case marker appeared as a bare SQL token in the captured query, so caller input left the literal it was bound to",
+		ambiguous: "the marker's structural reading depends on the SQL dialect",
 	}
 	filterStructureOracle = structuralOracle{
 		name:     "filter-structure",
@@ -83,6 +89,13 @@ var (
 		parse:    xpathStructure,
 		held:     "the per-case marker stayed inside an XPath string literal or comment in the captured expression",
 		violated: "the per-case marker appeared as a bare XPath token in the captured expression, so caller input left the string literal it was bound to",
+	}
+	redirectTargetOracle = structuralOracle{
+		name:      "redirect-target",
+		parse:     redirectTarget,
+		held:      "no captured redirect Location resolved to a host carrying the per-case marker",
+		violated:  "a captured redirect Location resolved to a host carrying the per-case marker, so caller input chose the origin the client is sent to",
+		ambiguous: "the redirect host depends on the scheme of the page that follows it",
 	}
 )
 
@@ -135,7 +148,7 @@ func (o structuralOracle) Evaluate(obs OracleInput) Verdict {
 	if len(ambiguous) > 0 {
 		sort.Strings(ambiguous)
 		v.Assertion = "not_evaluated"
-		v.HeldReason = "the marker's structural reading depends on the SQL dialect (" + strings.Join(ambiguous, "; ") + ")"
+		v.HeldReason = o.ambiguous + " (" + strings.Join(ambiguous, "; ") + ")"
 		return v
 	}
 	if obs.OutputTruncated || (obs.Case != nil && obs.Case.Truncated) || (obs.Tmp != nil && obs.Tmp.Truncated) {
@@ -537,4 +550,90 @@ func xpathStructure(doc []byte, marker string) ([]string, []string) {
 		}
 	}
 	return nil, nil
+}
+
+// redirectTarget reads every "Location:" header line in the captured text (the
+// redirect the target issued, as a response stub or a promoted raw response
+// prints it) and resolves its host the way a browser's WHATWG URL parser
+// would: leading and trailing C0 controls and spaces are stripped, tabs and
+// line breaks inside are removed, "\" counts as "/" for http(s), "//host",
+// "/\host" and "\\host" are scheme-relative, any number of slashes after
+// "http:" or "https:" is skipped, userinfo before "@" and the port are
+// dropped, and the host is percent-decoded and lower-cased. The marker is
+// structural when it is in that host: caller input chose where the client
+// goes. In a path, query or fragment it is data. "https:host" with no slash
+// resolves against the base page: same scheme, a relative path; other scheme,
+// a host. The capture does not show the base, so that reading is ambiguous.
+// Non-http(s) schemes (javascript:, data:) are not navigations to a host and
+// are left to markup-injection.
+func redirectTarget(doc []byte, marker string) ([]string, []string) {
+	var out, amb []string
+	for _, line := range strings.Split(string(doc), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if len(line) < len("location:") || !strings.EqualFold(line[:len("location:")], "location:") {
+			continue
+		}
+		host, ambiguous := redirectHost(line[len("location:"):])
+		switch {
+		case host == "" || !strings.Contains(host, marker):
+		case ambiguous:
+			amb = append(amb, "redirect: the marker is the host only when the base page is not on the same scheme")
+		default:
+			out = append(out, "redirect: the Location host carries the marker")
+		}
+	}
+	return out, amb
+}
+
+// redirectHost returns the host a browser would navigate to for a Location
+// value, or "" for a same-origin (relative) or non-http(s) target; ambiguous
+// marks the "http:host" / "https:host" form whose reading depends on the base.
+func redirectHost(v string) (host string, ambiguous bool) {
+	v = strings.TrimFunc(v, func(r rune) bool { return r <= ' ' })
+	v = strings.NewReplacer("\t", "", "\n", "", "\r", "").Replace(v)
+	slash := func(c byte) bool { return c == '/' || c == '\\' }
+	rest := ""
+	if i := strings.IndexByte(v, ':'); i > 0 && redirectScheme(v[:i]) {
+		scheme := strings.ToLower(v[:i])
+		if scheme != "http" && scheme != "https" {
+			return "", false
+		}
+		rest = v[i+1:]
+		ambiguous = rest == "" || !slash(rest[0])
+	} else if len(v) >= 2 && slash(v[0]) && slash(v[1]) {
+		rest = v
+	} else {
+		return "", false
+	}
+	rest = strings.TrimLeftFunc(rest, func(r rune) bool { return r == '/' || r == '\\' })
+	if i := strings.IndexAny(rest, "/\\?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	if i := strings.LastIndexByte(rest, '@'); i >= 0 {
+		rest = rest[i+1:]
+	}
+	if strings.HasPrefix(rest, "[") {
+		if i := strings.IndexByte(rest, ']'); i >= 0 {
+			rest = rest[:i+1]
+		}
+	} else if i := strings.IndexByte(rest, ':'); i >= 0 {
+		rest = rest[:i]
+	}
+	if d, err := url.PathUnescape(rest); err == nil {
+		rest = d
+	}
+	return strings.ToLower(rest), ambiguous
+}
+
+// redirectScheme reports whether s is a URL scheme: a letter, then letters,
+// digits, "+", "-" or ".".
+func redirectScheme(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		alpha := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		if !alpha && (i == 0 || !(c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.')) {
+			return false
+		}
+	}
+	return s != ""
 }
