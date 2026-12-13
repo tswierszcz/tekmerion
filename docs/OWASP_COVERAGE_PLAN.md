@@ -87,7 +87,7 @@ column points at §4.
 | A01 (SSRF) | `outbound-request` ✅ | 918, 441 | O3 | high | done (Wave 2) |
 | A10 Resource | `resource-exhaustion` ✅ | 400, 1333, 674, 770 | O7 | high | done (Wave 2) |
 | A05 Injection | `query-injection` ✅ (SQL) | 89, 943 | O5c | medium | done (Wave 3) |
-| A05 Injection | `ldap-filter-injection` ✅ | 90 | O5d | medium | oracle + catalogue + control done; held-out pilot open |
+| A05 Injection | `ldap-filter-injection` ✅ | 90 | O5d | medium | done (Wave 3; held-out pilot Kerby CVE-2023-25613 confirmed) |
 | A05 Injection | `query-injection` (XPath) | 643 | own lexer | medium | open (unblocked: SQL parser proven) |
 | A05 Injection | `markup-injection` ✅ | 79, 116 | O5a | medium | done (Wave 3) |
 | A09 Logging | `log-and-header-injection` ✅ | 117, 93, 113 | O5b | medium | done (Wave 3) |
@@ -712,7 +712,17 @@ lexers; it was deferred until the SQL parser was proven on a pilot (done
   A separate property rather than a CWE on `query-injection`, because a
   catalogue property names one oracle and its effect calls differ. Not
   covered by the oracle: wildcard-only injection (`*` in a value changes
-  matching, not structure) and DN injection. **Open:** held-out pilot —
-  candidate Apache Kerby `ldap-backend` CVE-2023-25613 (principal name into
-  the search filter; deliberately not an exemplar). XPath (CWE-643) stays
-  open.
+  matching, not structure) and DN injection. **Held-out pilot ✅ confirmed
+  (2026-12-13):** Apache Kerby `ldap-backend` 2.0.2, CVE-2023-25613 (not an
+  exemplar). Spec `testdata/pilot/kerby-ldap-backend-2.0.2.json` (module-only
+  source build, neutral threat model). Offline recon → Hunt
+  (`anthropic/claude-sonnet-5.5`, $1.03, 8 units) → 3 root candidates, one
+  anchored on `LdapIdentityBackend#doGetIdentity`
+  (`String.format("(&(objectclass=krb5principal)(krb5PrincipalName=%s))", …)`)
+  → experiment (checked-in harness with a recording `LdapConnection` proxy,
+  correction = 2.0.3 fix `a8901ed` `FilterBuilder.and/equal`): breakout
+  `x)({{marker}}=*` violated, benign held, both corrected cases held →
+  validate (`google/gemini-3.8-flash`, $0.03) confirmed, every claim
+  supported, fresh replay reproduced; export verified. Unlike the JWT pilots,
+  no model refused this class. Corpus: one TP and the corrected FP. XPath
+  (CWE-643) stays open.

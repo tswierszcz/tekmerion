@@ -1,0 +1,13 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_kerby-ldap-backend_2.0.3_filterbuilder-fixed",
+  "target": "github.com/apache/directory-kerby",
+  "revision": "a8901ed813d7453beacbcf174bac46f35940feea",
+  "property": "ldap-filter-injection-1",
+  "unit": "org.apache.kerby.kerberos.kdc.identitybackend.LdapIdentityBackend#doGetIdentity(Ljava/lang/String;)Lorg/apache/kerby/kerberos/kerb/request/KrbIdentity;",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "cve": "CVE-2023-25613",
+  "provenance": "corrected control in the Kerby CVE-2023-25613 pilot; under O5d filter-structure the same breakout principal name stays a single krb5PrincipalName assertion value (filter-structure held) with the 2.0.3 fix, and an ordinary principal name is unchanged.",
+  "note": "2.0.3 fix (commit a8901ed813d7453beacbcf174bac46f35940feea, 'Using FilterBuilder in the LdapIdentityBackend'): doGetIdentity builds the filter with FilterBuilder.and(FilterBuilder.equal(\"objectclass\", \"krb5principal\"), FilterBuilder.equal(\"krb5PrincipalName\", principalName)).toString(), which escapes the principal name as an assertion value (x)(M=* becomes x\\29\\28M=\\2A), so no filter items can be added."
+}
