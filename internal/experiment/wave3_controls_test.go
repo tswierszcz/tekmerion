@@ -10,7 +10,7 @@ import (
 
 // TestWave3OraclesAndNegativeControls exercises the Wave 3 O5 properties
 // (markup-injection, log-and-header-injection, query-injection,
-// ldap-filter-injection) against real
+// ldap-filter-injection, xpath-injection) against real
 // Java execution: a deliberately weak fixture violates its O5 structural-parse
 // oracle for every breakout payload, while the checked-in negative control
 // under testdata/controls/<property>/ holds for the normal input and for the
@@ -231,6 +231,45 @@ func TestWave3OraclesAndNegativeControls(t *testing.T) {
 				"escaped-nul": "x\\00)(" + m + ">=1",
 			}, m)
 	})
+
+	t.Run("xpath-injection/O5e", func(t *testing.T) {
+		o := xpathStructureOracle
+		dir := t.TempDir()
+		m := marker(t, o, dir)
+		// The weak builder splices the value into an apostrophe-delimited
+		// literal and compiles it with the JDK's XPath 1.0 engine, so each
+		// breakout below is also well-formed XPath.
+		weak := writeFixture(t, dir, "WeakXPathBuilder", `import javax.xml.xpath.XPathFactory;
+public class WeakXPathBuilder {
+    public static void main(String[] a) {
+        String exc = "";
+        try {
+            String expr = "//user[name='" + a[1] + "']/email";
+            XPathFactory.newInstance().newXPath().compile(expr);
+            System.out.println(expr);
+        } catch (Throwable thr) {
+            exc = thr.getClass().getName();
+        }
+        System.out.println("{\"schema_version\":\"tekmerion-harness-result-1\",\"invoked\":\"WeakXPathBuilder#expression\",\"exception\":\"" + exc + "\"}");
+    }
+}
+`)
+		ctrl := control("xpath-injection", "SafeXPathBuilder")
+		check(t, o, dir, weak, ctrl, "O'Brien",
+			map[string]string{
+				"or-true":  "x' or " + m + " or 'a'='a",
+				"union":    "x'] | //" + m + " | //a['",
+				"function": "x' or count(//" + m + ")>0 or 'a'='b",
+				"variable": "x' or $" + m + " = 'y",
+			}, m)
+
+		// Both quote kinds in one value: the control rebuilds it with
+		// concat() and the marker stays literal.
+		out, hr := run(t, ctrl, dir, "x' or \""+m+"\" or 'a")
+		if v := verdict(o, m, out, hr); v.Assertion != "held" || hr.Exception != "" || !strings.Contains(string(out), "concat(") {
+			t.Errorf("control with both quote kinds: want held via concat(), got %+v exc=%q\nout=%q", v, hr.Exception, out)
+		}
+	})
 }
 
 // TestWave3PropertiesResolveO5Oracles checks that an experiment spec naming a
@@ -243,6 +282,7 @@ func TestWave3PropertiesResolveO5Oracles(t *testing.T) {
 		"log-and-header-injection-1": "line-structure",
 		"query-injection-1":          "query-structure",
 		"ldap-filter-injection-1":    "filter-structure",
+		"xpath-injection-1":          "xpath-structure",
 	} {
 		s := Spec{Schema: SpecSchema, Property: version}
 		if got := s.oracleName(); got != want {

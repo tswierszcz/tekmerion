@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "control_xpath-injection_safexpathbuilder",
+  "target": "tekmerion/testdata/controls/xpath-injection",
+  "revision": "control-1",
+  "property": "xpath-injection-1",
+  "unit": "SafeXPathBuilder#expression(Ljava/lang/String;)Ljava/lang/String;",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "provenance": "checked-in negative control (testdata/controls/xpath-injection/SafeXPathBuilder.java); stays held under O5e xpath-structure",
+  "note": "Builds the expression by string concatenation but quotes the value with a delimiter it does not contain, or rebuilds a value holding both quote kinds with concat(), so breakout payloads stay inside XPath string literals and never add tokens."
+}

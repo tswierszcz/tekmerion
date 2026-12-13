@@ -1,6 +1,6 @@
 {
   "schema_version": "tekmerion-property-catalogue-3",
-  "revision": "properties-8",
+  "revision": "properties-9",
   "properties": [
     {
       "id": "file-confinement",
@@ -1097,6 +1097,122 @@
         "Which directory schema, server and caller-authority facts remain unknown?"
       ],
       "status": "candidate property; applicability requires source-grounded assessment"
+    },
+    {
+      "id": "xpath-injection",
+      "version": "xpath-injection-1",
+      "boundary": "caller-controlled-input=>xpath-expression-structure",
+      "invariant": "Under the declared caller/configuration assumptions, lower-trust input reaches an XPath expression only inside a string literal it cannot close (or as a bound XPath variable) and never adds tokens to the expression.",
+      "unit_noun": "xpath-injection",
+      "effect_phrase": "compiles or evaluates an XPath expression through JAXP javax.xml.xpath, dom4j, JDOM, Xalan XPathAPI, Saxon s9api or Commons JXPath",
+      "effect_noun": "XPath evaluation effect",
+      "cwe": [
+        "643"
+      ],
+      "owasp": "A05",
+      "oracle": "xpath-structure",
+      "evidence_class": "observable",
+      "sanitizers": [
+        {
+          "declared_class_prefix": "org.owasp.esapi",
+          "methods": [
+            "encodeForXPath"
+          ]
+        }
+      ],
+      "sast_rules": [
+        "java/xml/xpath-injection",
+        "java-xpath-injection",
+        "raptor.java.xpath-injection"
+      ],
+      "negative_space": [
+        "Are lower-trust values bound as XPath variables (XPath.setXPathVariableResolver, Saxon XPathCompiler.declareVariable) or concatenated into the expression text?",
+        "When a value is quoted into a literal, what happens to a value that contains the delimiter quote, or both quote kinds (rejected, built with concat(), or passed through)?",
+        "Do element names, attribute values or identifiers read from another lower-trust source (an uploaded document, a request header, a stored record) reach an XPath expression without the same handling as direct caller input?"
+      ],
+      "mechanism_keys": [
+        "string-concat-expression",
+        "unescaped-literal",
+        "incomplete-escaping",
+        "secondary-source-value",
+        "alternate-entry",
+        "other"
+      ],
+      "effect_calls": [
+        {
+          "declared_class_prefix": "javax.xml.xpath.XPath",
+          "methods": [
+            "compile",
+            "evaluate",
+            "evaluateExpression"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.dom4j.Node",
+          "methods": [
+            "selectNodes",
+            "selectSingleNode",
+            "selectObject",
+            "valueOf",
+            "numberValueOf",
+            "matches",
+            "createXPath"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.dom4j.DocumentHelper",
+          "methods": [
+            "createXPath",
+            "selectNodes"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.dom4j.DocumentFactory",
+          "methods": [
+            "createXPath"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.jdom2.xpath.XPathFactory",
+          "methods": [
+            "compile"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.apache.xpath.XPathAPI",
+          "methods": [
+            "selectSingleNode",
+            "selectNodeList",
+            "selectNodeIterator",
+            "eval"
+          ]
+        },
+        {
+          "declared_class_prefix": "net.sf.saxon.s9api.XPathCompiler",
+          "methods": [
+            "compile",
+            "evaluate",
+            "evaluateSingle"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.apache.commons.jxpath.JXPathContext",
+          "methods": [
+            "getValue",
+            "iterate",
+            "selectNodes",
+            "selectSingleNode",
+            "getPointer"
+          ]
+        }
+      ],
+      "questions": [
+        "Which strings can the lower-trust caller place into an XPath expression, and are they bound as variables or spliced into the expression text?",
+        "How is each spliced value quoted, and can it contain the delimiter quote?",
+        "Can the input close its string literal and add predicates, unions or function calls?",
+        "Which document, engine (XPath 1.0 or 2.0+) and caller-authority facts remain unknown?"
+      ],
+      "status": "candidate property; applicability requires source-grounded assessment. No exemplar: no public Java CVE splices a lower-trust value into an XPath literal (GitHub Advisory has no Maven CWE-643 entry as of 2026-12-13; the Apache HertzBeat CWE-643 CVEs evaluate a whole user-supplied expression, a resource-exhaustion case)"
     },
     {
       "id": "trust-verification",

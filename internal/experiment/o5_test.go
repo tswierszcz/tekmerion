@@ -139,9 +139,40 @@ func TestFilterStructure(t *testing.T) {
 	}
 }
 
+func TestXPathStructure(t *testing.T) {
+	for _, tc := range []struct {
+		q          string
+		structural bool
+	}{
+		// Inside a literal, in either quote style, holds.
+		{"//user[name='" + m + "']", false},
+		{"//user[name=\"" + m + "' or 1=1\"]", false},
+		{"//user[name=concat('x', \"'\", '" + m + "')]", false},
+		{"//user[name='x'] (: " + m + " :)", false},
+		{"//user[name='x'] (: a (: " + m + " :) b :)", false},
+		{"//user[name='unterminated " + m, false},
+		// Breakout: the value closed its literal and the marker is a token.
+		{"//user[name='x' or " + m + " or 'a'='a']", true},
+		{"//user[name='x'] | //" + m, true},
+		{"//user[name='x' or count(" + m + ")>0]", true},
+		{"//user[name='x' or $" + m + "]", true},
+		{"//user[name='x' or " + strings.ToUpper(m) + "-y]", true},
+		{"//" + m + "/a", true},
+		// A doubled quote keeps the value literal under XPath 2.0+ (one
+		// quote) and under XPath 1.0 (two adjacent literals) alike.
+		{"//user[name='x'' or " + m + " or ''a']", false},
+		{"//user[name=\"x\"\" or " + m + " or \"\"a\"]", false},
+	} {
+		got, amb := xpathStructure([]byte(tc.q), m)
+		if (len(got) > 0) != tc.structural || len(amb) != 0 {
+			t.Errorf("%q: structural %v ambiguous %v, want %v", tc.q, got, amb, tc.structural)
+		}
+	}
+}
+
 func TestStructuralOracles(t *testing.T) {
 	report := `{"schema_version":"tekmerion-harness-result-1","invoked":"org.example.Api#render","exception":""}`
-	for _, name := range []string{"markup-structure", "line-structure", "query-structure", "filter-structure"} {
+	for _, name := range []string{"markup-structure", "line-structure", "query-structure", "filter-structure", "xpath-structure"} {
 		o, err := selectOracle(name)
 		if err != nil {
 			t.Fatal(err)
@@ -190,6 +221,13 @@ func TestStructuralOracles(t *testing.T) {
 	}
 	if v := filterStructureOracle.Evaluate(in("(&(objectClass=person)(uid=x\\29\\28"+m+"=\\2a))", nil)); v.Assertion != "held" {
 		t.Fatalf("ldap escaped: %+v", v)
+	}
+	// An XPath breakout violates; the same value with doubled quotes holds.
+	if v := xpathStructureOracle.Evaluate(in("//user[name='x' or "+m+" or 'a'='a']", nil)); v.Assertion != "violated" || !strings.Contains(v.ViolatedReason, "XPath") {
+		t.Fatalf("xpath breakout: %+v", v)
+	}
+	if v := xpathStructureOracle.Evaluate(in("//user[name='x'' or "+m+" or ''a']", nil)); v.Assertion != "held" {
+		t.Fatalf("xpath doubled quotes: %+v", v)
 	}
 	tr := in("<p>ok</p>", nil)
 	tr.OutputTruncated = true

@@ -41,6 +41,10 @@ implementation.
   an LDAP equality assertion value, escaping `*`, `(`, `)`, `\` and NUL as
   RFC 4515 hex escapes, so it cannot close its item or add filter items (O5d
   `filter-structure`).
+- `xpath-injection/SafeXPathBuilder.java` — places input only inside XPath
+  string literals whose delimiter it does not contain, rebuilding a value with
+  both quote kinds with `concat()`, so it cannot add tokens to the expression
+  (O5e `xpath-structure`).
 
 ## Wave 4
 - `trust-verification/SafeTlsClient.java` — trusts exactly the supplied CA
