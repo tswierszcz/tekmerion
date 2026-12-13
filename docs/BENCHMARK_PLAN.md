@@ -121,7 +121,37 @@ reported as a coverage limit, not a miss).
 
 Variance: a second T run on a 5-CVE subset.
 
-## 7. Open questions
+## 7. Dress rehearsal — Kerby CVE-2023-25613 (2026-12-13)
+
+Benchmark format end to end on one known target, Tekmerion arm only.
+Package: `org.apache.kerby:ldap-backend` 2.0.2 at `5b4cf45`, CVE id + GHSA
+advisory text (names only `LdapIdentityBackend`; CWE-74 in the advisory, so
+the property `ldap-filter-injection` was chosen from its wording). No fix
+given to Hunt. Files: `/opt/src/tekmerion-pilot/bench-kerby`
+(`package.json`, `advisories/`, `run-bench.sh`, `score.txt`).
+
+| Stage | Result |
+|---|---|
+| intake → advisory-guided selection | 6 of 9 planned units (all of `LdapIdentityBackend`, incl. `doGetIdentity`) |
+| Hunt (Sonnet 5.5) | 2 candidates, $0.96, 7 requests |
+| experiment (local, every candidate) | both reproduced (O5d filter-structure) |
+| validate (Gemini 3.8 Flash) | 1 `confirmed` ($0.04); 1 `needs_validation` — `doStop` entry, disqualified because the Recon graph shows no public path to it ($0.03) |
+| export | verified |
+| `bench-score` vs fix `a8901ed` | 1 fix method (`doGetIdentity`); results 2, located 2, proven 1, extra 0 |
+| total | **$1.03**, 463 s wall |
+
+Lessons for the full run:
+
+- The advisory's CWE (74) is not a catalogue CWE; the property is chosen
+  per CVE from the advisory wording and recorded in the package.
+- The experiment harness and its corrected control came from the earlier
+  pilot; for the benchmark each CVE's harness is prepared in advance and its
+  control uses the fix, which Hunt never sees — reported as such.
+- One `prepare` + `recon` per library, then per CVE: intake → Hunt →
+  experiment for every candidate → validate the reproduced ones → export →
+  `bench-score`; `run-bench.sh` is the template.
+
+## 8. Open questions
 
 1. The 20 packages (§2): coordinates, repository, commit, CVE ids and the
    advisory text per CVE.
