@@ -261,7 +261,7 @@ func Start(ctx context.Context, o Options) error {
 		if len(o.Units) > 0 {
 			return fmt.Errorf("-sast and -unit are mutually exclusive")
 		}
-		spans, classes, ix, err := plannedUnits(ctx, s, o.Work, snap.Coverage)
+		spans, classes, methods, ix, err := plannedUnits(ctx, s, o.Work, snap.Coverage)
 		if err != nil {
 			return err
 		}
@@ -277,7 +277,12 @@ func Start(ctx context.Context, o Options) error {
 				}
 			}
 			bundle, analysisID := filepath.Join(o.Work, "bundle"), rc.AnalysisID
-			g := &intakeGraph{Index: ix, Classes: classes, Callers: func() (map[ariadne.GraphMethod][]ariadne.GraphMethod, error) {
+			for _, a := range o.Intake.Advisory {
+				if _, err := s.Put(ctx, a.Text, "text/plain"); err != nil {
+					return err
+				}
+			}
+			g := &intakeGraph{Index: ix, Classes: classes, Methods: methods, Callers: func() (map[ariadne.GraphMethod][]ariadne.GraphMethod, error) {
 				return ariadne.MethodCallers(bundle, analysisID)
 			}}
 			units, prov, err := selectIntake(o.Intake, property, spans, g)
@@ -312,6 +317,13 @@ func Start(ctx context.Context, o Options) error {
 	}
 	if _, err := s.Put(ctx, []byte(promptFor(property)), "text/plain"); err != nil {
 		return err
+	}
+	var adv *AdvisoryContext
+	if o.Intake != nil {
+		adv = advisoryContext(o.Intake.CVE, o.Intake.Advisory)
+		if adv != nil && m.Intake != nil {
+			m.Intake.AdvisoryShown = adv.SourceSHAs
+		}
 	}
 	tasks := []state.TaskInput{{ID: "coverage", Stage: "coverage", InputSHA: seedsSHA}}
 	selected := map[string]bool{}
@@ -349,6 +361,9 @@ func Start(ctx context.Context, o Options) error {
 		c, err := buildContext(ctx, s, v, rc, property, architecture, u.CoverageSeed, unit)
 		if err != nil {
 			return err
+		}
+		if adv != nil {
+			withAdvisory(&c, adv)
 		}
 		csha, err := put(ctx, s, c)
 		if err != nil {

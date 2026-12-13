@@ -36,6 +36,11 @@ type Intake struct {
 	Stage        string
 	Confirmation *Confirmation
 	VariantSARIF []byte
+	// Advisory holds the saved advisory reference texts. Without a Patch, a
+	// confirmation stage selects units by the code the advisory names
+	// (selectAdvisory); with or without a patch, the text is shown to Hunt
+	// as untrusted context.
+	Advisory []AdvisoryText
 }
 
 // Intake stages.
@@ -92,7 +97,12 @@ type IntakeProvenance struct {
 	CallerTier *CallerTier `json:"caller_tier,omitempty"`
 	// Variants is set in the variant_hunting stage instead of patch selection.
 	Variants *VariantProvenance `json:"variants,omitempty"`
-	Gaps     []string           `json:"gaps"`
+	// Advisory is set when the advisory text, not a patch, selected the units.
+	Advisory *AdvisoryProvenance `json:"advisory,omitempty"`
+	// AdvisoryShown lists the advisory texts placed in every Hunt context of
+	// the run (any stage), by hash.
+	AdvisoryShown []string `json:"advisory_shown_sha256,omitempty"`
+	Gaps          []string `json:"gaps"`
 }
 
 // CallerTierBasis labels the second, weaker intake selection tier.
@@ -157,6 +167,7 @@ type intakeGraph struct {
 	Index   *sourceindex.Index
 	Callers callerGraph
 	Classes map[string][]string // unit id → classes of its entry and witness methods
+	Methods map[string][]string // unit id → names of its entry and witness methods
 }
 
 // PatchLines is a set of pre-fix source lines of one file, as ranges.
@@ -335,7 +346,15 @@ func selectIntake(in *Intake, property recon.Property, spans []sast.UnitSpan, g 
 		return nil, IntakeProvenance{}, fmt.Errorf("unknown intake stage %q", in.Stage)
 	}
 	if in.Patch == nil {
-		return nil, IntakeProvenance{}, fmt.Errorf("intake %s has no patch_file: patch-guided unit selection needs the corrective patch", in.CVE)
+		var ids []string
+		var classes, methods map[string][]string
+		for _, sp := range spans {
+			ids = append(ids, sp.UnitID)
+		}
+		if g != nil {
+			classes, methods = g.Classes, g.Methods
+		}
+		return selectAdvisory(in, ids, classes, methods)
 	}
 	changed, err := PatchChangedLines(in.Patch)
 	if err != nil {

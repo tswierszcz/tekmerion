@@ -247,6 +247,11 @@ type ReferenceSnapshot struct {
 	Available   bool   `json:"available"`
 	Origin      string `json:"origin"`
 	Gap         string `json:"gap,omitempty"`
+	// SavedAs is the file name Save stores a local reference's bytes under
+	// (advisory/<name>), so a later stage (Hunt's advisory-guided selection)
+	// reads exactly the text this package hashed.
+	SavedAs string `json:"saved_as,omitempty"`
+	text    []byte
 }
 
 // CVEPackage is a reusable, versioned, content-addressed evidence package
@@ -428,6 +433,17 @@ func Save(outDir string, p *Prepared) error {
 				return err
 			}
 		}
+		for _, r := range p.CVEPackage.References {
+			if r.SavedAs == "" || r.text == nil {
+				continue
+			}
+			if err := os.MkdirAll(filepath.Join(outDir, AdvisoryDir), 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(outDir, AdvisoryDir, r.SavedAs), r.text, 0o644); err != nil {
+				return err
+			}
+		}
 		if p.CVEPackage.reproducer != nil {
 			if err := os.MkdirAll(filepath.Join(outDir, ReproducerDir), 0o755); err != nil {
 				return err
@@ -446,6 +462,46 @@ func Save(outDir string, p *Prepared) error {
 
 // PatchFileName is the copy of the supplied patch Save writes beside the package.
 const PatchFileName = "fix.patch"
+
+// AdvisoryDir is the directory under a saved intake that holds the bytes of
+// each local advisory reference, under its reference's saved_as name.
+const AdvisoryDir = "advisory"
+
+// Advisory is one saved advisory reference's text, checked against the hash
+// the CVE package recorded. It is an advisory claim, never evidence.
+type Advisory struct {
+	Name   string `json:"name"`
+	SHA256 string `json:"sha256"`
+	Text   []byte `json:"-"`
+}
+
+// LoadAdvisories reads the saved local advisory references of a loaded intake,
+// each checked against its recorded sha256. A reference without saved bytes
+// (a remote URL, or an intake saved before advisories were stored) is skipped;
+// the package's gaps already record it.
+func LoadAdvisories(dir string, p *Prepared) ([]Advisory, error) {
+	if p == nil || p.CVEPackage == nil {
+		return nil, nil
+	}
+	var out []Advisory
+	for _, r := range p.CVEPackage.References {
+		if !r.Available || r.SavedAs == "" {
+			continue
+		}
+		if r.SavedAs != filepath.Base(r.SavedAs) || r.SavedAs == "." || r.SavedAs == ".." {
+			return nil, fmt.Errorf("intake advisory saved_as %q is not a plain file name", r.SavedAs)
+		}
+		b, err := readBounded(filepath.Join(dir, AdvisoryDir, r.SavedAs), maxLocalArtifactBytes)
+		if err != nil {
+			return nil, err
+		}
+		if sha256Prefixed(b) != r.SHA256 {
+			return nil, fmt.Errorf("%s/%s does not match the reference sha256", AdvisoryDir, r.SavedAs)
+		}
+		out = append(out, Advisory{Name: r.SavedAs, SHA256: r.SHA256, Text: b})
+	}
+	return out, nil
+}
 
 // ReproducerDir is the directory under a saved intake that holds the supplied
 // reproducer, under its own file name.
@@ -722,6 +778,8 @@ func buildCVEPackage(in *CVEInput, bin *BinaryRecord, coords string, resolve fun
 				snap.Available = true
 				snap.SHA256 = sha256Prefixed(b)
 				snap.Size = int64(len(b))
+				snap.SavedAs = fmt.Sprintf("%02d-%s", len(pkg.References)+1, filepath.Base(ref.File))
+				snap.text = b
 				if snap.RetrievedAt == "" {
 					snap.RetrievedAt = now.UTC().Format(time.RFC3339)
 				}
