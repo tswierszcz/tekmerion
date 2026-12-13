@@ -93,7 +93,7 @@ column points at §4.
 | A09 Logging | `log-and-header-injection` ✅ | 117, 93, 113 | O5b | medium | done (Wave 3) |
 | A04 Crypto | `trust-verification` ✅ (TLS + JWS/JWT) | 295, 297, 347 | O6 | medium | done (Wave 3) |
 | A07 Authentication | `credential-check` ✅ | 287, 290, 208 | O6 / static | low | done (acceptance; held-out pilot deferred) |
-| A04 Crypto | `crypto-misuse` ✅ | 327, 328, 330, 338 | O8 `crypto-output` | medium | oracle + catalogue + control done (Wave 4); held-out pilot open |
+| A04 Crypto | `crypto-misuse` ✅ | 327, 328, 330, 338 | O8 `crypto-output` | medium | done (Wave 4; pilot Spring Security CVE-2019-3795 confirmed, held-out by exemplar ablation) |
 | A01 | `open-redirect` ✅ | 601 | O5f | low | done (Wave 4; held-out pilot Shiro CVE-2023-46750 confirmed) |
 | A06 Insecure design | — | — | Recon "negative space" (OW-11) | — | leads only (OW-11 done); oracle-backed coverage 4 |
 | A03 Supply chain | — | — | out of scope (SCA) — see §8 | — | — |
@@ -820,5 +820,25 @@ lexers; it was deferred until the SQL parser was proven on a pilot (done
   nonce, salted PBKDF2, self-seeded `SecureRandom`) + corpus FP; real-Java
   test: ECB, zero-IV CBC, MD5 hex, SHA-1 `{SHA}` Base64, `Random.nextLong`
   hex, `Random.nextBytes` Base64url, `Math.random` and two `SHA1PRNG`
-  seeded with 42 all violate; every control mode holds. **Open:** held-out
-  pilot (a buildable Java target whose CVE falls in an observable face).
+  seeded with 42 all violate; every control mode holds. **Pilot ✅ confirmed
+  (2026-12-13):** Spring Security `spring-security-core` 5.1.4,
+  CVE-2019-3795 (`SecureRandomFactoryBean#getObject` seeds SHA1PRNG with a
+  configured seed before any draw, so generators built from the same seed
+  repeat each other). Spec `testdata/pilot/spring-security-core-5.1.4.json`
+  (core + crypto source roots into one jar, neutral threat model). The CVE
+  is a catalogue exemplar, so the result is counted only from a run with
+  that exemplar **ablated** from the catalogue (recon and Hunt re-run; no
+  artifact mentions it): Hunt (`anthropic/claude-sonnet-5.5`, $0.60, 8 of
+  14 planned units) → one root on `getObject` → experiment (harness: two
+  `getObject()` generators, three 16-byte draws each; correction = 5.1.5
+  fix `3ddcbde466`, a draw before `setSeed`): seeded violated (identical
+  streams), unseeded held, both corrected cases held → validate
+  (`google/gemini-3.8-flash`, $0.02) confirmed, fresh replay reproduced;
+  export verified. The non-ablated run ($0.62 + $0.03) reached the same
+  root and label. Caveat: the property's negative space asks about a
+  SecureRandom given a fixed seed before its first use. The pilot exposed
+  a prepare bug: several source roots sharing one artifact indexed every
+  class once per root (a `declared` twin), leaving half the methods
+  unmapped and every unit blocked; `sourceindex.Build` now reads each
+  artifact once and binds a class to the first root holding its file.
+  Corpus: one TP and the corrected FP.

@@ -73,10 +73,27 @@ type Index struct {
 func methodKey(a, b, c string) string { return a + "\x00" + b + "\x00" + c }
 
 // Build indexes every class in each root's artifact against the source
-// files under checkout/root.Path.
+// files under checkout/root.Path. Several roots may share one artifact (a jar
+// built from more than one source tree): the artifact is read once and each
+// class is bound to the first of its roots, in declaration order, whose tree
+// holds the class's source file; only when none does is it declared against
+// the first root's package path. Every class therefore appears once.
 func Build(checkout, outDir string, roots []Root) (*Index, error) {
 	ix := &Index{SchemaVersion: Schema, Roots: roots}
 	fileHash := map[string]string{}
+	hashOf := func(rel string) (string, error) {
+		h, ok := fileHash[rel]
+		if !ok {
+			var err error
+			if h, err = fileSHA256(filepath.Join(checkout, filepath.FromSlash(rel))); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return "", err
+			}
+			fileHash[rel] = h
+		}
+		return h, nil
+	}
+	var artifacts []string
+	paths := map[string][]string{}
 	for _, r := range roots {
 		if err := cleanRel(r.Path); err != nil {
 			return nil, fmt.Errorf("source root %q: %w", r.Path, err)
@@ -84,7 +101,13 @@ func Build(checkout, outDir string, roots []Root) (*Index, error) {
 		if err := cleanRel(r.Artifact); err != nil {
 			return nil, fmt.Errorf("artifact %q: %w", r.Artifact, err)
 		}
-		zr, err := zip.OpenReader(filepath.Join(outDir, filepath.FromSlash(r.Artifact)))
+		if _, seen := paths[r.Artifact]; !seen {
+			artifacts = append(artifacts, r.Artifact)
+		}
+		paths[r.Artifact] = append(paths[r.Artifact], r.Path)
+	}
+	for _, artifact := range artifacts {
+		zr, err := zip.OpenReader(filepath.Join(outDir, filepath.FromSlash(artifact)))
 		if err != nil {
 			return nil, err
 		}
@@ -97,12 +120,12 @@ func Build(checkout, outDir string, roots []Root) (*Index, error) {
 			raw, err := readZip(f)
 			if err != nil {
 				zr.Close()
-				return nil, fmt.Errorf("%s!%s: %w", r.Artifact, f.Name, err)
+				return nil, fmt.Errorf("%s!%s: %w", artifact, f.Name, err)
 			}
 			ci, err := parseClass(raw)
 			if err != nil {
 				zr.Close()
-				return nil, fmt.Errorf("%s!%s: %w", r.Artifact, f.Name, err)
+				return nil, fmt.Errorf("%s!%s: %w", artifact, f.Name, err)
 			}
 			sum := sha256.Sum256(raw)
 			classSHA := "sha256:" + hex.EncodeToString(sum[:])
@@ -113,24 +136,25 @@ func Build(checkout, outDir string, roots []Root) (*Index, error) {
 				if i := strings.LastIndexByte(ci.Name, '.'); i >= 0 {
 					pkg = strings.ReplaceAll(ci.Name[:i], ".", "/")
 				}
-				rel := path.Join(r.Path, pkg, ci.SourceFile)
-				h, ok := fileHash[rel]
-				if !ok {
-					if h, err = fileSHA256(filepath.Join(checkout, filepath.FromSlash(rel))); err != nil && !errors.Is(err, os.ErrNotExist) {
+				for _, root := range paths[artifact] {
+					rel := path.Join(root, pkg, ci.SourceFile)
+					h, err := hashOf(rel)
+					if err != nil {
 						zr.Close()
 						return nil, err
 					}
-					fileHash[rel] = h
+					if h != "" {
+						srcPath, srcSHA, binding = &rel, &h, BindingBuildVerified
+						break
+					}
 				}
-				if h != "" {
-					srcPath, srcSHA, binding = &rel, &h, BindingBuildVerified
-				} else {
+				if binding != BindingBuildVerified {
 					declared := path.Join(pkg, ci.SourceFile)
 					srcPath, binding = &declared, BindingDeclared
 				}
 			}
 			for _, m := range ci.Methods {
-				e := Entry{Artifact: r.Artifact, Class: ci.Name, ClassSHA256: classSHA, Name: m.Name, Descriptor: m.Descriptor,
+				e := Entry{Artifact: artifact, Class: ci.Name, ClassSHA256: classSHA, Name: m.Name, Descriptor: m.Descriptor,
 					Path: srcPath, SourceSHA256: srcSHA, Binding: binding}
 				if m.LineStart > 0 {
 					lo, hi := m.LineStart, m.LineEnd

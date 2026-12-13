@@ -1,0 +1,13 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_spring-security-core_5.1.5_securerandom-fixed",
+  "target": "github.com/spring-projects/spring-security",
+  "revision": "3ddcbde466c16646a3a858baa57aafd8e65f6d52",
+  "property": "crypto-misuse-1",
+  "unit": "org.springframework.security.core.token.SecureRandomFactoryBean#getObject()Ljava/security/SecureRandom;",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "cve": "CVE-2019-3795",
+  "provenance": "corrected control in the Spring Security CVE-2019-3795 pilot; under O8 crypto-output two generators built with the same configured seed produce different draws (held) with the 5.1.5 fix, and unseeded generators are unchanged.",
+  "note": "5.1.5 fix (commit 3ddcbde466c16646a3a858baa57aafd8e65f6d52, 'Align Code with Javadoc'): getObject always calls rnd.nextBytes(new byte[1]) before applying a configured seed, so SHA1PRNG seeds itself from the platform entropy source first and the configured seed only supplements that state."
+}
