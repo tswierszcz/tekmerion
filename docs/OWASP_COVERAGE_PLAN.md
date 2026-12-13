@@ -94,7 +94,7 @@ column points at §4.
 | A04 Crypto | `trust-verification` ✅ (TLS + JWS/JWT) | 295, 297, 347 | O6 | medium | done (Wave 3) |
 | A07 Authentication | `credential-check` ✅ | 287, 290, 208 | O6 / static | low | done (acceptance; held-out pilot deferred) |
 | A04 Crypto | `crypto-misuse` | 327, 328, 330, 338 | O8 (static) | medium | 4 |
-| A01 | `open-redirect` ✅ | 601 | O5f | low | oracle + catalogue + control done (Wave 4); held-out pilot open |
+| A01 | `open-redirect` ✅ | 601 | O5f | low | done (Wave 4; held-out pilot Shiro CVE-2023-46750 confirmed) |
 | A06 Insecure design | — | — | Recon "negative space" (OW-11) | — | leads only (OW-11 done); oracle-backed coverage 4 |
 | A03 Supply chain | — | — | out of scope (SCA) — see §8 | — | — |
 
@@ -767,6 +767,23 @@ lexers; it was deferred until the SQL parser was proven on a pilot (done
   `testdata/controls/open-redirect/SafeRedirect.java` + corpus FP; real-Java
   test: a prefix-checking redirect (`startsWith("/")` or the own origin as a
   string) violates on scheme-relative, backslash, tab-split, userinfo and
-  suffix-host targets, the control holds. **Open:** held-out pilot —
-  candidates Apache Shiro `shiro-web` CVE-2023-46750 and Jenkins core
-  CVE-2026-53437 (tab/newline in the redirect URL); not exemplars.
+  suffix-host targets, the control holds. **Held-out pilot ✅ confirmed
+  (2026-12-13):** Apache Shiro `shiro-web` 1.12.0, CVE-2023-46750 (not an
+  exemplar, though the Tomcat exemplar has the same FORM-auth saved-request
+  shape). Spec `testdata/pilot/shiro-web-1.12.0.json` (module-only source
+  build, neutral threat model). Offline recon (16 planned units) → Hunt
+  (`anthropic/claude-sonnet-5.5`, $0.80, 8 units) → 4 root candidates, one
+  anchored on `WebUtils#redirectToSavedRequest` (`savedRequest.getRequestUrl()`
+  with `contextRelative = false`, sent unchanged by `RedirectView`); the
+  context held that call site but not the `SavedRequest` body, so the model
+  inferred the request-controlled URI across the class hop → experiment
+  (harness replays `WebUtils.saveRequest` + `redirectToSavedRequest` with
+  proxy request/response stubs; correction = 1.13.0 fix `d62387dc`, leading
+  `//` collapsed in `SavedRequest.getRequestUrl`): `//{{marker}}.example/…`
+  violated, benign held, both corrected cases held → validate
+  (`google/gemini-3.8-flash`, $0.03) confirmed, every claim supported, fresh
+  replay reproduced; export verified. The other three candidates
+  (`issueRedirect` overloads, `PortFilter` host from `getServerName`) have no
+  lower-trust caller in context and were not experimented. Corpus: one TP and
+  the corrected FP. Jenkins CVE-2026-53437 (tab/newline in the redirect URL)
+  stays a possible second pilot.

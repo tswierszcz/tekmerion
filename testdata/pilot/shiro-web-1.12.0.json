@@ -1,0 +1,79 @@
+{
+  "schema_version": "tekmerion-project-1",
+  "target": {
+    "repository": "https://github.com/apache/shiro",
+    "revision": "c8a294ab32b29a6e9d4b03bbaa6bae11c42daea1",
+    "coordinates": "org.apache.shiro:shiro-web:1.12.0",
+    "paths": [
+      "web/pom.xml",
+      "web/src/main/java"
+    ],
+    "source_roots": [
+      {
+        "path": "web/src/main/java",
+        "artifact": "shiro-web.jar"
+      }
+    ]
+  },
+  "build": {
+    "network": "allowed",
+    "steps": [
+      {
+        "name": "dirs",
+        "argv": [
+          "mkdir",
+          "-p",
+          "${OUT}/deps",
+          "${WORK}/tmp/cc"
+        ]
+      },
+      {
+        "name": "deps",
+        "argv": [
+          "sh",
+          "-c",
+          "for p in org/apache/shiro/shiro-core/1.12.0/shiro-core-1.12.0.jar org/apache/shiro/shiro-lang/1.12.0/shiro-lang-1.12.0.jar org/apache/shiro/shiro-cache/1.12.0/shiro-cache-1.12.0.jar org/apache/shiro/shiro-crypto-hash/1.12.0/shiro-crypto-hash-1.12.0.jar org/apache/shiro/shiro-crypto-core/1.12.0/shiro-crypto-core-1.12.0.jar org/apache/shiro/shiro-crypto-cipher/1.12.0/shiro-crypto-cipher-1.12.0.jar org/apache/shiro/shiro-config-core/1.12.0/shiro-config-core-1.12.0.jar org/apache/shiro/shiro-config-ogdl/1.12.0/shiro-config-ogdl-1.12.0.jar org/apache/shiro/shiro-event/1.12.0/shiro-event-1.12.0.jar commons-beanutils/commons-beanutils/1.9.4/commons-beanutils-1.9.4.jar commons-collections/commons-collections/3.2.2/commons-collections-3.2.2.jar org/owasp/encoder/encoder/1.2.3/encoder-1.2.3.jar org/slf4j/slf4j-api/1.7.36/slf4j-api-1.7.36.jar javax/servlet/javax.servlet-api/3.1.0/javax.servlet-api-3.1.0.jar javax/servlet/jsp/jsp-api/2.2/jsp-api-2.2.jar org/apache/taglibs/taglibs-standard-spec/1.2.5/taglibs-standard-spec-1.2.5.jar org/apache/taglibs/taglibs-standard-impl/1.2.5/taglibs-standard-impl-1.2.5.jar; do curl -fsSL \"https://repo1.maven.org/maven2/$$p\" -o \"$$1/$$(basename \"$$p\")\" || exit 1; done",
+          "deps",
+          "${OUT}/deps"
+        ]
+      },
+      {
+        "name": "compile",
+        "argv": [
+          "sh",
+          "-c",
+          "find web/src/main/java -name '*.java' | LC_ALL=C sort > \"$$2.sources\" && java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -nowarn -Xlint:-options -encoding UTF-8 -cp \"$$(ls \"$$1\"/*.jar | tr '\\n' :)\" -d \"$$2\" @\"$$2.sources\"",
+          "compile",
+          "${OUT}/deps",
+          "${WORK}/tmp/cc"
+        ]
+      },
+      {
+        "name": "jar",
+        "argv": [
+          "sh",
+          "-c",
+          "java -m jdk.jartool/sun.tools.jar.Main --create --date=\"$$(date -u -d @\"$$SOURCE_DATE_EPOCH\" +%Y-%m-%dT%H:%M:%SZ)\" --file \"$$1\" -C \"$$2\" .",
+          "jar",
+          "${OUT}/shiro-web.jar",
+          "${WORK}/tmp/cc"
+        ]
+      }
+    ],
+    "outputs": {
+      "app": "shiro-web.jar",
+      "deps": "deps"
+    }
+  },
+  "scenario": {
+    "roots": "api",
+    "profile": "generic"
+  },
+  "property": "open-redirect",
+  "threat_model": {
+    "principal": "A Java web application protects its pages with Apache Shiro's servlet integration, configured the documented way with a security manager and Shiro's web filters (for example form-based login), and deployed in a servlet container.",
+    "lower_trust_input": "The HTTP requests Shiro's web filters and utilities handle, including the request URI, query string, headers and parameters, come from unauthenticated web clients and from links crafted by third parties, which are less trusted than the application operator who configured Shiro.",
+    "authority": "Browsers follow the redirects the application issues as if they were the application's own navigation, and users trust links that start on the application's origin.",
+    "expectation": "Handling a lower-trust request must never make the application issue a redirect whose destination origin was chosen by that request instead of by the application's configuration."
+  }
+}

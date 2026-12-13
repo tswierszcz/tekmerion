@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_shiro-web_1.12.0_open-redirect",
+  "target": "github.com/apache/shiro",
+  "revision": "c8a294ab32b29a6e9d4b03bbaa6bae11c42daea1",
+  "property": "open-redirect-1",
+  "unit": "org.apache.shiro.web.util.WebUtils#redirectToSavedRequest(Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljava/lang/String;)V",
+  "verdict": "true_positive",
+  "cve": "CVE-2023-46750",
+  "provenance": "confirmed held-out pilot (pre-fix org.apache.shiro:shiro-web 1.12.0, tag shiro-root-1.12.0; fixed in 1.13.0 by commit d62387dc576a56a694f0353b3245a892f2f28835); offline recon -> hunt(anthropic/claude-sonnet-5.5) -> experiment(O5f redirect-target, request URI '//<marker>.example/account' saved before login) -> validate(google/gemini-3.8-flash) reached confirmed, verifier supported every claim with reproduced recorded and fresh-worker replay. First held-out pilot for open-redirect-1; Shiro is not a catalogue exemplar (the Tomcat CVE-2023-41080 exemplar has the same FORM-auth saved-request shape). The Hunt context held the getRequestUrl() call site but not the SavedRequest body.",
+  "note": "WebUtils.saveRequest stores the raw request URI of an unauthenticated GET in a SavedRequest; after login WebUtils.redirectToSavedRequest takes savedRequest.getRequestUrl() as the success URL with contextRelative=false, so RedirectView does not prefix the context path and sends the value unchanged. A request URI starting with '//' (e.g. //evil.example/account) is therefore issued as a scheme-relative Location to a foreign origin."
+}
