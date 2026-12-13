@@ -76,3 +76,17 @@ func TestMarkdownIntakeSection(t *testing.T) {
 		}
 	}
 }
+
+// TestMarkdownHeldOutExemplars: an export of a run held-out by exemplar
+// ablation says so, and a normal export has no such section.
+func TestMarkdownHeldOutExemplars(t *testing.T) {
+	if strings.Contains(Markdown(baseReport()), "## Held-out exemplars") {
+		t.Fatal("held-out section without a hold-out")
+	}
+	r := baseReport()
+	r.HeldOutExemplars = []string{"CVE-2019-3795"}
+	md := Markdown(r)
+	if !strings.Contains(md, "## Held-out exemplars") || !strings.Contains(md, "CVE-2019-3795") || !strings.Contains(md, "exemplar ablation") {
+		t.Fatalf("held-out exemplars not surfaced:\n%s", md)
+	}
+}

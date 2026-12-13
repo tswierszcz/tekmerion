@@ -226,3 +226,51 @@ func (p Property) outsideReason() string {
 func (p Property) sanitizerCutGap(cutEntries int) string {
 	return fmt.Sprintf("OW-3 sanitizer vertex cut: %d API entry(s) lost all static paths to %s calls when nodes calling catalogued sanitizers were removed from the Ariadne graph; they are ranked below unguarded entries, never dropped or marked safe (a sanitizer call on a path is not proof of effective sanitization)", cutEntries, p.EffectNoun)
 }
+
+// SelectHeldOut returns the catalogue property with this id minus the
+// exemplars whose CVE ids are held out. A held-out pilot on a CVE that is
+// itself an exemplar of the property must not show the model that CVE's chain,
+// so Recon records the ablated ids in its run manifest (never in the model
+// context, where the id itself would name the answer) and every later stage
+// renders the property through this function. Exemplars never enter
+// canonicalUnit, so holding one out never changes a unit identity. An id that
+// is not an exemplar of the property, or a repeated id, is rejected: a typo
+// must not silently leave the answer in the prompt.
+func SelectHeldOut(id string, heldOut []string) (Property, error) {
+	p, err := selectProperty(id)
+	if err != nil || len(heldOut) == 0 {
+		return p, err
+	}
+	drop := map[string]bool{}
+	for _, cve := range heldOut {
+		if drop[cve] {
+			return Property{}, fmt.Errorf("held-out exemplar %q named twice", cve)
+		}
+		if !slices.ContainsFunc(p.Exemplars, func(e Exemplar) bool { return e.CVE == cve }) {
+			return Property{}, fmt.Errorf("held-out exemplar %q is not an exemplar of property %q", cve, p.ID)
+		}
+		drop[cve] = true
+	}
+	kept := []Exemplar{}
+	for _, e := range p.Exemplars {
+		if !drop[e.CVE] {
+			kept = append(kept, e)
+		}
+	}
+	p.Exemplars = kept
+	return p, nil
+}
+
+// normalizeHeldOut validates held-out ids against the property and returns
+// them sorted, so equal requests record equal manifests.
+func normalizeHeldOut(id string, heldOut []string) ([]string, error) {
+	if len(heldOut) == 0 {
+		return nil, nil
+	}
+	if _, err := SelectHeldOut(id, heldOut); err != nil {
+		return nil, err
+	}
+	out := slices.Clone(heldOut)
+	slices.Sort(out)
+	return out, nil
+}

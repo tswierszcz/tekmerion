@@ -161,6 +161,9 @@ func Markdown(r *Report) string {
 	if in := r.Intake; in != nil {
 		writeIntake(&b, in)
 	}
+	if len(r.HeldOutExemplars) > 0 {
+		fmt.Fprintf(&b, "\n## Held-out exemplars\n\nThis run was held-out by exemplar ablation: catalogue exemplar(s) %s of the property were removed from the Hunt prompt, so the model was not shown their chains.\n\n", cell(strings.Join(r.HeldOutExemplars, ", ")))
+	}
 	if len(r.Leads) > 0 {
 		b.WriteString("\n## Negative-space leads\n\nRecon answers to catalogue questions about controls that should exist on the path but may be absent (A06). Leads are not findings and are not counted as coverage: **dormant** — the cited place appears to lack the control; **dark** — the supplied context cannot show it.\n\n| Status | Entry | Question | Observation | Citations |\n|---|---|---|---|---|\n")
 		for _, l := range r.Leads {

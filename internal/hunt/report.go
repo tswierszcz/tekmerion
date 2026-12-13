@@ -19,12 +19,19 @@ func Report(ctx context.Context, s *state.Store, snap *state.Snapshot) (string, 
 	if err := decode(ctx, s, snap.Run.ManifestSHA, &m); err != nil {
 		return "", err
 	}
+	property, err := m.property()
+	if err != nil {
+		return "", err
+	}
 	var parent state.Snapshot
 	if err := decode(ctx, s, m.ParentSHA, &parent); err != nil {
 		return "", err
 	}
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "## Hunt scope\n\nParent Recon: `%s` ([saved ledger](artifacts/%s)). Its spend is separate from this explicitly derived run.\n\nPrepared input: `%s`. Tasks selected: %d; planned units outside this wave: %d.\n\n", escape(m.ParentRunID), m.ParentSHA[7:], m.PreparedSHA, len(m.Jobs), len(m.DeferredUnits))
+	if len(m.HeldOutExemplars) > 0 {
+		fmt.Fprintf(&b, "Held-out by exemplar ablation: catalogue exemplar(s) %s of property %s were removed from this run's Hunt prompt.\n\n", escape(strings.Join(m.HeldOutExemplars, ", ")), escape(m.Property))
+	}
 	if parent.Budget != nil {
 		fmt.Fprintf(&b, "Parent spend: %s USD settled; %s USD outstanding.\n\n", parent.Budget.Settled, parent.Budget.Outstanding)
 	}
@@ -99,7 +106,7 @@ func Report(ctx context.Context, s *state.Store, snap *state.Snapshot) (string, 
 			if err != nil {
 				return "", err
 			}
-			o, err := ParseOutput(raw, c)
+			o, err := parseOutput(raw, c, property)
 			if err != nil {
 				return "", err
 			}

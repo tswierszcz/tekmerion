@@ -841,4 +841,13 @@ lexers; it was deferred until the SQL parser was proven on a pilot (done
   class once per root (a `declared` twin), leaving half the methods
   unmapped and every unit blocked; `sourceindex.Build` now reads each
   artifact once and binds a class to the first root holding its file.
-  Corpus: one TP and the corrected FP.
+  Corpus: one TP and the corrected FP. The ablation was manual (a
+  separate binary built from an edited `catalogue.json`); it is now a
+  supported, recorded option: `tekmerion recon -hold-out-exemplar
+  CVE-2019-3795` (repeatable) drops that exemplar of the selected property
+  from every Hunt prompt of the derived runs, rejects an id that is not an
+  exemplar of the property, records the ids in the Recon and Hunt run
+  manifests (`held_out_exemplars`; never in a model context, where the id
+  would name the answer) and surfaces them in the Recon/Hunt reports and
+  the export (`held_out_exemplars` + a gap). Exemplars never enter
+  `canonicalUnit`, so unit identities equal a normal run's.
