@@ -81,7 +81,8 @@ var knownOracles = []string{
 	"forgery-acceptance",    // O6
 	"credential-acceptance", // O6 (A07 credential-check)
 	"bounded-measurement",   // O7
-	"static-only",           // O8
+	"crypto-output",         // O8 (observable crypto misuse)
+	"static-only",           // O8 (no observable effect)
 }
 
 type catalogueDoc struct {

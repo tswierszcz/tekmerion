@@ -113,6 +113,7 @@ func TestNegativeSpacePresentAndValidated(t *testing.T) {
 		"expression-injection", "outbound-request", "resource-exhaustion",
 		"markup-injection", "log-and-header-injection", "query-injection",
 		"ldap-filter-injection", "xpath-injection", "open-redirect",
+		"crypto-misuse",
 	} {
 		p, err := selectProperty(id)
 		if err != nil {
@@ -143,6 +144,7 @@ func TestWave1PropertiesCatalogued(t *testing.T) {
 		"ldap-filter-injection":    {"ldap-filter-injection-1", "A05", "filter-structure"},
 		"xpath-injection":          {"xpath-injection-1", "A05", "xpath-structure"},
 		"open-redirect":            {"open-redirect-1", "A01", "redirect-target"},
+		"crypto-misuse":            {"crypto-misuse-1", "A04", "crypto-output"},
 	}
 	// noPublicExemplar names properties whose catalogue status records why no
 	// public CVE can serve as an exemplar; every other property needs one.

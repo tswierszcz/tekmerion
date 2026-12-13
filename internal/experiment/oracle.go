@@ -112,7 +112,7 @@ type Oracle interface {
 // (evaluation-sentinel), O5 structural parse (markup-structure,
 // line-structure, query-structure, filter-structure, xpath-structure, redirect-target), O6 (forgery-acceptance, TLS server
 // certificates and signed tokens; credential-acceptance, forged credentials)
-// and O7 (bounded-measurement).
+// O7 (bounded-measurement) and O8 (crypto-output, observable crypto misuse).
 func selectOracle(name string) (Oracle, error) {
 	switch name {
 	case "filesystem-escape":
@@ -129,6 +129,8 @@ func selectOracle(name string) (Oracle, error) {
 		return credentialAcceptanceOracle{}, nil
 	case "bounded-measurement":
 		return boundedMeasurementOracle{}, nil
+	case "crypto-output":
+		return cryptoOutputOracle{}, nil
 	case markupStructureOracle.name:
 		return markupStructureOracle, nil
 	case lineStructureOracle.name:
