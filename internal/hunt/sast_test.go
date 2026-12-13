@@ -87,3 +87,27 @@ func TestSelectSAST(t *testing.T) {
 		t.Fatal("prior run of another property accepted")
 	}
 }
+
+func TestSelectSASTExternalCWE(t *testing.T) {
+	// An external analyser's own rule ids reach the property through CWE; its
+	// unusable results are kept in the provenance, not dropped and not fatal.
+	raw, err := os.ReadFile("../../testdata/sast/sample-external-cwe.sarif")
+	if err != nil {
+		t.Fatal(err)
+	}
+	property, err := recon.SelectProperty("command-execution")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spans := []sast.UnitSpan{{UnitID: "unit-exec", Spans: []sast.Span{{Path: "src/main/java/a/Exec.java", Start: 1, End: 30}}}}
+	units, prov, err := selectSAST(raw, "sha256:test", property, spans, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(units, []string{"unit-exec"}) || prov.PropertyHits != 1 || prov.CWEMapped != 1 {
+		t.Fatalf("CWE-mapped sink did not select its unit: %v %+v", units, prov)
+	}
+	if prov.Findings != 5 || len(prov.Skipped) != 2 || !slices.Equal(prov.UnmappedRules, []string{"EA-003"}) {
+		t.Fatalf("provenance: %+v", prov)
+	}
+}

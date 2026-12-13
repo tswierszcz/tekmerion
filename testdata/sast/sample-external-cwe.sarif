@@ -1,0 +1,27 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {"driver": {"name": "ExternalAnalyser", "rules": [
+        {"id": "EA-001", "properties": {"tags": ["security", "external/cwe/cwe-078"]}},
+        {"id": "EA-002", "relationships": [{"target": {"id": "22", "toolComponent": {"name": "CWE"}}}]},
+        {"id": "EA-003", "properties": {"tags": ["style"]}}
+      ]}},
+      "results": [
+        {"ruleId": "EA-001", "ruleIndex": 0, "message": {"text": "command built from input"},
+         "locations": [{"physicalLocation": {"artifactLocation": {"uri": "file:///work/repo/src/main/java/a/Exec.java"}, "region": {"startLine": 12}}}]},
+        {"ruleId": "EA-002", "message": {"text": "path from input"},
+         "locations": [{"physicalLocation": {"artifactLocation": {"uri": "src/main/java/a/My%20Files.java"}, "region": {"startLine": 7}}}]},
+        {"ruleId": "EA-003", "message": {"text": "naming"},
+         "locations": [{"physicalLocation": {"artifactLocation": {"uri": "src/main/java/a/B.java"}, "region": {"startLine": 3}}}]},
+        {"message": {"text": "SQL built by concatenation"}, "taxa": [{"id": "89", "toolComponent": {"name": "CWE"}}],
+         "locations": [{"physicalLocation": {"artifactLocation": {"uri": "src/main/java/a/Dao.java"}, "region": {"startLine": 40}}}]},
+        {"ruleId": "EA-004", "properties": {"cwe": ["CWE-611", 776]}, "message": {"text": "parser without hardening"},
+         "locations": [{"physicalLocation": {"artifactLocation": {"uri": "src/main/java/a/Xml.java"}, "region": {"startLine": 5}}}]},
+        {"ruleId": "EA-001", "message": {"text": "no location"}},
+        {"message": {"text": "nothing usable"},
+         "locations": [{"physicalLocation": {"artifactLocation": {"uri": "src/main/java/a/C.java"}, "region": {"startLine": 1}}}]}
+      ]
+    }
+  ]
+}

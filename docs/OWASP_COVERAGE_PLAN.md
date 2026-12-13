@@ -188,6 +188,17 @@ extra Hunt witness. Vendor only mapped rules under `third_party/raptor-rules/`
 with the MIT notice and source commit.
 Acceptance: CodeQL Java on the command-execution pilot selects the known unit;
 Hunt → experiment → validate reproduces the earlier `confirmed`.
+Third-party producers (2026-12-13): a rule id not in any `sast_rules` maps
+by CWE — rule property tags (`external/cwe/cwe-078`, `CWE-78: …`), rule
+relationships and result `taxa` into a CWE taxonomy, or a `cwe` property —
+to every property whose `cwe` lists it (CWE-22 → both confinement
+properties; a catalogue rule id still wins). `hunt -sast` reads the file
+leniently: a result with no location or no rule/CWE id is recorded in the
+provenance (`skipped_results`) instead of failing the file; `file:` uris and
+percent-escapes are normalized. `tekmerion sast-map -sarif FILE` reports,
+offline, the properties a file maps to (one `hunt -sast` wave each), the
+unmapped rules and the skipped results — the intake step for an external
+analyser's findings (benchmark arm M).
 
 ### OW-3 — sanitizer cut on the Ariadne graph
 Catalogue `sanitizers` per property (exact selectors, e.g. normalize+containment

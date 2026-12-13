@@ -60,6 +60,8 @@ func main() {
 		err = cmdSemgrep(ctx, os.Args[2:])
 	case "sweep":
 		err = cmdSweep(os.Args[2:])
+	case "sast-map":
+		err = cmdSASTMap(os.Args[2:])
 	default:
 		usage()
 	}
@@ -84,6 +86,7 @@ func usage() {
   tekmerion locate  -work DIR CLASS NAME DESCRIPTOR
   tekmerion semgrep -rules PATH -target DIR [-bin PATH] [-out SARIF]
   tekmerion sweep   -id RULE_ID -property PROP -pattern REGEX -prefix FILE ... [-fix FILE ...] [-control FILE ...] -target DIR [-out SARIF]
+  tekmerion sast-map -sarif FILE [-format text|json]
   tekmerion corpus-metrics [-dir testdata/corpus] [-flagged FILE] [-format text|json]
   tekmerion corpus-harvest -advisories DIR [-property PROP] [-limit N] [-format text|json]
   tekmerion scorecard -file PATH [-observe-model M -observe-class C -observe-correct true|false] [-format text|json]

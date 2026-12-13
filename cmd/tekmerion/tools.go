@@ -348,3 +348,83 @@ func cmdIntake(args []string) error {
 	}
 	return nil
 }
+
+// sastMapReport is `tekmerion sast-map`'s JSON output: how a SARIF file's
+// results split over catalogue properties before any Hunt runs.
+type sastMapReport struct {
+	Findings      int                `json:"findings"`
+	Properties    []sastMapProperty  `json:"properties"`
+	UnmappedRules []sastMapRuleCount `json:"unmapped_rules"`
+	Skipped       []sast.Skipped     `json:"skipped_results"`
+}
+
+type sastMapProperty struct {
+	Property  string `json:"property"`
+	Findings  int    `json:"findings"`
+	CWEMapped int    `json:"cwe_mapped"`
+}
+
+type sastMapRuleCount struct {
+	RuleID   string `json:"rule_id"`
+	Findings int    `json:"findings"`
+}
+
+// cmdSASTMap reads a SARIF file offline (no model, no Recon state) and reports
+// which catalogue properties its results map to, by rule id or CWE, which rule
+// ids map to none and which results were unusable. Each listed property is one
+// `tekmerion hunt -sast` wave; unmapped and skipped results are the hand-triage
+// list. It is the intake step for an external analyser's findings.
+func cmdSASTMap(args []string) error {
+	fs := flag.NewFlagSet("sast-map", flag.ContinueOnError)
+	in := fs.String("sarif", "", "SARIF 2.1.0 file")
+	format := fs.String("format", "text", "text or json")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *in == "" || fs.NArg() != 0 || (*format != "text" && *format != "json") {
+		return fmt.Errorf("sast-map requires -sarif FILE and -format text|json")
+	}
+	raw, err := os.ReadFile(*in)
+	if err != nil {
+		return err
+	}
+	findings, skipped, err := sast.Lenient(raw)
+	if err != nil {
+		return err
+	}
+	m, err := sast.MapRules(findings)
+	if err != nil {
+		return err
+	}
+	rep := sastMapReport{Findings: len(findings), Properties: []sastMapProperty{}, UnmappedRules: []sastMapRuleCount{}, Skipped: skipped}
+	for prop, hits := range m.ByProperty {
+		rep.Properties = append(rep.Properties, sastMapProperty{Property: prop, Findings: len(hits), CWEMapped: m.ByCWE[prop]})
+	}
+	sort.Slice(rep.Properties, func(i, j int) bool { return rep.Properties[i].Property < rep.Properties[j].Property })
+	counts := map[string]int{}
+	for _, f := range findings {
+		counts[f.RuleID]++
+	}
+	for _, r := range m.UnmappedRules {
+		rep.UnmappedRules = append(rep.UnmappedRules, sastMapRuleCount{RuleID: r, Findings: counts[r]})
+	}
+	if *format == "json" {
+		out, err := json.MarshalIndent(rep, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(out))
+		return nil
+	}
+	fmt.Printf("findings %d, skipped %d\n", rep.Findings, len(rep.Skipped))
+	for _, p := range rep.Properties {
+		fmt.Printf("property %-26s findings=%d by_cwe=%d\n", p.Property, p.Findings, p.CWEMapped)
+	}
+	for _, r := range rep.UnmappedRules {
+		fmt.Printf("unmapped %s findings=%d\n", r.RuleID, r.Findings)
+	}
+	for _, s := range rep.Skipped {
+		fmt.Printf("skipped  run=%d result=%d rule=%q: %s\n", s.Run, s.Index, s.RuleID, s.Reason)
+	}
+	return nil
+}
