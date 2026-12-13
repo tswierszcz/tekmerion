@@ -31,6 +31,9 @@ func Architecture(ctx context.Context, s *state.Store, snap *state.Snapshot) (st
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "## Recon scope\n\nRepository: %s\n\nRevision: `%s`\n\nPrepared input: `%s`\n\nSource: `%s`\n\nAnalysis: `%s`\n\nSelected API methods: %d; known deferred methods: %d.\n\n", escape(c.Repository), c.Revision, c.PreparedSHA, c.SourceSHA, c.AnalysisID, len(c.Entries), c.DeferredCount)
 	fmt.Fprintf(&b, "The %s boundary is a catalogue candidate. Recon does not establish attacker authority, a checked invariant or a vulnerability.\n\n", escape(c.Property))
+	if len(m.HeldOutExemplars) > 0 {
+		fmt.Fprintf(&b, "Held-out by exemplar ablation: catalogue exemplar(s) %s of this property are withheld from Hunt prompts for this run.\n\n", escape(strings.Join(m.HeldOutExemplars, ", ")))
+	}
 	var output *Output
 	for _, a := range snap.Attempts {
 		if a.TaskID == "recon" && a.Outcome == "completed" {

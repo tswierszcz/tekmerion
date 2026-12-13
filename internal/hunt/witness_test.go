@@ -75,7 +75,7 @@ func TestWitnessMethodsJoinContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	c, err := buildContext(context.Background(), s, v, recon.Context{}, recon.Output{Gaps: []string{}}, state.CoverageSeed{ID: "unit"}, recon.UnitPayload{Entry: e})
+	c, err := buildContext(context.Background(), s, v, recon.Context{}, defaultProperty(t), recon.Output{Gaps: []string{}}, state.CoverageSeed{ID: "unit"}, recon.UnitPayload{Entry: e})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestWitnessMethodsJoinContext(t *testing.T) {
 	}
 	// Without witness paths the context stays within the entry class.
 	e.Witness = nil
-	c, err = buildContext(context.Background(), s, v, recon.Context{}, recon.Output{Gaps: []string{}}, state.CoverageSeed{ID: "unit"}, recon.UnitPayload{Entry: e})
+	c, err = buildContext(context.Background(), s, v, recon.Context{}, defaultProperty(t), recon.Output{Gaps: []string{}}, state.CoverageSeed{ID: "unit"}, recon.UnitPayload{Entry: e})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestWitnessMethodsJoinContext(t *testing.T) {
 		{Question: "q2", EntryID: "other", Status: "dormant", Observation: "elsewhere", Citations: []recon.Citation{{Path: "x", SHA: "y", Start: 1, End: 1}}},
 		{Question: "q3", EntryID: "e", Status: "dormant", Observation: "no check", Citations: []recon.Citation{{Path: outerPath, SHA: outerSHA, Start: 3, End: 3}}},
 	}}
-	c, err = buildContext(context.Background(), s, v, recon.Context{}, arch, state.CoverageSeed{ID: "unit"}, recon.UnitPayload{Entry: e})
+	c, err = buildContext(context.Background(), s, v, recon.Context{}, defaultProperty(t), arch, state.CoverageSeed{ID: "unit"}, recon.UnitPayload{Entry: e})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,4 +121,13 @@ func TestWitnessMethodsJoinContext(t *testing.T) {
 	if len(arch.Leads) != 3 {
 		t.Fatal("buildContext mutated the shared Recon output")
 	}
+}
+
+func defaultProperty(t *testing.T) recon.Property {
+	t.Helper()
+	p, err := recon.SelectProperty("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }

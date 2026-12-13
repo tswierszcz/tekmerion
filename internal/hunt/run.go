@@ -45,7 +45,21 @@ type Manifest struct {
 	SelectedUnits []string          `json:"selected_unit_ids,omitempty"`
 	SAST          *SASTProvenance   `json:"sast,omitempty"`
 	Intake        *IntakeProvenance `json:"intake,omitempty"`
+	// HeldOutExemplars copies the parent Recon's ablated exemplar CVE ids
+	// (recon.Manifest.HeldOutExemplars): this run's prompt omits them, and
+	// export reports the run as held-out by ablation.
+	HeldOutExemplars []string `json:"held_out_exemplars,omitempty"`
 }
+
+// property is the catalogue property as this run rendered it: held-out
+// exemplars removed.
+func (m Manifest) property() (recon.Property, error) {
+	return recon.SelectHeldOut(m.Property, m.HeldOutExemplars)
+}
+
+// SelectProperty exposes Manifest.property to other packages (export).
+func (m Manifest) SelectProperty() (recon.Property, error) { return m.property() }
+
 type Config recon.Config
 
 // Replay maps unit IDs to recorded outputs. The same strict validation applies
@@ -163,7 +177,7 @@ func Start(ctx context.Context, o Options) error {
 	if err := decode(ctx, parent, rm.ContextSHA, &rc); err != nil {
 		return err
 	}
-	property, err := recon.SelectProperty(rc.Property)
+	property, err := recon.SelectHeldOut(rc.Property, rm.HeldOutExemplars)
 	if err != nil {
 		return err
 	}
@@ -289,7 +303,7 @@ func Start(ctx context.Context, o Options) error {
 	// but empty selection defers every unit instead of taking the first wave.
 	restrict := len(o.Units) > 0 || o.SAST != nil || o.Intake != nil
 
-	m := Manifest{Schema: RunSchema, Mode: "hunt-offline", ParentSHA: parentSHA, ParentRunID: snap.Run.ID, PreparedSHA: rm.PreparedSHA, PromptSHA: hash([]byte(promptFor(property))), Property: property.ID, Work: o.Work, Binary: o.Binary, SeedsSHA: seedsSHA, Jobs: []Job{}, DeferredUnits: []string{}, SAST: sastProv, Intake: intakeProv}
+	m := Manifest{Schema: RunSchema, Mode: "hunt-offline", ParentSHA: parentSHA, ParentRunID: snap.Run.ID, PreparedSHA: rm.PreparedSHA, PromptSHA: hash([]byte(promptFor(property))), Property: property.ID, Work: o.Work, Binary: o.Binary, SeedsSHA: seedsSHA, Jobs: []Job{}, DeferredUnits: []string{}, SAST: sastProv, Intake: intakeProv, HeldOutExemplars: rm.HeldOutExemplars}
 	if o.Replay != nil {
 		m.Mode = "hunt-replay"
 	}
@@ -332,7 +346,7 @@ func Start(ctx context.Context, o Options) error {
 		if err := decode(ctx, s, u.PayloadSHA, &unit); err != nil {
 			return err
 		}
-		c, err := buildContext(ctx, s, v, rc, architecture, u.CoverageSeed, unit)
+		c, err := buildContext(ctx, s, v, rc, property, architecture, u.CoverageSeed, unit)
 		if err != nil {
 			return err
 		}
@@ -625,11 +639,7 @@ const (
 // budget so its deeper sink methods fit, bounded by maxMethodBudget and the
 // context byte guard. Every method is read from the build-verified source
 // index; nothing is queried.
-func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc recon.Context, architecture recon.Output, u state.CoverageSeed, p recon.UnitPayload) (Context, error) {
-	property, err := recon.SelectProperty(rc.Property)
-	if err != nil {
-		return Context{}, err
-	}
+func buildContext(ctx context.Context, s *state.Store, v *prepare.Verified, rc recon.Context, property recon.Property, architecture recon.Output, u state.CoverageSeed, p recon.UnitPayload) (Context, error) {
 	c := Context{Schema: ContextSchema, Property: rc.Property, ParentContextSHA: p.ContextSHA, Unit: u, Entry: p.Entry, Repository: rc.Repository, AnalysisID: rc.AnalysisID, PreparedSHA: rc.PreparedSHA, PromptSHA: hash([]byte(promptFor(property))), Methods: []Method{}, Excerpts: []recon.Excerpt{}, Declarations: rc.Declarations, Recon: architecture, Gaps: append([]string{}, architecture.Gaps...)}
 	// Negative-space leads (OW-11): keep only this entry's, as their own field.
 	c.Recon.Leads = nil
@@ -848,7 +858,7 @@ func load(ctx context.Context, s *state.Store) (*state.Snapshot, Manifest, error
 	var m Manifest
 	err = decode(ctx, s, snap.Run.ManifestSHA, &m)
 	if err == nil {
-		if property, perr := recon.SelectProperty(m.Property); perr != nil {
+		if property, perr := m.property(); perr != nil {
 			err = perr
 		} else if m.Schema != RunSchema || m.PromptSHA != hash([]byte(promptFor(property))) {
 			err = fmt.Errorf("Hunt protocol changed or wrong run")
@@ -901,6 +911,10 @@ func Resume(ctx context.Context, dir string, provider llm.Provider, q ariadne.Qu
 	}
 	if snap.Run.Status == "completed" {
 		return nil
+	}
+	property, err := m.property()
+	if err != nil {
+		return err
 	}
 	if q == nil && m.Binary != "" {
 		q = &ariadne.CLI{Binary: m.Binary, Bundle: filepath.Join(m.Work, "bundle"), Evidence: ariadne.Recorder{Root: filepath.Join(dir, "ariadne-invocations")}}
@@ -961,7 +975,7 @@ func Resume(ctx context.Context, dir string, provider llm.Provider, q ariadne.Qu
 			if provider == nil {
 				return fmt.Errorf("unfinished paid Hunt needs a model provider")
 			}
-			r, e := gateway.Execute(ctx, s, ht.ID, provider, func(content string) error { _, err := ParseOutput([]byte(content), c); return err })
+			r, e := gateway.Execute(ctx, s, ht.ID, provider, func(content string) error { _, err := parseOutput([]byte(content), c, property); return err })
 			err = e
 			if err == nil {
 				raw = []byte(r.Content)
@@ -975,7 +989,7 @@ func Resume(ctx context.Context, dir string, provider llm.Provider, q ariadne.Qu
 			if err != nil {
 				return err
 			}
-			_, err = ParseOutput(raw, c)
+			_, err = parseOutput(raw, c, property)
 			if err != nil {
 				if e := s.Finish(ctx, *claim, "failed", ht.InputSHA, err.Error()); e != nil {
 					return e
@@ -999,7 +1013,7 @@ func Resume(ctx context.Context, dir string, provider llm.Provider, q ariadne.Qu
 			}
 			continue
 		}
-		output, err := ParseOutput(raw, c)
+		output, err := parseOutput(raw, c, property)
 		if err != nil {
 			return err
 		}

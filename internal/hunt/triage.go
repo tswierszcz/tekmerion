@@ -8,7 +8,6 @@ import (
 
 	"github.com/tswierszcz/tekmerion/internal/ariadne"
 	"github.com/tswierszcz/tekmerion/internal/prepare"
-	"github.com/tswierszcz/tekmerion/internal/recon"
 	"github.com/tswierszcz/tekmerion/internal/state"
 )
 
@@ -45,7 +44,7 @@ type Projection struct {
 }
 
 func triage(ctx context.Context, s *state.Store, claim state.Claim, m Manifest, job Job, c Context, o Output, q ariadne.Querier) error {
-	property, err := recon.SelectProperty(c.Property)
+	property, err := m.property()
 	if err != nil {
 		return err
 	}

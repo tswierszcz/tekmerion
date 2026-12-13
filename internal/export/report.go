@@ -174,10 +174,14 @@ type Report struct {
 	// Intake is the Hunt run's CVE intake provenance (hunt -intake): the
 	// stage, and how the patch, the caller tier or variant leads selected units.
 	Intake *hunt.IntakeProvenance `json:"intake,omitempty"`
-	Dark   *Dark                  `json:"dark,omitempty"`
-	Leads  []Lead                 `json:"negative_space_leads,omitempty"`
-	Gaps   []string               `json:"gaps"`
-	Limits []string               `json:"limits"`
+	// HeldOutExemplars are the catalogue exemplar CVE ids of the property that
+	// this run ablated from its Hunt prompt (recon -hold-out-exemplar), so a
+	// reader can tell a pilot on an exemplar CVE was held-out by ablation.
+	HeldOutExemplars []string `json:"held_out_exemplars,omitempty"`
+	Dark             *Dark    `json:"dark,omitempty"`
+	Leads            []Lead   `json:"negative_space_leads,omitempty"`
+	Gaps             []string `json:"gaps"`
+	Limits           []string `json:"limits"`
 }
 
 // SASTReport records how a SARIF file drove this run's unit selection and which

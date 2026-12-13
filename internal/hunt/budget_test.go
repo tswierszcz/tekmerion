@@ -54,7 +54,7 @@ func buildClassContext(t *testing.T, class string, methods [][2]string) Context 
 	}
 	t.Cleanup(func() { s.Close() })
 	e := recon.Entry{ID: "e", Method: entry, InstanceID: "app", ArtifactSHA: "sha-app"}
-	c, err := buildContext(context.Background(), s, v, recon.Context{}, recon.Output{Gaps: []string{}}, state.CoverageSeed{ID: "unit"}, recon.UnitPayload{Entry: e})
+	c, err := buildContext(context.Background(), s, v, recon.Context{}, defaultProperty(t), recon.Output{Gaps: []string{}}, state.CoverageSeed{ID: "unit"}, recon.UnitPayload{Entry: e})
 	if err != nil {
 		t.Fatal(err)
 	}

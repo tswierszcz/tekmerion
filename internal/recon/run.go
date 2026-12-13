@@ -27,6 +27,12 @@ type Manifest struct {
 	PromptSHA    string `json:"prompt_sha256"`
 	CatalogueSHA string `json:"catalogue_sha256"`
 	Limits       Limits `json:"limits"`
+	// HeldOutExemplars are the catalogue exemplar CVE ids of the selected
+	// property that this run ablates (-hold-out-exemplar): Hunt renders the
+	// property without them, so a pilot on an exemplar CVE stays held-out. It
+	// lives here, not in Context, because Context is sent to the model and the
+	// id would name the answer.
+	HeldOutExemplars []string `json:"held_out_exemplars,omitempty"`
 }
 type Config struct {
 	Schema             string `json:"schema_version"`
@@ -53,6 +59,9 @@ type Options struct {
 	Prices        []byte
 	Budget        *state.BudgetConfig
 	Querier       ariadne.Querier
+	// HoldOutExemplars names catalogue exemplar CVE ids of the selected
+	// property to ablate for a held-out pilot; see Manifest.HeldOutExemplars.
+	HoldOutExemplars []string
 }
 
 // Start snapshots verified preparation, bounded discovery and model input. It
@@ -97,6 +106,10 @@ func Start(ctx context.Context, options Options) error {
 		return fmt.Errorf("Recon needs an Ariadne discovery adapter")
 	}
 	v, err := prepare.Verify(options.Work)
+	if err != nil {
+		return err
+	}
+	heldOut, err := normalizeHeldOut(v.Project.Property, options.HoldOutExemplars)
 	if err != nil {
 		return err
 	}
@@ -182,7 +195,7 @@ func Start(ctx context.Context, options Options) error {
 			return err
 		}
 	}
-	m := Manifest{Schema: RunSchema, Mode: mode, ContextSHA: contextSHA, InventorySHA: inventorySHA, PreparedSHA: hash(v.RawManifest), PromptSHA: hash([]byte(prompt)), CatalogueSHA: hash(catalogue), Limits: options.Limits}
+	m := Manifest{Schema: RunSchema, Mode: mode, ContextSHA: contextSHA, InventorySHA: inventorySHA, PreparedSHA: hash(v.RawManifest), PromptSHA: hash([]byte(prompt)), CatalogueSHA: hash(catalogue), Limits: options.Limits, HeldOutExemplars: heldOut}
 	raw, err := json.Marshal(m)
 	if err != nil {
 		return err

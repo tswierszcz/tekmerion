@@ -789,6 +789,10 @@ func (b *builder) summarize(r *Report) {
 		r.Intake = in
 		r.Gaps = append(r.Gaps, fmt.Sprintf("units were selected by CVE intake %s (%s stage); see the intake section for how, and its own gaps", in.CVE, in.Stage))
 	}
+	if held := b.hm.HeldOutExemplars; len(held) > 0 {
+		r.HeldOutExemplars = append([]string{}, held...)
+		r.Gaps = append(r.Gaps, fmt.Sprintf("held-out by exemplar ablation: catalogue exemplar(s) %s of property %s were removed from the Hunt prompt for this run", strings.Join(held, ", "), b.hm.Property))
+	}
 	if property, err := recon.SelectProperty(b.hm.Property); err == nil {
 		if d := darkCoverage(property); d != nil {
 			r.Dark = d

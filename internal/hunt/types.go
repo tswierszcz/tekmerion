@@ -164,6 +164,13 @@ func (o Output) Validate(c Context) error {
 	if err != nil {
 		return err
 	}
+	return o.validate(c, property)
+}
+
+// validate checks the output against a context whose prompt was rendered from
+// this property, which may carry held-out exemplars removed
+// (recon.SelectHeldOut); the run manifest says which.
+func (o Output) validate(c Context, property recon.Property) error {
 	if c.Schema != ContextSchema || c.Identity != identity(c) || c.PromptSHA != hash([]byte(promptFor(property))) || o.Schema != ResultSchema || o.InputIdentity != c.Identity {
 		return fmt.Errorf("Hunt context/protocol identity mismatch")
 	}
@@ -304,6 +311,16 @@ func (o Output) Validate(c Context) error {
 	return nil
 }
 func ParseOutput(raw []byte, c Context) (Output, error) {
+	property, err := recon.SelectProperty(c.Property)
+	if err != nil {
+		return Output{}, err
+	}
+	return parseOutput(raw, c, property)
+}
+
+// parseOutput is ParseOutput for the run's own property rendering
+// (Manifest.property), so a held-out run validates against its ablated prompt.
+func parseOutput(raw []byte, c Context, property recon.Property) (Output, error) {
 	var o Output
 	resolved, err := resolveCitations(raw, c)
 	if err != nil {
@@ -312,7 +329,7 @@ func ParseOutput(raw []byte, c Context) (Output, error) {
 	if err := jsonx.Decode(resolved, &o, false); err != nil {
 		return o, err
 	}
-	return o, o.Validate(c)
+	return o, o.validate(c, property)
 }
 
 // Hunt cites a saved excerpt by its id and a line range instead of copying
