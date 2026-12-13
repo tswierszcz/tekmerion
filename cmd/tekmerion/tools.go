@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tswierszcz/tekmerion/internal/bench"
 	"github.com/tswierszcz/tekmerion/internal/checker"
 	"github.com/tswierszcz/tekmerion/internal/corpus"
 	"github.com/tswierszcz/tekmerion/internal/intake"
@@ -19,6 +20,7 @@ import (
 	"github.com/tswierszcz/tekmerion/internal/llm/scorecard"
 	"github.com/tswierszcz/tekmerion/internal/sast"
 	"github.com/tswierszcz/tekmerion/internal/semgrep"
+	"github.com/tswierszcz/tekmerion/internal/sourceindex"
 )
 
 func cmdScorecard(args []string) error {
@@ -425,6 +427,94 @@ func cmdSASTMap(args []string) error {
 	}
 	for _, s := range rep.Skipped {
 		fmt.Printf("skipped  run=%d result=%d rule=%q: %s\n", s.Run, s.Index, s.RuleID, s.Reason)
+	}
+	return nil
+}
+
+// cmdBenchScore scores tool results for one CVE against the organiser's fix
+// patch: Tekmerion's export (-export DIR) and/or an external tool's SARIF
+// (-sarif FILE, named by -tool). Method boundaries come from the prepared
+// source index (-work). Offline; no model.
+func cmdBenchScore(args []string) error {
+	fs := flag.NewFlagSet("bench-score", flag.ContinueOnError)
+	cve := fs.String("cve", "", "CVE id being scored")
+	patchFile := fs.String("patch", "", "fix patch (unified diff, pre-fix → fix) kept by the organiser")
+	work := fs.String("work", "", "prepared work directory (its source-index.json gives method boundaries)")
+	exportDir := fs.String("export", "", "Tekmerion export directory (report.json)")
+	sarifFile := fs.String("sarif", "", "external tool SARIF 2.1.0")
+	tool := fs.String("tool", "external", "name of the -sarif tool")
+	format := fs.String("format", "text", "text or json")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *cve == "" || *patchFile == "" || (*exportDir == "" && *sarifFile == "") || fs.NArg() != 0 || (*format != "text" && *format != "json") {
+		return fmt.Errorf("bench-score requires -cve, -patch, at least one of -export and -sarif, and -format text|json")
+	}
+	patch, err := os.ReadFile(*patchFile)
+	if err != nil {
+		return err
+	}
+	var ix *sourceindex.Index
+	if *work != "" {
+		if ix, err = sourceindex.Load(filepath.Join(*work, "source-index.json")); err != nil {
+			return err
+		}
+	}
+	var results []bench.Result
+	var skipped []sast.Skipped
+	if *exportDir != "" {
+		raw, err := os.ReadFile(filepath.Join(*exportDir, "report.json"))
+		if err != nil {
+			return err
+		}
+		rs, err := bench.ExportResults(raw)
+		if err != nil {
+			return err
+		}
+		results = append(results, rs...)
+	}
+	if *sarifFile != "" {
+		raw, err := os.ReadFile(*sarifFile)
+		if err != nil {
+			return err
+		}
+		rs, sk, err := bench.SARIFResults(*tool, raw)
+		if err != nil {
+			return err
+		}
+		results, skipped = append(results, rs...), sk
+	}
+	score, err := bench.ScoreCVE(*cve, patch, ix, results)
+	if err != nil {
+		return err
+	}
+	for _, s := range skipped {
+		score.Gaps = append(score.Gaps, fmt.Sprintf("%s result %d of run %d (%q) unusable: %s", *tool, s.Index, s.Run, s.RuleID, s.Reason))
+	}
+	if *format == "json" {
+		out, err := json.MarshalIndent(score, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(out))
+		return nil
+	}
+	fmt.Printf("%s: %d fix method(s)\n", score.CVE, len(score.FixMethods))
+	for _, m := range score.FixMethods {
+		fmt.Printf("  fix-method %s#%s %s:%d-%d\n", m.Class, m.Name, m.Path, m.Start, m.End)
+	}
+	for _, t := range score.Tools {
+		fmt.Printf("tool %-12s results=%d located=%d proven=%d extra=%d\n", t.Tool, t.Results, t.Located, t.Proven, t.Extra)
+	}
+	for _, r := range score.Results {
+		verdict := "extra"
+		if r.Located {
+			verdict = "located(" + r.Basis + ")"
+		}
+		fmt.Printf("  %-12s %-16.16s %-22s %s:%d-%d %s %s\n", r.Tool, r.ID, verdict, r.Path, r.Start, r.End, r.Label, r.Method)
+	}
+	for _, g := range score.Gaps {
+		fmt.Printf("gap %s\n", g)
 	}
 	return nil
 }

@@ -40,7 +40,7 @@ Tekmerion reads the advisory through the intake spec: `cve.id` plus
 
 | Arm | What runs | Output |
 |---|---|---|
-| **T** | Tekmerion per (library, CVE): `prepare` → `intake` (goal `confirm_cve`, or `confirm_and_find_variants` for §5 extras) → `recon` → `hunt -intake` → `experiment` → `validate`. Hunt `anthropic/claude-sonnet-5.5` (GLM `z-ai` + `use_json_schema` fallback on refusal), validate `google/gemini-3.8-flash`. | candidates with labels `confirmed` / `needs_validation` / `rejected`, export |
+| **T** | Tekmerion per (library, CVE): `prepare` → `intake` (goal `confirm_cve`, or `confirm_and_find_variants` for §5 extras) → `recon` → `hunt -intake` (advisory-guided: no patch, units selected by the code the advisory names, advisory shown to Hunt as untrusted context — #111) → `experiment` → `validate`. Hunt `anthropic/claude-sonnet-5.5` (GLM `z-ai` + `use_json_schema` fallback on refusal), validate `google/gemini-3.8-flash`. | candidates with labels `confirmed` / `needs_validation` / `rejected`, export |
 | **M** | Mythos, run by the user on the same package | SARIF 2.1.0 per library |
 
 Tekmerion's intake spec holds one CVE, so a library with *k* listed CVEs is
@@ -59,7 +59,8 @@ dropped.
 
 1. **Matching to the CVE list** (main metric, §5): each Mythos result is
    matched against the fix-commit ground truth (file + method/line range
-   touched by the fix). Matching is done by the organiser's scorer, not by
+   touched by the fix). Matching is done by the organiser's scorer
+   (`tekmerion bench-score`), not by
    either tool. If Mythos tags a result with a CVE id, that tag is recorded
    but not required.
 2. **Adjudication on equal footing** (optional, for precision): `tekmerion
@@ -108,14 +109,49 @@ reported as a coverage limit, not a miss).
    pilots) — needed for "proven".
 4. T paid runs (≈ $1–1.5 per CVE from the pilots).
 5. M: user runs Mythos on the same packages, returns SARIF.
-6. Scoring (§5) against the fix commits; optional M adjudication (§4.2).
+6. Scoring (§5) against the fix commits; optional M adjudication (§4.2):
+   `tekmerion bench-score -cve ID -patch FIX.patch -work PREPARED
+   -export T_EXPORT -sarif MYTHOS.sarif -tool mythos` — a result is
+   *located* on a changed line or inside a method that contains one (method
+   boundaries from the prepared source index), *proven* when located and
+   labelled `confirmed`, else *extra*.
 7. Report `docs/pilots/benchmark-20-metrics.md`: per-CVE table (located /
    proven / missed stage / cost) for both tools, extras, failure analysis;
    corpus entries for every adjudicated result.
 
 Variance: a second T run on a 5-CVE subset.
 
-## 7. Open questions
+## 7. Dress rehearsal — Kerby CVE-2023-25613 (2026-12-13)
+
+Benchmark format end to end on one known target, Tekmerion arm only.
+Package: `org.apache.kerby:ldap-backend` 2.0.2 at `5b4cf45`, CVE id + GHSA
+advisory text (names only `LdapIdentityBackend`; CWE-74 in the advisory, so
+the property `ldap-filter-injection` was chosen from its wording). No fix
+given to Hunt. Files: `/opt/src/tekmerion-pilot/bench-kerby`
+(`package.json`, `advisories/`, `run-bench.sh`, `score.txt`).
+
+| Stage | Result |
+|---|---|
+| intake → advisory-guided selection | 6 of 9 planned units (all of `LdapIdentityBackend`, incl. `doGetIdentity`) |
+| Hunt (Sonnet 5.5) | 2 candidates, $0.96, 7 requests |
+| experiment (local, every candidate) | both reproduced (O5d filter-structure) |
+| validate (Gemini 3.8 Flash) | 1 `confirmed` ($0.04); 1 `needs_validation` — `doStop` entry, disqualified because the Recon graph shows no public path to it ($0.03) |
+| export | verified |
+| `bench-score` vs fix `a8901ed` | 1 fix method (`doGetIdentity`); results 2, located 2, proven 1, extra 0 |
+| total | **$1.03**, 463 s wall |
+
+Lessons for the full run:
+
+- The advisory's CWE (74) is not a catalogue CWE; the property is chosen
+  per CVE from the advisory wording and recorded in the package.
+- The experiment harness and its corrected control came from the earlier
+  pilot; for the benchmark each CVE's harness is prepared in advance and its
+  control uses the fix, which Hunt never sees — reported as such.
+- One `prepare` + `recon` per library, then per CVE: intake → Hunt →
+  experiment for every candidate → validate the reproduced ones → export →
+  `bench-score`; `run-bench.sh` is the template.
+
+## 8. Open questions
 
 1. The 20 packages (§2): coordinates, repository, commit, CVE ids and the
    advisory text per CVE.
