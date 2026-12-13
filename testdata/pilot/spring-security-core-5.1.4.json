@@ -1,0 +1,84 @@
+{
+  "schema_version": "tekmerion-project-1",
+  "target": {
+    "repository": "https://github.com/spring-projects/spring-security",
+    "revision": "3c95c0810658d969216c7888ee4a14c3e7027a66",
+    "coordinates": "org.springframework.security:spring-security-core:5.1.4.RELEASE",
+    "paths": [
+      "core/spring-security-core.gradle",
+      "core/src/main/java",
+      "crypto/src/main/java"
+    ],
+    "source_roots": [
+      {
+        "path": "core/src/main/java",
+        "artifact": "spring-security-core.jar"
+      },
+      {
+        "path": "crypto/src/main/java",
+        "artifact": "spring-security-core.jar"
+      }
+    ]
+  },
+  "build": {
+    "network": "allowed",
+    "steps": [
+      {
+        "name": "dirs",
+        "argv": [
+          "mkdir",
+          "-p",
+          "${OUT}/deps",
+          "${WORK}/tmp/cc"
+        ]
+      },
+      {
+        "name": "deps",
+        "argv": [
+          "sh",
+          "-c",
+          "for p in org/springframework/spring-aop/5.1.5.RELEASE/spring-aop-5.1.5.RELEASE.jar org/springframework/spring-beans/5.1.5.RELEASE/spring-beans-5.1.5.RELEASE.jar org/springframework/spring-context/5.1.5.RELEASE/spring-context-5.1.5.RELEASE.jar org/springframework/spring-core/5.1.5.RELEASE/spring-core-5.1.5.RELEASE.jar org/springframework/spring-expression/5.1.5.RELEASE/spring-expression-5.1.5.RELEASE.jar org/springframework/spring-jcl/5.1.5.RELEASE/spring-jcl-5.1.5.RELEASE.jar org/springframework/spring-jdbc/5.1.5.RELEASE/spring-jdbc-5.1.5.RELEASE.jar org/springframework/spring-tx/5.1.5.RELEASE/spring-tx-5.1.5.RELEASE.jar com/fasterxml/jackson/core/jackson-databind/2.9.8/jackson-databind-2.9.8.jar com/fasterxml/jackson/core/jackson-core/2.9.8/jackson-core-2.9.8.jar com/fasterxml/jackson/core/jackson-annotations/2.9.8/jackson-annotations-2.9.8.jar io/projectreactor/reactor-core/3.2.6.RELEASE/reactor-core-3.2.6.RELEASE.jar org/reactivestreams/reactive-streams/1.0.2/reactive-streams-1.0.2.jar javax/annotation/jsr250-api/1.0/jsr250-api-1.0.jar net/sf/ehcache/ehcache/2.10.6/ehcache-2.10.6.jar org/aspectj/aspectjrt/1.9.2/aspectjrt-1.9.2.jar org/bouncycastle/bcpkix-jdk15on/1.61/bcpkix-jdk15on-1.61.jar org/bouncycastle/bcprov-jdk15on/1.61/bcprov-jdk15on-1.61.jar; do curl -fsSL \"https://repo1.maven.org/maven2/$$p\" -o \"$$1/$$(basename \"$$p\")\" || exit 1; done",
+          "deps",
+          "${OUT}/deps"
+        ]
+      },
+      {
+        "name": "compile",
+        "argv": [
+          "sh",
+          "-c",
+          "find core/src/main/java crypto/src/main/java -name '*.java' | LC_ALL=C sort > \"$$2.sources\" && java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -nowarn -Xlint:-options -encoding UTF-8 -cp \"$$(ls \"$$1\"/*.jar | tr '\\n' :)\" -d \"$$2\" @\"$$2.sources\"",
+          "compile",
+          "${OUT}/deps",
+          "${WORK}/tmp/cc"
+        ]
+      },
+      {
+        "name": "jar",
+        "argv": [
+          "sh",
+          "-c",
+          "java -m jdk.jartool/sun.tools.jar.Main --create --date=\"$$(date -u -d @\"$$SOURCE_DATE_EPOCH\" +%Y-%m-%dT%H:%M:%SZ)\" --file \"$$1\" -C \"$$2\" .",
+          "jar",
+          "${OUT}/spring-security-core.jar",
+          "${WORK}/tmp/cc"
+        ]
+      }
+    ],
+    "outputs": {
+      "app": "spring-security-core.jar",
+      "deps": "deps"
+    }
+  },
+  "scenario": {
+    "roots": "api",
+    "profile": "generic"
+  },
+  "property": "crypto-misuse",
+  "threat_model": {
+    "principal": "A Java application uses Spring Security's core and crypto services (authentication, password encoding, token services, key and random-number generation), configured the documented way, possibly on several nodes or across restarts.",
+    "lower_trust_input": "Remote clients and other users observe the tokens, keys, nonces, salts, ciphertexts and hashes the library produces for them, and may supply data the library hashes or encrypts; they are less trusted than the application operator who configured the library.",
+    "authority": "Tokens, keys, nonces and salts the library generates stand for authority (a session, a reset link, an API key) or protect stored secrets; whoever can predict or reproduce them acts with that authority.",
+    "expectation": "Cryptographic outputs the library produces must keep their promised strength under every documented configuration: random values stay unpredictable and independent between generators, encryption of equal data is not recognizably equal, and secrets are not reduced to an unsalted weak digest."
+  }
+}

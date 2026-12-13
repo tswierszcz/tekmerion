@@ -111,6 +111,31 @@ func TestBuildMissingSourceIsDeclared(t *testing.T) {
 	}
 }
 
+// TestBuildRootsSharingAnArtifact: when several source roots name the same
+// artifact (one jar built from more than one source tree), the jar is read
+// once and every class is bound to the root whose tree holds its file, so no
+// method appears twice (a declared twin would make the mapping ambiguous).
+func TestBuildRootsSharingAnArtifact(t *testing.T) {
+	single := sampleIndex(t)
+	for _, roots := range [][]Root{
+		{{Path: "nowhere", Artifact: "sample.jar"}, {Path: "src", Artifact: "sample.jar"}},
+		{{Path: "src", Artifact: "sample.jar"}, {Path: "nowhere", Artifact: "sample.jar"}},
+	} {
+		ix, err := Build(sampleDir, sampleDir, roots)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ix.Entries) != len(single.Entries) {
+			t.Fatalf("roots %v: %d entries, want %d (one per method)", roots, len(ix.Entries), len(single.Entries))
+		}
+		for _, e := range ix.Entries {
+			if e.Binding != BindingBuildVerified || e.Path == nil || *e.Path != "src/ex/pkg/Sample.java" {
+				t.Errorf("roots %v: %s#%s bound %s %s", roots, e.Class, e.Name, e.Binding, strOrNull(e.Path))
+			}
+		}
+	}
+}
+
 func ptr[T any](v T) *T { return &v }
 
 func TestResolve(t *testing.T) {
