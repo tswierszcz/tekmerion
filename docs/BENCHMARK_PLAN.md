@@ -1,0 +1,124 @@
+# Benchmark plan — Tekmerion vs Mythos on 20 Java libraries
+
+Status: **draft, 2026-12-13**. Decided: Mythos is an external tool run by the
+user, who supplies only its output (SARIF 2.1.0); the 20 libraries come from
+the user's list; no hard budget cap (spend reported per batch). **Both tools
+get the same input**: library, source code, commit, the list of CVEs and each
+CVE's advisory text.
+
+## 1. Question
+
+Given the same library, code, commit and CVE list, how do Tekmerion and
+Mythos compare at (a) locating each listed CVE in the code, (b) proving it
+(Tekmerion: reproduced by an oracle and confirmed by validation), and (c)
+anything they report beyond the list — at what cost and time?
+
+## 2. Input package (identical for both tools)
+
+One package per library, frozen before any run:
+
+| Field | Content |
+|---|---|
+| library | name + Maven coordinates |
+| repository | Git URL |
+| commit | the scanned revision (40 hex), affected by every listed CVE |
+| CVE list | CVE ids **and the advisory text** of each — the same text to both, frozen as a file (`advisories/<CVE>.txt` or `.md`) |
+
+Not given to either tool: the fix commit, the vulnerable file/method, any
+reproducer. The organiser keeps the **fix commit per CVE as ground truth**
+(scoring only, §5). The advisory text is taken as published (NVD/GHSA
+description) with any link to the fix commit or patch removed, so neither
+tool can read the fix from it. If the text names the vulnerable class or
+method, both tools see it; the report records, per CVE, whether it does
+(`advisory_names_sink: yes/no`), since that makes "located" much easier.
+
+Tekmerion reads the advisory through the intake spec: `cve.id` plus
+`cve.references[].file` pointing at the frozen text (offline, no fetch);
+`fix_commit`, `patch_file` and `reproducer` stay empty.
+
+## 3. Arms
+
+| Arm | What runs | Output |
+|---|---|---|
+| **T** | Tekmerion per (library, CVE): `prepare` → `intake` (goal `confirm_cve`, or `confirm_and_find_variants` for §5 extras) → `recon` → `hunt -intake` → `experiment` → `validate`. Hunt `anthropic/claude-sonnet-5.5` (GLM `z-ai` + `use_json_schema` fallback on refusal), validate `google/gemini-3.8-flash`. | candidates with labels `confirmed` / `needs_validation` / `rejected`, export |
+| **M** | Mythos, run by the user on the same package | SARIF 2.1.0 per library |
+
+Tekmerion's intake spec holds one CVE, so a library with *k* listed CVEs is
+*k* intake runs sharing one `prepare`/`recon`.
+
+**Fairness rule — catalogue exemplars.** If a listed CVE is an exemplar in
+Tekmerion's catalogue, the catalogue would tell Tekmerion its sink and
+mechanism, which Mythos does not get. Such runs use `recon
+-hold-out-exemplar CVE-…` (#109), so T knows only what the package says.
+
+## 4. Mythos output intake
+
+Mythos's SARIF is read with Tekmerion's lenient SARIF ingest (#110): rule
+ids map to catalogue properties by CWE; unusable results are listed, not
+dropped.
+
+1. **Matching to the CVE list** (main metric, §5): each Mythos result is
+   matched against the fix-commit ground truth (file + method/line range
+   touched by the fix). Matching is done by the organiser's scorer, not by
+   either tool. If Mythos tags a result with a CVE id, that tag is recorded
+   but not required.
+2. **Adjudication on equal footing** (optional, for precision): `tekmerion
+   sast-map -sarif mythos.sarif`, then one `hunt -sast` per property listed,
+   then experiment + validate. This tells whether a Mythos result is
+   reproducible by the same oracles that confirm T's candidates. Results
+   with no oracle (unmapped CWE, no location) are triaged by hand and
+   reported apart.
+
+Paths: absolute `file:///…` or relative uris both work (suffix match on the
+prepared source tree).
+
+## 5. Metrics
+
+Per tool, per CVE (then aggregated per library and overall):
+
+- **located**: a result whose location lies in the fix diff (same file, a
+  method or line range the fix touches).
+- **proven**: T — the located candidate is `confirmed` (experiment
+  reproduced, independent validation, fresh replay). M — the located result
+  is reproduced through adjudication (§4.2), when run; otherwise "located
+  only".
+- **missed**: neither located nor proven; for T recorded with the stage it
+  stopped at (recon did not plan the unit / Hunt did not cite it /
+  experiment held / validation rejected / budget).
+- **extra results**: results outside every listed CVE's fix diff — counted,
+  adjudicated where possible (§4.2 for M, labels for T); any confirmed one is
+  reviewed by hand before any disclosure, none is published from this
+  benchmark.
+- **cost** (USD, tokens) and **wall time** per CVE and per library, for T;
+  for M as the user reports it.
+
+Report also: how many listed CVEs have an oracle in Tekmerion's catalogue at
+all (a CVE in a class with no oracle can be located but not proven by T —
+reported as a coverage limit, not a miss).
+
+## 6. Execution
+
+1. User supplies the 20 packages (§2) and keeps the fix commits.
+2. Tekmerion side, free: per library `prepare` + offline `recon`; per CVE an
+   intake spec (`testdata/benchmark/<lib>/<cve>.json`) and an offline Hunt
+   dry run — checks every package builds and the CVE's class has a property.
+   Exemplar hold-out set where §3 requires it.
+3. Per CVE, a reproduction harness for the experiment (generated from the
+   oracle template where possible, written by hand otherwise, as in the
+   pilots) — needed for "proven".
+4. T paid runs (≈ $1–1.5 per CVE from the pilots).
+5. M: user runs Mythos on the same packages, returns SARIF.
+6. Scoring (§5) against the fix commits; optional M adjudication (§4.2).
+7. Report `docs/pilots/benchmark-20-metrics.md`: per-CVE table (located /
+   proven / missed stage / cost) for both tools, extras, failure analysis;
+   corpus entries for every adjudicated result.
+
+Variance: a second T run on a 5-CVE subset.
+
+## 7. Open questions
+
+1. The 20 packages (§2): coordinates, repository, commit, CVE ids and the
+   advisory text per CVE.
+2. A sample Mythos SARIF, to check its CWE tagging, uris and whether it tags
+   results with CVE ids.
+3. Time frame: one batch, or spread over sessions.

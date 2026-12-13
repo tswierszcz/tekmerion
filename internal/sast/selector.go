@@ -11,20 +11,30 @@ import (
 // lists the rule ids that map to no property. Unmapped rules are a reported
 // gap, never a silent drop: the catalogue's `sast_rules` is a curated mapping
 // that grows one property family at a time.
+//
+// A finding whose rule id is not in any property's `sast_rules` falls back to
+// its CWE ids: it maps to every property whose `cwe` list names one of them.
+// That is how a producer with its own rule ids (an external analyser in a
+// benchmark) still reaches the catalogue. A CWE can belong to more than one
+// property (CWE-22 is both file write and file read confinement); the finding
+// is then a lead for each, and each property's own Hunt adjudicates it.
 type Mapping struct {
-	ByProperty    map[string][]Finding // property id → findings whose rule maps to it
+	ByProperty    map[string][]Finding // property id → findings whose rule (or CWE) maps to it
+	ByCWE         map[string]int       // property id → how many of its findings mapped by CWE, not rule id
 	UnmappedRules []string             // sorted, de-duplicated rule ids with no mapping
 }
 
 // MapRules groups findings by the property each rule belongs to, reading the
-// catalogue's per-property `sast_rules`. A rule mapped by more than one
-// property is an error in the catalogue, surfaced here rather than guessed.
+// catalogue's per-property `sast_rules`, and by CWE (`cwe`) for findings whose
+// rule is not listed. A rule mapped by more than one property is an error in
+// the catalogue, surfaced here rather than guessed.
 func MapRules(findings []Finding) (Mapping, error) {
 	props, err := recon.AllProperties()
 	if err != nil {
 		return Mapping{}, err
 	}
 	ruleToProp := map[string]string{}
+	cweToProps := map[string][]string{}
 	for _, p := range props {
 		for _, rule := range p.SASTRules {
 			if other, ok := ruleToProp[rule]; ok && other != p.ID {
@@ -32,13 +42,28 @@ func MapRules(findings []Finding) (Mapping, error) {
 			}
 			ruleToProp[rule] = p.ID
 		}
+		for _, c := range p.CWE {
+			cweToProps[c] = append(cweToProps[c], p.ID)
+		}
 	}
-	m := Mapping{ByProperty: map[string][]Finding{}}
+	m := Mapping{ByProperty: map[string][]Finding{}, ByCWE: map[string]int{}}
 	unmapped := map[string]bool{}
 	for _, f := range findings {
 		if prop, ok := matchProperty(f.RuleID, ruleToProp); ok {
 			m.ByProperty[prop] = append(m.ByProperty[prop], f)
-		} else {
+			continue
+		}
+		hit := map[string]bool{}
+		for _, c := range f.CWE {
+			for _, prop := range cweToProps[c] {
+				if !hit[prop] {
+					hit[prop] = true
+					m.ByProperty[prop] = append(m.ByProperty[prop], f)
+					m.ByCWE[prop]++
+				}
+			}
+		}
+		if len(hit) == 0 {
 			unmapped[f.RuleID] = true
 		}
 	}

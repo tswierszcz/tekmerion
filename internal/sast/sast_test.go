@@ -171,3 +171,92 @@ func TestMarshalSARIFRoundTrip(t *testing.T) {
 		t.Fatalf("round-trip mismatch: %+v", got)
 	}
 }
+
+func TestLenientExternalCWE(t *testing.T) {
+	raw, err := os.ReadFile("../../testdata/sast/sample-external-cwe.sarif")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Parse(raw); err == nil {
+		t.Fatal("strict Parse accepted a file with unusable results")
+	}
+	f, skipped, err := Lenient(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f) != 5 || len(skipped) != 2 {
+		t.Fatalf("want 5 findings and 2 skipped, got %d and %+v", len(f), skipped)
+	}
+	if skipped[0].Index != 5 || skipped[0].Reason != "no location" || skipped[1].Index != 6 || skipped[1].RuleID != "" {
+		t.Fatalf("unexpected skipped: %+v", skipped)
+	}
+	want := map[int][]string{0: {"78"}, 1: {"22"}, 2: nil, 3: {"89"}, 4: {"611", "776"}}
+	for i, c := range want {
+		if !slices.Equal(f[i].CWE, c) {
+			t.Errorf("finding %d (%s): CWE %v, want %v", i, f[i].RuleID, f[i].CWE, c)
+		}
+	}
+	if f[0].Sink.Path != "/work/repo/src/main/java/a/Exec.java" || f[1].Sink.Path != "src/main/java/a/My Files.java" {
+		t.Errorf("uri not normalized: %q, %q", f[0].Sink.Path, f[1].Sink.Path)
+	}
+	if f[3].RuleID != "CWE-89" {
+		t.Errorf("rule id for a CWE-only result: %q", f[3].RuleID)
+	}
+	// An absolute file: uri still selects the unit by path suffix.
+	sel := SelectUnits(f[:1], []UnitSpan{{UnitID: "u", Spans: []Span{{Path: "src/main/java/a/Exec.java", Start: 1, End: 20}}}})
+	if !slices.Equal(sel.Units, []string{"u"}) {
+		t.Errorf("file: uri did not select its unit: %+v", sel)
+	}
+
+	m, err := MapRules(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for prop, n := range map[string]int{"command-execution": 1, "file-confinement": 1, "file-read-confinement": 1, "query-injection": 1, "xml-external-entity": 1} {
+		if len(m.ByProperty[prop]) != n || m.ByCWE[prop] != n {
+			t.Errorf("%s: %d findings (%d by CWE), want %d", prop, len(m.ByProperty[prop]), m.ByCWE[prop], n)
+		}
+	}
+	if !slices.Equal(m.UnmappedRules, []string{"EA-003"}) {
+		t.Errorf("unmapped: %v", m.UnmappedRules)
+	}
+}
+
+func TestRuleIDWinsOverCWE(t *testing.T) {
+	// A catalogue rule id maps to its one property even when the result also
+	// carries a CWE shared with another property.
+	m, err := MapRules([]Finding{{RuleID: "java/path-traversal-read", CWE: []string{"22"}, Sink: Loc{Path: "a.java", Line: 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.ByProperty["file-read-confinement"]) != 1 || len(m.ByProperty["file-confinement"]) != 0 || m.ByCWE["file-read-confinement"] != 0 {
+		t.Fatalf("rule id should win: %+v", m)
+	}
+}
+
+func TestCWEFromText(t *testing.T) {
+	for in, want := range map[string][]string{
+		"external/cwe/cwe-078":           {"78"},
+		"CWE-22: Improper Limitation":    {"22"},
+		"cwe_611 and CWE 776":            {"611", "776"},
+		"CWE-0":                          nil,
+		"owasp-a03 cwecheck performance": nil,
+	} {
+		set := map[string]bool{}
+		cweFromText(in, set)
+		if got := sortedKeys(set); !slices.Equal(got, want) {
+			t.Errorf("%q: %v, want %v", in, got, want)
+		}
+	}
+}
+
+func TestMarshalCarriesCWE(t *testing.T) {
+	raw, err := MarshalSARIF("x", []Finding{{RuleID: "EA-9", CWE: []string{"90"}, Sink: Loc{Path: "a.java", Line: 2}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Parse(raw)
+	if err != nil || len(got) != 1 || !slices.Equal(got[0].CWE, []string{"90"}) {
+		t.Fatalf("CWE did not round-trip: %v %+v", err, got)
+	}
+}

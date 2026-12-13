@@ -26,6 +26,8 @@ type SASTProvenance struct {
 	SARIFSHA      string             `json:"sarif_sha256"`
 	Findings      int                `json:"findings"`
 	PropertyHits  int                `json:"property_findings"`
+	CWEMapped     int                `json:"cwe_mapped_findings,omitempty"`
+	Skipped       []sast.Skipped     `json:"skipped_results,omitempty"`
 	Selected      []string           `json:"selected_unit_ids"`
 	UnmappedRules []string           `json:"unmapped_rules,omitempty"`
 	Unreached     []UnreachedFinding `json:"unreached,omitempty"`
@@ -119,7 +121,10 @@ func unitSpan(id string, entry recon.Entry, ix *sourceindex.Index) sast.UnitSpan
 // selected unit ids plus provenance (including unmapped rules and unreached
 // sinks). The caller uses the ids as the unit filter for the wave.
 func selectSAST(raw []byte, sarifSHA string, property recon.Property, spans []sast.UnitSpan, prior *PriorSAST) ([]string, SASTProvenance, error) {
-	findings, err := sast.Parse(raw)
+	// Lenient: a third-party file with a few unusable results (no location,
+	// no rule or CWE id) still drives the wave; every skipped result is kept
+	// in the provenance with its reason.
+	findings, skipped, err := sast.Lenient(raw)
 	if err != nil {
 		return nil, SASTProvenance{}, err
 	}
@@ -133,6 +138,8 @@ func selectSAST(raw []byte, sarifSHA string, property recon.Property, spans []sa
 		SARIFSHA:      sarifSHA,
 		Findings:      len(findings),
 		PropertyHits:  len(hits),
+		CWEMapped:     mapping.ByCWE[property.ID],
+		Skipped:       skipped,
 		Selected:      sel.Units,
 		UnmappedRules: mapping.UnmappedRules,
 	}
