@@ -3,7 +3,8 @@
 Status: **draft, 2026-12-13**. Decided: Mythos is an external tool run by the
 user, who supplies only its output (SARIF 2.1.0); the 20 libraries come from
 the user's list; no hard budget cap (spend reported per batch). **Both tools
-get the same input**: library, source code, commit and the list of CVEs.
+get the same input**: library, source code, commit, the list of CVEs and each
+CVE's advisory text.
 
 ## 1. Question
 
@@ -21,12 +22,19 @@ One package per library, frozen before any run:
 | library | name + Maven coordinates |
 | repository | Git URL |
 | commit | the scanned revision (40 hex), affected by every listed CVE |
-| CVE list | CVE ids; optionally the advisory text, the **same text** to both |
+| CVE list | CVE ids **and the advisory text** of each — the same text to both, frozen as a file (`advisories/<CVE>.txt` or `.md`) |
 
 Not given to either tool: the fix commit, the vulnerable file/method, any
 reproducer. The organiser keeps the **fix commit per CVE as ground truth**
-(scoring only, §5). If the advisory text names the method, both see it — it
-is part of the shared input, recorded as such.
+(scoring only, §5). The advisory text is taken as published (NVD/GHSA
+description) with any link to the fix commit or patch removed, so neither
+tool can read the fix from it. If the text names the vulnerable class or
+method, both tools see it; the report records, per CVE, whether it does
+(`advisory_names_sink: yes/no`), since that makes "located" much easier.
+
+Tekmerion reads the advisory through the intake spec: `cve.id` plus
+`cve.references[].file` pointing at the frozen text (offline, no fetch);
+`fix_commit`, `patch_file` and `reproducer` stay empty.
 
 ## 3. Arms
 
@@ -109,8 +117,8 @@ Variance: a second T run on a 5-CVE subset.
 
 ## 7. Open questions
 
-1. The 20 packages (§2): coordinates, repository, commit, CVE ids, and
-   whether advisory text is included.
+1. The 20 packages (§2): coordinates, repository, commit, CVE ids and the
+   advisory text per CVE.
 2. A sample Mythos SARIF, to check its CWE tagging, uris and whether it tags
    results with CVE ids.
 3. Time frame: one batch, or spread over sessions.
