@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "control_crypto-misuse_safecrypto",
+  "target": "tekmerion/testdata/controls/crypto-misuse",
+  "revision": "control-1",
+  "property": "crypto-misuse-1",
+  "unit": "SafeCrypto#main([Ljava/lang/String;)V",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "provenance": "checked-in negative control (testdata/controls/crypto-misuse/SafeCrypto.java); stays held under O8 crypto-output",
+  "note": "Encrypts with AES/GCM under a fresh random nonce per call, stores secrets as salted PBKDF2WithHmacSHA256 and draws tokens from self-seeded SecureRandom instances, so repeated plaintext blocks, repeated encryptions, the planted secret and the token streams show no ECB block, deterministic ciphertext, unsalted MD5/SHA-1 or predictable/shared draws."
+}

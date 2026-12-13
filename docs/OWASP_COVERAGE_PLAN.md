@@ -93,7 +93,7 @@ column points at §4.
 | A09 Logging | `log-and-header-injection` ✅ | 117, 93, 113 | O5b | medium | done (Wave 3) |
 | A04 Crypto | `trust-verification` ✅ (TLS + JWS/JWT) | 295, 297, 347 | O6 | medium | done (Wave 3) |
 | A07 Authentication | `credential-check` ✅ | 287, 290, 208 | O6 / static | low | done (acceptance; held-out pilot deferred) |
-| A04 Crypto | `crypto-misuse` | 327, 328, 330, 338 | O8 (static) | medium | 4 |
+| A04 Crypto | `crypto-misuse` ✅ | 327, 328, 330, 338 | O8 `crypto-output` | medium | oracle + catalogue + control done (Wave 4); held-out pilot open |
 | A01 | `open-redirect` ✅ | 601 | O5f | low | done (Wave 4; held-out pilot Shiro CVE-2023-46750 confirmed) |
 | A06 Insecure design | — | — | Recon "negative space" (OW-11) | — | leads only (OW-11 done); oracle-backed coverage 4 |
 | A03 Supply chain | — | — | out of scope (SCA) — see §8 | — | — |
@@ -123,7 +123,7 @@ chosen by the catalogue `oracle` field.
 | O5 | Structural parse | captured output (HTML, log text, headers, query result, returned URL) | reference parser finds no injected element / line / row / host | host-side reference parsers; in-sandbox H2/SQLite canary row |
 | O6 | Forgery acceptance | API verdict on a forged artifact (loopback TLS, token, signature) | forged artifact rejected | forged-artifact generators; reuses O3 |
 | O7 | Bounded measurement | wall/CPU/peak-memory per case at sizes n, 2n, 4n | growth within the declared bound; a limit kill alone is not a violation | repeated cases; scaling decision rules (ties into the Jazzer note) |
-| O8 | Static only | none | — | evidence class `static_only`, capped at `needs_validation` |
+| O8 | Crypto output (`crypto-output`) | target outputs on oracle-planted inputs: ciphertext of a period-16 plaintext, digest of a random secret, token draws per generator | no repeated 16-byte ciphertext block, no identical ciphertext of the same plaintext, no unsalted MD5/SHA-1 of the secret, no draw sequence shared by two generators or predicted by `java.util.Random` LCG state recovery (≥64 bits) | host-side decoders and LCG brute force (≤2^22 per start); faces without an observable trace stay evidence class `static_only`, capped at `needs_validation` |
 
 Every oracle keeps today's three-case shape: a normal input that holds, a
 candidate input, and a corrected-variant control that holds. OW-1 adds
@@ -787,3 +787,38 @@ lexers; it was deferred until the SQL parser was proven on a pilot (done
   lower-trust caller in context and were not experimented. Corpus: one TP and
   the corrected FP. Jenkins CVE-2026-53437 (tab/newline in the redirect URL)
   stays a possible second pilot.
+- **W4-2 — `crypto-misuse` (CWE-327/328/330/338, O8).** ✅ Changed from the
+  static-only plan: the observable faces of crypto misuse get a mechanical
+  oracle, `crypto-output` (`internal/experiment/o8.go`). Prepare plants
+  `/o8crypto/repeat.txt` (one random 16-character block four times, so two
+  aligned equal blocks survive any target prefix for 8- and 16-byte block
+  ciphers), `distinct.txt` (for normal cases) and a random `secret`; the
+  harness prints the target's outputs as `tekmerion-o8-ciphertext`,
+  `-digest`, `-token <stream>` and `-roundtrip` (wiring only) lines.
+  Violated: a ciphertext with two equal adjacent 16-byte windows (ECB) or
+  the plaintext verbatim, two identical ciphertexts of the same plaintext
+  (fixed IV/nonce), a digest containing the unsalted MD5/SHA-1 of the secret
+  (hex either case, Base64 std/URL, padded or not; textual wrappers
+  tolerated), two generator streams with the same ≥2 draws (constant or
+  clock seed), or one stream that is `java.util.Random` output — the 48-bit
+  LCG state is brute-forced from one observed output (decimal/hex
+  `nextInt`/`nextLong`, hex/Base64 `nextBytes`, decimal
+  `nextDouble`/`Math.random`) and must predict ≥64 further observed bits
+  exactly (false match < 2^-48). Not asserted (static companions, recorded
+  in the oracle comment): salted/iterated weak hashes, weak but randomized
+  ciphers, short keys, `nextInt(bound)` with a non-power-of-two bound
+  (e.g. `RandomStringUtils` character selection), `ThreadLocalRandom`, and
+  draws interleaved with unobserved uses. Catalogue `properties-11` property
+  `crypto-misuse-1` (A04; effects on JCA `Cipher`/`IvParameterSpec`/
+  `GCMParameterSpec`/`MessageDigest`/`SecureRandom`, `java.util.Random`,
+  `Math.random`, Commons Codec `DigestUtils`, Commons Lang
+  `RandomStringUtils`, Guava `Hashing`; exemplars Spring Security
+  CVE-2019-3795 (fixed-seed `SecureRandomFactoryBean`) and JHipster
+  CVE-2019-16303 (`RandomStringUtils` reset keys; its `nextInt(bound)`
+  encoding is a static companion)); negative control
+  `testdata/controls/crypto-misuse/SafeCrypto.java` (AES-GCM with a fresh
+  nonce, salted PBKDF2, self-seeded `SecureRandom`) + corpus FP; real-Java
+  test: ECB, zero-IV CBC, MD5 hex, SHA-1 `{SHA}` Base64, `Random.nextLong`
+  hex, `Random.nextBytes` Base64url, `Math.random` and two `SHA1PRNG`
+  seeded with 42 all violate; every control mode holds. **Open:** held-out
+  pilot (a buildable Java target whose CVE falls in an observable face).

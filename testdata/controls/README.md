@@ -62,3 +62,8 @@ implementation.
   the signature with the configured RSA public key (`java.security.Signature`)
   before returning any claim, so alg-none, HS256-keyed-with-the-public-key,
   re-used-signature and foreign-key tokens are refused (O6 token mode).
+- `crypto-misuse/SafeCrypto.java` — encrypts with AES/GCM under a fresh
+  random nonce per call, stores secrets as salted PBKDF2WithHmacSHA256 and
+  draws tokens from self-seeded `SecureRandom` instances, so no ciphertext
+  block repeats, no encryption repeats, no digest is the unsalted MD5/SHA-1
+  of the secret and no draw is predictable or shared (O8 `crypto-output`).

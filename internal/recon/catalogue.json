@@ -1,6 +1,6 @@
 {
   "schema_version": "tekmerion-property-catalogue-3",
-  "revision": "properties-10",
+  "revision": "properties-11",
   "properties": [
     {
       "id": "file-confinement",
@@ -1629,6 +1629,168 @@
         "Can a wrong, empty, truncated or case-altered credential reach a positive decision?",
         "Which inputs to the decision come from the client rather than from the verified secret?",
         "Which deployment credential-store and caller-authority facts remain unknown?"
+      ],
+      "status": "candidate property; applicability requires source-grounded assessment"
+    },
+    {
+      "id": "crypto-misuse",
+      "version": "crypto-misuse-1",
+      "boundary": "secret-or-protected-data=>cryptographic-output",
+      "invariant": "Under the declared caller/configuration assumptions, the cryptographic outputs the library produces keep their promised strength: encryption of equal plaintext is not recognizable as equal (no ECB, no fixed IV or nonce), stored or compared secrets are not reduced to an unsalted MD5 or SHA-1 digest, and tokens, keys and nonces that must be unguessable come from an unpredictable, independently seeded generator.",
+      "unit_noun": "crypto-misuse",
+      "effect_phrase": "encrypts, hashes or draws random values through the JCA (Cipher, MessageDigest, SecureRandom), java.util.Random/Math.random, Commons Codec DigestUtils, Commons Lang RandomStringUtils or Guava Hashing",
+      "effect_noun": "cryptographic effect",
+      "cwe": [
+        "327",
+        "328",
+        "330",
+        "338"
+      ],
+      "owasp": "A04",
+      "oracle": "crypto-output",
+      "evidence_class": "observable",
+      "sanitizers": [],
+      "sast_rules": [
+        "java/weak-cryptographic-algorithm",
+        "java/potentially-weak-cryptographic-algorithm",
+        "java/insecure-randomness",
+        "java/predictable-seed",
+        "java/static-initialization-vector",
+        "java/weak-hash",
+        "java.lang.security.audit.crypto.ecb-cipher.ecb-cipher",
+        "java.lang.security.audit.crypto.use-of-md5.use-of-md5",
+        "java.lang.security.audit.crypto.use-of-sha1.use-of-sha1",
+        "java.lang.security.audit.crypto.weak-random.weak-random",
+        "raptor.java.crypto-misuse"
+      ],
+      "negative_space": [
+        "Is every Cipher transformation named in full (algorithm/mode/padding), or does a bare \"AES\" or \"DES\" fall back to the provider default ECB mode?",
+        "Is each IV or nonce drawn fresh from SecureRandom per encryption, or is it a constant, a counter reused across keys, or derived from the key or the plaintext?",
+        "Are passwords and other low-entropy secrets stored through a salted, iterated KDF (PBKDF2, bcrypt, scrypt, Argon2), or through a plain or self-salted MessageDigest?",
+        "Do security tokens, reset keys, session ids and salts come from SecureRandom, or from java.util.Random, Math.random, RandomStringUtils without a SecureRandom, or a SecureRandom given a fixed seed before its first use?"
+      ],
+      "exemplars": [
+        {
+          "cve": "CVE-2019-3795",
+          "sink": "org.springframework.security.core.token.SecureRandomFactoryBean",
+          "mechanism": "fixed-seed",
+          "note": "When the factory is given a seed, the SecureRandom it builds is seeded with that value alone before any self-seeding, so every instance produces the same sequence and the random material an application exposes can be reproduced."
+        },
+        {
+          "cve": "CVE-2019-16303",
+          "sink": "JHipster generated RandomUtil (Commons Lang RandomStringUtils)",
+          "mechanism": "non-cryptographic-prng",
+          "note": "Password-reset and activation keys are drawn through RandomStringUtils backed by java.util.Random, a linear congruential generator whose state can be recovered from observed keys, so later keys can be predicted. The oracle's draw reader covers nextInt/nextLong/nextBytes/nextDouble encodings; character selection through nextInt(bound) is a static companion."
+        }
+      ],
+      "mechanism_keys": [
+        "ecb-mode",
+        "static-iv",
+        "weak-digest",
+        "non-cryptographic-prng",
+        "fixed-seed",
+        "no-encryption",
+        "other"
+      ],
+      "effect_calls": [
+        {
+          "declared_class_prefix": "javax.crypto.Cipher",
+          "methods": [
+            "getInstance",
+            "init",
+            "doFinal",
+            "update"
+          ]
+        },
+        {
+          "declared_class_prefix": "javax.crypto.spec.IvParameterSpec",
+          "methods": [
+            "<init>"
+          ]
+        },
+        {
+          "declared_class_prefix": "javax.crypto.spec.GCMParameterSpec",
+          "methods": [
+            "<init>"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.security.MessageDigest",
+          "methods": [
+            "getInstance",
+            "digest",
+            "update"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.security.SecureRandom",
+          "methods": [
+            "<init>",
+            "getInstance",
+            "setSeed"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.util.Random",
+          "methods": [
+            "<init>",
+            "nextInt",
+            "nextLong",
+            "nextBytes",
+            "nextDouble",
+            "setSeed"
+          ]
+        },
+        {
+          "declared_class_prefix": "java.lang.Math",
+          "methods": [
+            "random"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.apache.commons.codec.digest.DigestUtils",
+          "methods": [
+            "md5",
+            "md5Hex",
+            "sha1",
+            "sha1Hex",
+            "sha",
+            "shaHex"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.apache.commons.lang3.RandomStringUtils",
+          "methods": [
+            "random",
+            "randomAlphanumeric",
+            "randomAlphabetic",
+            "randomNumeric",
+            "randomAscii"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.apache.commons.lang.RandomStringUtils",
+          "methods": [
+            "random",
+            "randomAlphanumeric",
+            "randomAlphabetic",
+            "randomNumeric",
+            "randomAscii"
+          ]
+        },
+        {
+          "declared_class_prefix": "com.google.common.hash.Hashing",
+          "methods": [
+            "md5",
+            "sha1"
+          ]
+        }
+      ],
+      "questions": [
+        "Which outputs of the library must stay confidential or unguessable (ciphertexts, stored password hashes, tokens, keys, nonces, salts), and who can observe them?",
+        "Which cipher transformation, IV/nonce source, digest algorithm and random generator produce each of those outputs, and are any of them chosen by configuration defaults?",
+        "Is a generator seeded explicitly (a constant, a clock, a caller value), shared across uses, or constructed per call?",
+        "Which deployment facts (provider defaults, configured algorithms, key management) remain unknown?"
       ],
       "status": "candidate property; applicability requires source-grounded assessment"
     }
