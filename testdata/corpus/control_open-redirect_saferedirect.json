@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "control_open-redirect_saferedirect",
+  "target": "tekmerion/testdata/controls/open-redirect",
+  "revision": "control-1",
+  "property": "open-redirect-1",
+  "unit": "SafeRedirect#target(Ljava/lang/String;)Ljava/lang/String;",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "provenance": "checked-in negative control (testdata/controls/open-redirect/SafeRedirect.java); stays held under O5f redirect-target",
+  "note": "Redirects to a caller-supplied target, but only when it is a local path starting with a single '/' not followed by '/' or '\\', with no backslash, space or control character; any other target becomes '/', so scheme-relative, backslash, whitespace-split and absolute targets never leave the application's origin."
+}

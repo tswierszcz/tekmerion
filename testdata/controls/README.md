@@ -47,6 +47,12 @@ implementation.
   (O5e `xpath-structure`).
 
 ## Wave 4
+- `open-redirect/SafeRedirect.java` — accepts a caller-supplied redirect target
+  only as a local path (a single leading `/`, no `//`, `/\`, backslash, space
+  or control character) and otherwise redirects to `/`, so the Location never
+  leaves the application's origin (O5f `redirect-target`).
+
+## Wave 4
 - `trust-verification/SafeTlsClient.java` — trusts exactly the supplied CA
   through the platform `TrustManagerFactory` and keeps the default
   `HttpsURLConnection` host-name verification, so a certificate from another

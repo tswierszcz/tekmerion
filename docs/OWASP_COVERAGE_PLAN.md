@@ -94,7 +94,7 @@ column points at §4.
 | A04 Crypto | `trust-verification` ✅ (TLS + JWS/JWT) | 295, 297, 347 | O6 | medium | done (Wave 3) |
 | A07 Authentication | `credential-check` ✅ | 287, 290, 208 | O6 / static | low | done (acceptance; held-out pilot deferred) |
 | A04 Crypto | `crypto-misuse` | 327, 328, 330, 338 | O8 (static) | medium | 4 |
-| A01 | `open-redirect` | 601 | O5 (value oracle) | low | 4 |
+| A01 | `open-redirect` ✅ | 601 | O5f | low | oracle + catalogue + control done (Wave 4); held-out pilot open |
 | A06 Insecure design | — | — | Recon "negative space" (OW-11) | — | leads only (OW-11 done); oracle-backed coverage 4 |
 | A03 Supply chain | — | — | out of scope (SCA) — see §8 | — | — |
 
@@ -484,6 +484,7 @@ truncated capture with no violation is `not_evaluated`.
 | `query-structure` (O5c) | `query-injection` (CWE-89, 943) | a SQL lexer finds `M` in a token that is not a string literal, quoted identifier or comment: the input left the literal it was bound to |
 | `filter-structure` (O5d) | `ldap-filter-injection` (CWE-90) | an RFC 4515 reader finds `M` in a filter item's attribute description or matching rule (between `(` and `=`/`~=`/`>=`/`<=`/`:=`): the input closed its assertion value and opened a new item. Values run to the first unescaped `)`, `\XX` escapes are data |
 | `xpath-structure` (O5e) | `xpath-injection` (CWE-643) | an XPath lexer finds `M` in a bare token (name test, function, axis, variable, operator word) outside every string literal and `(: :)` comment: the input closed its literal. No backslash escapes; a doubled delimiter is read alike by XPath 1.0 (two adjacent literals) and 2.0+ (one quote), so no reading is version-dependent |
+| `redirect-target` (O5f) | `open-redirect` (CWE-601) | every captured `Location:` line is resolved the way a browser's WHATWG URL parser would (C0/space trimmed, tab/CR/LF removed, `\` as `/`, `//host` `/\host` `\\host` scheme-relative, extra slashes after `http(s):` skipped, userinfo and port dropped, host percent-decoded) and `M` is in the resulting host: caller input chose the origin. `M` in a path, query or fragment is data; `https:host` without a slash depends on the base page's scheme and is not evaluated; `javascript:`/`data:` are left to markup-injection |
 
 Increments:
 
@@ -750,3 +751,22 @@ lexers; it was deferred until the SQL parser was proven on a pilot (done
   (Apache HertzBeat CVE-2026-24343 / CVE-2026-114442, a resource-exhaustion
   case). **Held-out pilot deferred** for the same reason; revisit when a
   Java CVE with a spliced literal appears.
+
+- **W4-1 — `open-redirect` (CWE-601, O5f).** ✅ Oracle `redirect-target`
+  (`internal/experiment/o5.go`, same marker and capture contract as O5a–e;
+  the harness's response stub prints the issued redirect as a `Location:`
+  line). The ambiguity reason is now per oracle (`structuralOracle.ambiguous`)
+  instead of the SQL wording for every O5 member. Catalogue `properties-10`
+  property `open-redirect-1` (A01; effects on Servlet `sendRedirect`
+  (javax/jakarta), Spring Security `RedirectStrategy`, Spring `RedirectView`,
+  `HttpHeaders.setLocation`, `ResponseEntity.location`, JAX-RS
+  `Response.seeOther/temporaryRedirect/location`; sanitizers Spring Security
+  `UrlUtils.isValidRedirectUrl`, ESAPI redirect-location validators;
+  exemplars Tomcat CVE-2023-41080 (FORM auth `//` saved request) and Liferay
+  CVE-2024-25609 (`HtmlUtil.escapeRedirect` `//` bypass)); negative control
+  `testdata/controls/open-redirect/SafeRedirect.java` + corpus FP; real-Java
+  test: a prefix-checking redirect (`startsWith("/")` or the own origin as a
+  string) violates on scheme-relative, backslash, tab-split, userinfo and
+  suffix-host targets, the control holds. **Open:** held-out pilot —
+  candidates Apache Shiro `shiro-web` CVE-2023-46750 and Jenkins core
+  CVE-2026-53437 (tab/newline in the redirect URL); not exemplars.
