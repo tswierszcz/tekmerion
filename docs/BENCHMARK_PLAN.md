@@ -40,7 +40,7 @@ Tekmerion reads the advisory through the intake spec: `cve.id` plus
 
 | Arm | What runs | Output |
 |---|---|---|
-| **T** | Tekmerion per (library, CVE): `prepare` → `intake` (goal `confirm_cve`, or `confirm_and_find_variants` for §5 extras) → `recon` → `hunt -intake` → `experiment` → `validate`. Hunt `anthropic/claude-sonnet-5.5` (GLM `z-ai` + `use_json_schema` fallback on refusal), validate `google/gemini-3.8-flash`. | candidates with labels `confirmed` / `needs_validation` / `rejected`, export |
+| **T** | Tekmerion per (library, CVE): `prepare` → `intake` (goal `confirm_cve`, or `confirm_and_find_variants` for §5 extras) → `recon` → `hunt -intake` (advisory-guided: no patch, units selected by the code the advisory names, advisory shown to Hunt as untrusted context — #111) → `experiment` → `validate`. Hunt `anthropic/claude-sonnet-5.5` (GLM `z-ai` + `use_json_schema` fallback on refusal), validate `google/gemini-3.8-flash`. | candidates with labels `confirmed` / `needs_validation` / `rejected`, export |
 | **M** | Mythos, run by the user on the same package | SARIF 2.1.0 per library |
 
 Tekmerion's intake spec holds one CVE, so a library with *k* listed CVEs is
@@ -59,7 +59,8 @@ dropped.
 
 1. **Matching to the CVE list** (main metric, §5): each Mythos result is
    matched against the fix-commit ground truth (file + method/line range
-   touched by the fix). Matching is done by the organiser's scorer, not by
+   touched by the fix). Matching is done by the organiser's scorer
+   (`tekmerion bench-score`), not by
    either tool. If Mythos tags a result with a CVE id, that tag is recorded
    but not required.
 2. **Adjudication on equal footing** (optional, for precision): `tekmerion
@@ -108,7 +109,12 @@ reported as a coverage limit, not a miss).
    pilots) — needed for "proven".
 4. T paid runs (≈ $1–1.5 per CVE from the pilots).
 5. M: user runs Mythos on the same packages, returns SARIF.
-6. Scoring (§5) against the fix commits; optional M adjudication (§4.2).
+6. Scoring (§5) against the fix commits; optional M adjudication (§4.2):
+   `tekmerion bench-score -cve ID -patch FIX.patch -work PREPARED
+   -export T_EXPORT -sarif MYTHOS.sarif -tool mythos` — a result is
+   *located* on a changed line or inside a method that contains one (method
+   boundaries from the prepared source index), *proven* when located and
+   labelled `confirmed`, else *extra*.
 7. Report `docs/pilots/benchmark-20-metrics.md`: per-CVE table (located /
    proven / missed stage / cost) for both tools, extras, failure analysis;
    corpus entries for every adjudicated result.
