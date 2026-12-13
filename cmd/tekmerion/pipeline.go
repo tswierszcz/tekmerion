@@ -88,7 +88,7 @@ func cmdHunt(ctx context.Context, args []string) error {
 	semgrepRules := fs.String("semgrep-rules", "", "local Semgrep rule file/dir; scans prepared src/ offline and feeds the SAST selector (mutually exclusive with -sast)")
 	semgrepBin := fs.String("semgrep-bin", "", "explicit Semgrep binary path for -semgrep-rules")
 	reopen := fs.String("reopen", "", "earlier -sast Hunt state; its dormant sinks this Recon graph now reaches are reported as reopened (needs -sast)")
-	intakeDir := fs.String("intake", "", "saved intake (tekmerion intake -out DIR) with goal confirm_cve or confirm_and_find_variants: its patch selects the units and its confirmation budget applies")
+	intakeDir := fs.String("intake", "", "saved intake (tekmerion intake -out DIR) with goal confirm_cve or confirm_and_find_variants: its patch (or, without one, the code its saved advisory text names) selects the units, the advisory is shown to Hunt, and its confirmation budget applies")
 	variants := fs.Bool("variants", false, "with -intake: the variant_hunting stage (goal confirm_and_find_variants, its variant_hunting budget); needs -confirmed and -variant-sarif")
 	confirmed := fs.String("confirmed", "", "with -variants: validation state that confirmed a candidate from an experiment run with this -intake")
 	variantSARIF := fs.String("variant-sarif", "", "with -variants: SARIF 2.1.0 variant leads (tekmerion sweep, semgrep); the units they fall inside are planned, minus the confirmed candidate's")
@@ -347,7 +347,16 @@ func loadIntake(dir, stage string) (*hunt.Intake, *state.BudgetConfig, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	docs, err := intake.LoadAdvisories(dir, p)
+	if err != nil {
+		return nil, nil, err
+	}
+	var advisory []hunt.AdvisoryText
+	for _, d := range docs {
+		advisory = append(advisory, hunt.AdvisoryText{Name: d.Name, SHA256: d.SHA256, Text: d.Text})
+	}
 	return &hunt.Intake{
+		Advisory:            advisory,
 		CVE:                 p.CVEPackage.ID,
 		Goal:                p.Goal,
 		Property:            p.Property,

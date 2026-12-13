@@ -90,3 +90,17 @@ func TestMarkdownHeldOutExemplars(t *testing.T) {
 		t.Fatalf("held-out exemplars not surfaced:\n%s", md)
 	}
 }
+
+func TestWriteIntakeAdvisory(t *testing.T) {
+	var b strings.Builder
+	writeIntake(&b, &hunt.IntakeProvenance{CVE: "CVE-2023-25613", Goal: "confirm_cve", Stage: "confirmation", Selected: []string{"u1", "u2"},
+		Advisory: &hunt.AdvisoryProvenance{Basis: hunt.AdvisoryBasis, Matches: []hunt.AdvisoryHit{{UnitID: "u1"}, {UnitID: "u2"}}}})
+	if s := b.String(); !strings.Contains(s, "Advisory-guided (advisory-named-code, no patch): 2 unit(s)") || strings.Contains(s, "Patch-guided") {
+		t.Fatalf("advisory intake rendering: %s", s)
+	}
+	b.Reset()
+	writeIntake(&b, &hunt.IntakeProvenance{CVE: "CVE-1", Selected: []string{"u1"}, Direct: []string{"u1"}, AdvisoryShown: []string{"sha256:a"}})
+	if s := b.String(); !strings.Contains(s, "Patch-guided: 1") || !strings.Contains(s, "advisory text is shown to Hunt") {
+		t.Fatalf("patch intake with advisory: %s", s)
+	}
+}

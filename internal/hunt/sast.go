@@ -173,25 +173,46 @@ func reopened(prior []UnreachedFinding, hits []sast.Finding, spans []sast.UnitSp
 // entry and build-verified witness-path methods (for the SAST and intake
 // selectors) and the classes of those methods (for the intake caller tier).
 // It also returns the prepared source index the spans were resolved through.
-func plannedUnits(ctx context.Context, s *state.Store, work string, coverage []state.CoverageUnit) ([]sast.UnitSpan, map[string][]string, *sourceindex.Index, error) {
+func plannedUnits(ctx context.Context, s *state.Store, work string, coverage []state.CoverageUnit) ([]sast.UnitSpan, map[string][]string, map[string][]string, *sourceindex.Index, error) {
 	ix, err := sourceindex.Load(filepath.Join(work, "source-index.json"))
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	spans := []sast.UnitSpan{}
 	classes := map[string][]string{}
+	methods := map[string][]string{}
 	for _, u := range coverage {
 		if u.Status != "planned" {
 			continue
 		}
 		var unit recon.UnitPayload
 		if err := decode(ctx, s, u.PayloadSHA, &unit); err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		spans = append(spans, unitSpan(u.ID, unit.Entry, ix))
 		classes[u.ID] = unitClasses(unit.Entry)
+		methods[u.ID] = unitMethods(unit.Entry)
 	}
-	return spans, classes, ix, nil
+	return spans, classes, methods, ix, nil
+}
+
+// unitMethods lists, sorted and de-duplicated, the names of a unit's entry
+// method and of every method on its saved witness paths.
+func unitMethods(e recon.Entry) []string {
+	set := map[string]bool{e.Method.Name: true}
+	for _, wp := range e.Witness {
+		for _, wm := range wp.Methods {
+			set[wm.Method.Name] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for m := range set {
+		if m != "" {
+			out = append(out, m)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // unitClasses lists, sorted and de-duplicated, the classes of a unit's entry

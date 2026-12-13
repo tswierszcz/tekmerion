@@ -132,3 +132,44 @@ func TestPackageHashIgnoresDefaultedRetrievedAt(t *testing.T) {
 		t.Fatal("a stated retrieved_at must stay part of the package hash")
 	}
 }
+
+func TestSaveLoadAdvisories(t *testing.T) {
+	dir := t.TempDir()
+	text := "An LDAP Injection vulnerability exists in the LdapIdentityBackend of Apache Kerby before 2.0.3.\n"
+	if err := os.WriteFile(filepath.Join(dir, "CVE-2023-25613.txt"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	spec := Spec{
+		Schema: SpecSchema, Goal: GoalConfirmCVE,
+		Target:  TargetInput{Source: &SourceInput{Repository: "https://example.invalid/kerby", Revision: strings.Repeat("b", 40)}},
+		CVE:     &CVEInput{ID: "CVE-2023-25613", References: []ReferenceInput{{File: "CVE-2023-25613.txt"}, {URL: "https://example.invalid/advisory"}}},
+		Budgets: StageBudgets{Confirmation: testBudget("1")},
+	}
+	raw, _ := json.Marshal(spec)
+	p, err := PrepareSpec(spec, raw, dir, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "out")
+	if err := Save(out, p); err != nil {
+		t.Fatal(err)
+	}
+	got, patch, err := Load(out)
+	if err != nil || patch != nil {
+		t.Fatalf("load: %v %q", err, patch)
+	}
+	docs, err := LoadAdvisories(out, got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(docs) != 1 || string(docs[0].Text) != text || docs[0].Name != "01-CVE-2023-25613.txt" {
+		t.Fatalf("advisories: %+v", docs)
+	}
+	// The saved text is bound to the package hash.
+	if err := os.WriteFile(filepath.Join(out, AdvisoryDir, docs[0].Name), []byte(text+"the fix is in Foo.bar\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadAdvisories(out, got); err == nil {
+		t.Fatal("tampered advisory accepted")
+	}
+}

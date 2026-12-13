@@ -213,6 +213,14 @@ func writeIntake(b *strings.Builder, in *hunt.IntakeProvenance) {
 		v := in.Variants
 		c := v.Confirmation
 		fmt.Fprintf(b, " Gated on validation %s, which labelled candidate `%s` **%s** (experiment %s, Hunt selection %s). Variant leads: SARIF `%s`, %d finding(s), rules %s; %d unit(s) planned, %d excluded as the confirmed candidate's own, %d lead(s) on no unit.\n", c.ValidationRunID, short(c.CandidateID), c.Label, c.ExperimentRunID, c.HuntSelection, v.SARIFSHA, v.Findings, cell(strings.Join(v.RuleIDs, ", ")), len(v.Selected), len(v.ExcludedConfirmed), len(v.Unreached))
+	case in.Advisory != nil:
+		a := in.Advisory
+		if a.Fallback {
+			fmt.Fprintf(b, " Advisory-guided (%s, no patch): the advisory names no planned unit's code, so all %d planned unit(s) were selected.", a.Basis, len(in.Selected))
+		} else {
+			fmt.Fprintf(b, " Advisory-guided (%s, no patch): %d unit(s) whose entry or witness code the advisory names.", a.Basis, len(a.Matches))
+		}
+		b.WriteString(" The advisory steers selection and is shown to Hunt as untrusted context; it is never evidence.\n")
 	default:
 		fmt.Fprintf(b, " Patch-guided: %d unit(s) contain a patched line.", len(in.Direct))
 		if ct := in.CallerTier; ct != nil {
@@ -222,7 +230,11 @@ func writeIntake(b *strings.Builder, in *hunt.IntakeProvenance) {
 				fmt.Fprintf(b, " Caller tier (%s) selected no unit within %d class hops.", ct.Basis, ct.MaxHops)
 			}
 		}
-		b.WriteString(" The patch only steers selection; it is never shown to the model.\n")
+		b.WriteString(" The patch only steers selection; it is never shown to the model.")
+		if len(in.AdvisoryShown) > 0 {
+			b.WriteString(" The advisory text is shown to Hunt as untrusted context.")
+		}
+		b.WriteString("\n")
 	}
 	if len(in.Gaps) > 0 {
 		b.WriteString("\n")
