@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "pilot_kerby-ldap-backend_2.0.2_ldap-filter-injection",
+  "target": "github.com/apache/directory-kerby",
+  "revision": "5b4cf459eece6ec96cf0e4b12572400d395decb0",
+  "property": "ldap-filter-injection-1",
+  "unit": "org.apache.kerby.kerberos.kdc.identitybackend.LdapIdentityBackend#doGetIdentity(Ljava/lang/String;)Lorg/apache/kerby/kerberos/kerb/request/KrbIdentity;",
+  "verdict": "true_positive",
+  "cve": "CVE-2023-25613",
+  "provenance": "confirmed held-out pilot (pre-fix org.apache.kerby:ldap-backend 2.0.2, tag kerby-all-2.0.2; fixed in 2.0.3 by commit a8901ed813d7453beacbcf174bac46f35940feea); offline recon -> hunt(anthropic/claude-sonnet-5.5) -> experiment(O5d filter-structure, principal name 'x)(<marker>=*') -> validate(google/gemini-3.8-flash) reached confirmed, verifier supported every claim with reproduced recorded and fresh-worker replay. First held-out pilot for ldap-filter-injection-1; Kerby is not a catalogue exemplar.",
+  "note": "LdapIdentityBackend.doGetIdentity builds its search filter with String.format(\"(&(objectclass=krb5principal)(krb5PrincipalName=%s))\", principalName) and passes it unchanged to LdapConnection.search over the configured base DN with subtree scope. The principal name, which reaches the method through the public getIdentity API (and from doAddIdentity/doUpdateIdentity), is never RFC 4515-escaped, so ')' '(' '*' '\\' and NUL can close the krb5PrincipalName assertion and add filter items; the first matching entry's DN is then looked up and returned as the identity."
+}
