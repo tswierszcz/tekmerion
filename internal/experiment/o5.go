@@ -15,9 +15,9 @@ import (
 // minus the harness-result line (so an exception message echoing the payload
 // never counts) and every promoted file under /case and /tmp — and the
 // property is violated only when M appears as structure: an HTML element or
-// attribute, the start of a new log/header line, a bare SQL token, or an LDAP
-// filter attribute description. M as data (escaped, quoted, inside a literal,
-// comment or assertion value) holds.
+// attribute, the start of a new log/header line, a bare SQL token, an LDAP
+// filter attribute description, or a bare XPath token. M as data (escaped,
+// quoted, inside a literal, comment or assertion value) holds.
 //
 // The harness must place M only where it can become structure through the
 // target's own failure to encode it: never at the start of a line it prints
@@ -25,8 +25,8 @@ import (
 
 // markerPrefix starts every O5 marker. tkm + 16 lowercase hex characters is a
 // valid HTML tag and attribute name, SQL identifier, LDAP attribute
-// description and log token, so a
-// payload can use it in any of those positions.
+// description, XPath name and log token, so a payload can use it in any of
+// those positions.
 const markerPrefix = "tkm"
 
 func newMarker() (string, error) {
@@ -77,6 +77,12 @@ var (
 		parse:    filterStructure,
 		held:     "the per-case marker stayed inside an LDAP assertion value in the captured filter",
 		violated: "the per-case marker became an LDAP attribute description or matching rule in the captured filter, so caller input left the assertion value it was bound to",
+	}
+	xpathStructureOracle = structuralOracle{
+		name:     "xpath-structure",
+		parse:    xpathStructure,
+		held:     "the per-case marker stayed inside an XPath string literal or comment in the captured expression",
+		violated: "the per-case marker appeared as a bare XPath token in the captured expression, so caller input left the string literal it was bound to",
 	}
 )
 
@@ -473,4 +479,62 @@ func filterStructure(doc []byte, marker string) ([]string, []string) {
 		i = k
 	}
 	return out, nil
+}
+
+// xpathStructure reads the captured text as XPath expressions and reports the
+// marker as structural when it is part of a bare token (a name test, function
+// name, axis, variable or operator word) rather than inside a string literal
+// or an XPath 2.0+ comment "(: ... :)". XPath has no backslash escapes. The
+// versions disagree on a doubled delimiter inside a literal (XPath 2.0+ reads
+// it as one quote, XPath 1.0 as the end of one literal and the start of the
+// next), but both readings put every other character on the same side of a
+// literal boundary, so one lexer serves both and no reading is ambiguous.
+func xpathStructure(doc []byte, marker string) ([]string, []string) {
+	q := string(doc)
+	lq := strings.ToLower(q)
+	n := len(q)
+	isName := func(c byte) bool {
+		return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.' || c >= 0x80
+	}
+	for i := 0; i < n; {
+		c := q[i]
+		switch {
+		case c == '(' && i+1 < n && q[i+1] == ':':
+			// Comments nest; an unterminated one runs to the end.
+			depth, j := 0, i
+			for j < n {
+				if j+1 < n && q[j] == '(' && q[j+1] == ':' {
+					depth++
+					j += 2
+				} else if j+1 < n && q[j] == ':' && q[j+1] == ')' {
+					depth--
+					j += 2
+					if depth == 0 {
+						break
+					}
+				} else {
+					j++
+				}
+			}
+			i = j
+		case c == '\'' || c == '"':
+			if j := strings.IndexByte(q[i+1:], c); j >= 0 {
+				i += 1 + j + 1
+			} else {
+				i = n
+			}
+		case isName(c):
+			j := i
+			for j < n && isName(q[j]) {
+				j++
+			}
+			if strings.Contains(lq[i:j], marker) {
+				return []string{"xpath: the marker is a bare XPath token"}, nil
+			}
+			i = j
+		default:
+			i++
+		}
+	}
+	return nil, nil
 }

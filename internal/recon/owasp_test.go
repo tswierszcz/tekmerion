@@ -2,6 +2,7 @@ package recon
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tswierszcz/tekmerion/internal/jsonx"
@@ -111,7 +112,7 @@ func TestNegativeSpacePresentAndValidated(t *testing.T) {
 		"file-read-confinement", "xml-external-entity", "unsafe-deserialization",
 		"expression-injection", "outbound-request", "resource-exhaustion",
 		"markup-injection", "log-and-header-injection", "query-injection",
-		"ldap-filter-injection",
+		"ldap-filter-injection", "xpath-injection",
 	} {
 		p, err := selectProperty(id)
 		if err != nil {
@@ -140,7 +141,11 @@ func TestWave1PropertiesCatalogued(t *testing.T) {
 		"log-and-header-injection": {"log-and-header-injection-1", "A09", "line-structure"},
 		"query-injection":          {"query-injection-1", "A05", "query-structure"},
 		"ldap-filter-injection":    {"ldap-filter-injection-1", "A05", "filter-structure"},
+		"xpath-injection":          {"xpath-injection-1", "A05", "xpath-structure"},
 	}
+	// noPublicExemplar names properties whose catalogue status records why no
+	// public CVE can serve as an exemplar; every other property needs one.
+	noPublicExemplar := map[string]bool{"xpath-injection": true}
 	for id, w := range want {
 		p, err := selectProperty(id)
 		if err != nil {
@@ -149,8 +154,14 @@ func TestWave1PropertiesCatalogued(t *testing.T) {
 		if p.Version != w.version || p.OWASP != w.owasp || p.Oracle != w.oracle || p.EvidenceClass != "observable" {
 			t.Errorf("%s mismatch: got version=%q owasp=%q oracle=%q class=%q", id, p.Version, p.OWASP, p.Oracle, p.EvidenceClass)
 		}
-		if len(p.Exemplars) == 0 || len(p.SASTRules) == 0 || len(p.EffectCalls) == 0 {
-			t.Errorf("%s missing exemplars/sast_rules/effect_calls", id)
+		if len(p.SASTRules) == 0 || len(p.EffectCalls) == 0 {
+			t.Errorf("%s missing sast_rules/effect_calls", id)
+		}
+		switch {
+		case noPublicExemplar[id] && (len(p.Exemplars) != 0 || !strings.Contains(p.Status, "No exemplar")):
+			t.Errorf("%s: exemplar exemption needs no exemplars and a status saying why", id)
+		case !noPublicExemplar[id] && len(p.Exemplars) == 0:
+			t.Errorf("%s missing exemplars", id)
 		}
 	}
 }
