@@ -152,6 +152,8 @@ Steps 2–6 run from one organiser file, `tekmerion-bench-series-1`
   optional hand-written `experiment` spec, `skip` — sits in the series.
 - Prepared input: `prepared_work`, or `project` (tekmerion-project-1 build
   recipe) + `checkout` for `prepare`.
+- `hunt_model` on a library overrides the series' Hunt model (GLM `z-ai`
+  with `use_json_schema` where Sonnet refuses the class).
 - `tekmerion bench-run -series S -out DIR [-offline] [-only LIB[/CVE]]`:
   per library `prepare` (unless given) and one offline Recon per hold-out
   set — a CVE that is a catalogue exemplar of its property gets `recon

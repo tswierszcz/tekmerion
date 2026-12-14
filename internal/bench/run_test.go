@@ -180,8 +180,12 @@ func TestRunnerPaidAndResume(t *testing.T) {
 	s, out := fixture(t)
 	f := newFake(t)
 	f.validateFails = true
+	s.Libraries[0].HuntModel = "/models/glm.json"
 	r := &Runner{Series: s, Out: out, Mode: ModePaid, Exec: f}
 	err := r.RunAll(context.Background())
+	if log, _ := os.ReadFile(filepath.Join(out, "ldap", "CVE-2099-0001", "hunt.log")); !strings.Contains(string(log), "-model /models/glm.json") {
+		t.Fatalf("library hunt_model not used: %s", log)
+	}
 	if err == nil || !strings.Contains(err.Error(), "unfinished") {
 		t.Fatalf("a failed validation must leave the CVE unfinished, got %v", err)
 	}

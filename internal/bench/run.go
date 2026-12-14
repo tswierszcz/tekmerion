@@ -387,7 +387,11 @@ func (r *Runner) cve(ctx context.Context, l *Library, lr *LibraryRun, c PackageC
 		if r.Mode == ModeOffline {
 			args = append(args, "-offline")
 		} else {
-			args = append(args, "-model", r.Series.Path(r.Series.HuntModel), "-prices", r.Series.Path(r.Series.Prices))
+			model := r.Series.HuntModel
+			if l.HuntModel != "" {
+				model = l.HuntModel
+			}
+			args = append(args, "-model", r.Series.Path(model), "-prices", r.Series.Path(r.Series.Prices))
 		}
 		if err := r.Exec.Run(ctx, filepath.Join(dir, "hunt.log"), args...); err != nil {
 			return err
