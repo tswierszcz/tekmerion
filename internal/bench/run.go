@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -347,6 +348,9 @@ func (r *Runner) recon(ctx context.Context, l *Library, lr *LibraryRun, property
 	if err := step(lr.Steps, key, state, save, func() error {
 		r.logf("%s: %s", l.ID, key)
 		args := []string{"recon", "-work", lr.Work, "-ariadne", r.Series.Path(r.Series.Ariadne), "-state", state, "-offline", "-property", property}
+		if r.Series.ReconMaxContextBytes > 0 {
+			args = append(args, "-max-context-bytes", strconv.Itoa(r.Series.ReconMaxContextBytes))
+		}
 		for _, id := range LibraryHoldOuts(l, property) {
 			args = append(args, "-hold-out-exemplar", id)
 		}

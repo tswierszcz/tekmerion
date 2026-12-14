@@ -31,8 +31,9 @@ type ScanRun struct {
 
 // PropertyScan is one property of the scan.
 type PropertyScan struct {
-	Property string `json:"property"`
-	Recon    string `json:"recon"`
+	Property   string `json:"property"`
+	Recon      string `json:"recon"`
+	ReconError string `json:"recon_error,omitempty"`
 	// Planned are the property's planned Recon units; Guided the ones a
 	// CVE-guided Hunt already covered, which the waves skip.
 	Planned    int       `json:"planned_units"`
@@ -95,15 +96,22 @@ func (r *Runner) scan(ctx context.Context, l *Library, lr *LibraryRun) error {
 		byProp[p.Property] = i
 	}
 	for _, prop := range ScanOrder(l) {
-		rc, err := r.recon(ctx, l, lr, prop)
-		if err != nil {
-			return fail(err)
-		}
 		if _, ok := byProp[prop]; !ok {
 			rec.Properties = append(rec.Properties, PropertyScan{Property: prop})
 			byProp[prop] = len(rec.Properties) - 1
 		}
 		ps := &rec.Properties[byProp[prop]]
+		rc, err := r.recon(ctx, l, lr, prop)
+		if err != nil {
+			// A property whose Recon cannot be built (for example its API
+			// context exceeds the cap) is recorded and skipped; the rest of
+			// the scan goes on. Raise recon_max_context_bytes to include it.
+			ps.ReconError = err.Error()
+			ps.Planned, ps.Waves = 0, nil
+			rec.Errors = append(rec.Errors, prop+" recon: "+err.Error())
+			continue
+		}
+		ps.ReconError = ""
 		ps.Recon = rc
 		if err := step(rec.Steps, "plan:"+prop, "", save, func() error {
 			units, err := r.plannedUnits(ctx, rc)

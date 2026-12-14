@@ -62,6 +62,10 @@ type Series struct {
 	// ScanWaveUnits is the number of Recon units per full-scan Hunt wave
 	// (default 16, at most 64).
 	ScanWaveUnits int `json:"scan_wave_units,omitempty"`
+	// ReconMaxContextBytes, when set, raises every bench Recon's source/API
+	// context cap (recon -max-context-bytes), for libraries whose API is too
+	// large for the default under some property.
+	ReconMaxContextBytes int `json:"recon_max_context_bytes,omitempty"`
 	// ExternalTool names the compared tool in reports (default "external").
 	ExternalTool string    `json:"external_tool,omitempty"`
 	Libraries    []Library `json:"libraries"`
