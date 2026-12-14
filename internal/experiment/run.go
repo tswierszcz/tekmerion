@@ -574,7 +574,12 @@ func runCase(ctx context.Context, s *state.Store, dir string, m Manifest, spec S
 		return o, err
 	}
 	cp = append(cp, plan.Classpath...)
+	caseScale := c.Scale
+	if caseScale <= 0 {
+		caseScale = 1
+	}
 	argv := []string{"java", "-XX:-UsePerfData", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xss1m", fmt.Sprintf("-Xmx%dm", spec.HeapMB), "-Djava.io.tmpdir=/tmp",
+		fmt.Sprintf("-Dtekmerion.scale=%d", caseScale),
 		"-cp", strings.Join(cp, ":"), "/harness/" + m.HarnessName, "/case/jail"}
 	argv = append(argv, substituteMarker(c.Args, plan.Marker)...)
 	argv = append(argv, plan.Args...)
@@ -588,7 +593,11 @@ func runCase(ctx context.Context, s *state.Store, dir string, m Manifest, spec S
 	if err != nil {
 		return o, err
 	}
-	o.Metrics = &CaseMetrics{Scale: c.Scale, DurationMS: r.DurationMS, CPUTimeMS: r.CPUTimeMS, PeakRSSBytes: r.PeakRSSBytes}
+	inputBytes := 0
+	for _, a := range c.Args {
+		inputBytes += len(a)
+	}
+	o.Metrics = &CaseMetrics{Scale: c.Scale, DurationMS: r.DurationMS, CPUTimeMS: r.CPUTimeMS, PeakRSSBytes: r.PeakRSSBytes, InputBytes: int64(inputBytes), AllocatedBytes: parseAllocatedBytes(r.Stdout)}
 	if o.SandboxSHA, err = put(ctx, s, r); err != nil {
 		return o, err
 	}
@@ -633,6 +642,24 @@ func runCase(ctx context.Context, s *state.Store, dir string, m Manifest, spec S
 	o.Escapes, o.Assertion = v.Violations, v.Assertion
 	o.Outcome, o.Reason = classify(r, o.Harness, err, v)
 	return o, nil
+}
+
+// parseAllocatedBytes reads the last "tekmerion-metric allocated_bytes <n>"
+// line a measure_allocation harness prints; it returns 0 when absent or when
+// the platform reported -1 (no usable signal).
+func parseAllocatedBytes(stdout []byte) int64 {
+	const prefix = "tekmerion-metric allocated_bytes "
+	var got int64
+	for _, line := range bytes.Split(stdout, []byte("\n")) {
+		s := strings.TrimSpace(string(line))
+		if !strings.HasPrefix(s, prefix) {
+			continue
+		}
+		if n, err := strconv.ParseInt(strings.TrimSpace(s[len(prefix):]), 10, 64); err == nil && n > 0 {
+			got = n
+		}
+	}
+	return got
 }
 
 func harnessReport(stdout []byte) (*HarnessReport, error) {
