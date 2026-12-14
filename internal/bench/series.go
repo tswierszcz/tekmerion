@@ -69,8 +69,11 @@ type Library struct {
 	Checkout     string `json:"checkout,omitempty"`
 	// ExternalSARIF is the compared tool's SARIF for this library, scored by
 	// bench-report against every CVE of the library.
-	ExternalSARIF string                  `json:"external_sarif,omitempty"`
-	CVEs          map[string]OrganiserCVE `json:"cves"`
+	ExternalSARIF string `json:"external_sarif,omitempty"`
+	// HuntModel overrides the series' Hunt model for this library (a model
+	// that does not refuse the library's vulnerability class).
+	HuntModel string                  `json:"hunt_model,omitempty"`
+	CVEs      map[string]OrganiserCVE `json:"cves"`
 
 	pkg Package
 }
