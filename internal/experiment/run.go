@@ -190,20 +190,28 @@ func Start(ctx context.Context, o Options) error {
 		if len(m.OccurrenceSHAs) == 0 {
 			return fmt.Errorf("harness_from candidate: the candidate has no recorded occurrence")
 		}
-		var occ hunt.Occurrence
-		if err := decode(ctx, parent, m.OccurrenceSHAs[0], &occ); err != nil {
-			return fmt.Errorf("harness_from candidate: %w", err)
+		// A candidate found from several units has one occurrence per unit,
+		// and Hunt may propose the harness in only some of them: take the
+		// first occurrence (in recorded order) that has one.
+		for _, sha := range m.OccurrenceSHAs {
+			var occ hunt.Occurrence
+			if err := decode(ctx, parent, sha, &occ); err != nil {
+				return fmt.Errorf("harness_from candidate: %w", err)
+			}
+			if occ.Hypothesis.Harness != nil {
+				tmpl = occ.Hypothesis.Harness
+				break
+			}
 		}
-		if occ.Hypothesis.Harness == nil {
-			return fmt.Errorf("harness_from candidate: the Hunt candidate proposed no harness")
+		if tmpl == nil {
+			return fmt.Errorf("harness_from candidate: no occurrence of the Hunt candidate proposed a harness")
 		}
-		tmpl = occ.Hypothesis.Harness
 		if err := spec.checkMarkerPlacement(tmpl); err != nil {
 			return fmt.Errorf("harness_from candidate: %w", err)
 		}
 	}
 	if tmpl != nil {
-		source, invoked, rerr := tmpl.Render(v.Index)
+		source, invoked, rerr := tmpl.RenderWith(v.Index, harness.ClasspathLookup(filepath.Join(o.Work, "out"), v.Run.Artifacts.Classpath))
 		if rerr != nil {
 			return fmt.Errorf("harness template: %w", rerr)
 		}

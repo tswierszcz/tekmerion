@@ -22,6 +22,13 @@ const HarnessSchema = "tekmerion-harness-result-1"
 // tokens, never operator code, and javac against the pinned classpath is the
 // backstop for support references.
 func (t Template) Render(index *sourceindex.Index) (source, invoked string, err error) {
+	return t.RenderWith(index, nil)
+}
+
+// RenderWith is Render with a classpath lookup, so a call.method that
+// setup.class inherits from a superclass outside the prepared source index (a
+// dependency) resolves to that declaring class and descriptor.
+func (t Template) RenderWith(index *sourceindex.Index, lookup ClassLookup) (source, invoked string, err error) {
 	if err := t.ValidateStructure(); err != nil {
 		return "", "", err
 	}
@@ -36,6 +43,16 @@ func (t Template) Render(index *sourceindex.Index) (source, invoked string, err 
 		declaring = t.Setup.Class
 	}
 	descriptor, err := resolveMethod(index, declaring, t.Call.Method, t.Call.Descriptor)
+	if err != nil && t.Call.DeclaringClass == "" {
+		// The method may be inherited and the proposal named no
+		// declaring_class: accept the one declaring class the target has
+		// for it (javac then checks the call compiles on setup.class).
+		if d, dd, ierr := inheritedFromClasspath(lookup, t.Setup.Class, t.Call.Method, t.Call.Descriptor); ierr == nil {
+			declaring, descriptor, err = d, dd, nil
+		} else if lookup != nil {
+			err = ierr
+		}
+	}
 	if err != nil {
 		return "", "", err
 	}
@@ -127,6 +144,7 @@ func (t Template) Render(index *sourceindex.Index) (source, invoked string, err 
 	w("        System.out.println(\"{\\\"schema_version\\\":\\\"%s\\\",\\\"invoked\\\":\\\"%s\\\",\\\"exception\\\":\" + quote(exception) + \"}\");\n", HarnessSchema, javaStringEscape(invoked))
 	w("    }\n")
 	b.WriteString(quoteMethod)
+	b.WriteString(recordMethod)
 	w("}\n")
 	return b.String(), invoked, nil
 }
@@ -190,6 +208,8 @@ func (t Template) renderValue(v Value) (string, error) {
 		// A single-method String->String mapper that returns its input
 		// unchanged: the identity name mapper the zip-slip pilots pass.
 		return fmt.Sprintf("new %s() { public String %s(String n) { return n; } }", iface, method), nil
+	case v.Recorder != "":
+		return fmt.Sprintf("((%[1]s) java.lang.reflect.Proxy.newProxyInstance(%[2]s.class.getClassLoader(), new Class<?>[]{%[1]s.class}, %[2]s::record))", v.Recorder, GeneratedHarnessName), nil
 	case v.New != nil:
 		a, err := t.renderArgs(v.New.Args)
 		if err != nil {
@@ -268,6 +288,35 @@ const quoteMethod = `    static String quote(String s) {
             else q.append(c);
         }
         return q.append('"').toString();
+    }
+`
+
+// recordMethod is the invocation handler of {"recorder": ...} stand-ins. Each
+// CharSequence argument is printed after a fixed prefix, so a recorded value
+// never starts a line itself (the line-structure oracle sees a marker at a
+// line start only through a line break inside the value). Object's own
+// methods behave normally; every other call returns a neutral default.
+const recordMethod = `    static Object record(Object proxy, java.lang.reflect.Method m, Object[] args) {
+        switch (m.getName()) {
+            case "equals": if (m.getParameterCount() == 1) return proxy == args[0]; break;
+            case "hashCode": if (m.getParameterCount() == 0) return System.identityHashCode(proxy); break;
+            case "toString": if (m.getParameterCount() == 0) return "tekmerion-recorder"; break;
+        }
+        if (args != null) {
+            for (Object o : args) {
+                if (o instanceof CharSequence) System.out.println("tekmerion-recorded " + m.getName() + ": " + o);
+            }
+        }
+        Class<?> r = m.getReturnType();
+        if (r == boolean.class) return false;
+        if (r == char.class) return (char) 0;
+        if (r == byte.class) return (byte) 0;
+        if (r == short.class) return (short) 0;
+        if (r == int.class) return 0;
+        if (r == long.class) return 0L;
+        if (r == float.class) return 0f;
+        if (r == double.class) return 0d;
+        return null;
     }
 `
 

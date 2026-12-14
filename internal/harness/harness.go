@@ -3,6 +3,7 @@ package harness
 import (
 	"fmt"
 	"regexp"
+	"sort"
 )
 
 // A harness template renders the Java harness from typed holes instead of
@@ -87,6 +88,14 @@ type Value struct {
 	Identity string  `json:"identity,omitempty"`
 	Field    string  `json:"field,omitempty"`
 	New      *New    `json:"new,omitempty"`
+	// Recorder is a Java interface the harness implements with a recording
+	// stand-in (java.lang.reflect.Proxy): every call prints each CharSequence
+	// argument on its own "tekmerion-recorded <method>: <arg>" line and
+	// returns a neutral default (false, 0, null). It replaces an external
+	// service the target talks to (an LDAP connection, a JDBC connection, a
+	// directory context), so what the target sends becomes captured output
+	// for the O5 parsers.
+	Recorder string `json:"recorder,omitempty"`
 }
 
 var (
@@ -195,18 +204,52 @@ func (t Template) RefersTo(ref string) bool {
 	return false
 }
 
+// ArgIndices lists, sorted and de-duplicated, every case-argument index the
+// template reads ({"arg":N} at any depth).
+func (t Template) ArgIndices() []int {
+	set := map[int]bool{}
+	var vals func([]Value)
+	vals = func(vs []Value) {
+		for _, v := range vs {
+			if v.Arg != nil {
+				set[*v.Arg] = true
+			}
+			if v.New != nil {
+				vals(v.New.Args)
+			}
+		}
+	}
+	vals(t.Setup.Args)
+	vals(t.Call.Args)
+	for _, st := range t.Call.Then {
+		vals(st.Args)
+	}
+	for _, c := range t.Setup.Calls {
+		vals(c.Args)
+		for _, st := range c.Then {
+			vals(st.Args)
+		}
+	}
+	out := make([]int, 0, len(set))
+	for i := range set {
+		out = append(out, i)
+	}
+	sort.Ints(out)
+	return out
+}
+
 var descriptorPattern = regexp.MustCompile(`^\(.*\).+$`)
 
 // validate rejects a value token that sets no field or more than one.
 func (v Value) validate() error {
 	n := 0
-	for _, set := range []bool{v.Ref != "", v.Arg != nil, v.String != nil, v.Int != nil, v.Bool != nil, v.Null, v.Identity != "", v.Field != "", v.New != nil} {
+	for _, set := range []bool{v.Ref != "", v.Arg != nil, v.String != nil, v.Int != nil, v.Bool != nil, v.Null, v.Identity != "", v.Field != "", v.New != nil, v.Recorder != ""} {
 		if set {
 			n++
 		}
 	}
 	if n != 1 {
-		return fmt.Errorf("a value token sets exactly one of ref, arg, string, int, bool, null, identity, field or new")
+		return fmt.Errorf("a value token sets exactly one of ref, arg, string, int, bool, null, identity, field, new or recorder")
 	}
 	switch {
 	case v.Ref != "" && v.Ref != "dest" && v.Ref != "input" && v.Ref != "nonce" && v.Ref != "endpoint":
@@ -217,6 +260,8 @@ func (v Value) validate() error {
 		return fmt.Errorf("identity must be interface#method")
 	case v.Field != "" && !fieldPattern.MatchString(v.Field):
 		return fmt.Errorf("field must be class#FIELD")
+	case v.Recorder != "" && !fqnPattern.MatchString(v.Recorder):
+		return fmt.Errorf("recorder %q is not a Java interface name", v.Recorder)
 	case v.New != nil:
 		if !fqnPattern.MatchString(v.New.Class) {
 			return fmt.Errorf("new.class %q is not a Java class name", v.New.Class)

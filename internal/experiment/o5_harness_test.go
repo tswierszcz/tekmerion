@@ -68,6 +68,18 @@ func TestMarkerPlacementValidation(t *testing.T) {
 		"O5 template passing nonce":        {base("markup-injection-1", tmplNonce, "x"), ""},
 		"O5 checked-in harness, no marker": {base("query-injection-1", nil, "x' OR 1=1 --"), ""},
 		"placeholder outside O5":           {base("expression-injection-1", nil, "{{marker}}"), "only substituted for the O5"},
+		"template reads an argument the cases lack": {func() Spec {
+			one := 1
+			t := &harness.Template{Input: "string", Setup: harness.Setup{Class: "fx.Page", Static: true}, Call: harness.Call{Method: "render", Args: []harness.Value{{Arg: &one}}}}
+			return base("ldap-filter-injection-1", t, "x)({{marker}}=*")
+		}(), "reads case argument 1 but the case supplies 1"},
+		"marker in an argument the template ignores": {func() Spec {
+			s := base("ldap-filter-injection-1", tmplArg, "x")
+			for i := range s.Cases {
+				s.Cases[i].Args = append(s.Cases[i].Args, "x)({{marker}}=*")
+			}
+			return s
+		}(), "reads no case argument that carries"},
 		"placeholder in a non-O5 normal case": {func() Spec {
 			s := base("command-execution-1", nil, "x")
 			s.Cases[0].Args = []string{"{{marker}}"}
