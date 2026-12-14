@@ -23,6 +23,13 @@ type Limits struct {
 	MaxPages   int `json:"max_pages_per_operation"`
 	MaxBytes   int `json:"max_context_bytes"`
 	Lines      int `json:"max_excerpt_lines"`
+	// ScanEntries > 0 turns on whole-library scan planning (scanplan.go):
+	// at most this many routed entries become planned units, beyond the
+	// Recon model context, ScanPerSink per effect sink, plus ScanUnrouted
+	// exploration entries. Zero keeps the classic context-bounded plan.
+	ScanEntries  int `json:"max_scan_entries,omitempty"`
+	ScanPerSink  int `json:"scan_entries_per_sink,omitempty"`
+	ScanUnrouted int `json:"scan_exploration_entries,omitempty"`
 }
 
 func DefaultLimits() Limits {
@@ -31,6 +38,15 @@ func DefaultLimits() Limits {
 func (l Limits) Validate() error {
 	if l.MaxEntries < 1 || l.MaxEntries > 128 || l.MaxPages < 1 || l.MaxPages > 16 || l.MaxBytes < 4096 || l.MaxBytes > 1<<20 || l.Lines < 1 || l.Lines > 200 {
 		return fmt.Errorf("invalid bounded Recon context limits")
+	}
+	if l.ScanEntries < 0 || l.ScanEntries > 4096 || l.ScanUnrouted < 0 || l.ScanUnrouted > 128 || l.ScanPerSink < 0 || l.ScanPerSink > 64 {
+		return fmt.Errorf("invalid Recon scan plan limits")
+	}
+	if l.ScanEntries == 0 && (l.ScanPerSink != 0 || l.ScanUnrouted != 0) {
+		return fmt.Errorf("scan plan limits need -scan-entries")
+	}
+	if l.ScanEntries > 0 && l.ScanPerSink == 0 {
+		return fmt.Errorf("-scan-entries needs -scan-per-sink of at least 1")
 	}
 	return nil
 }
@@ -261,7 +277,46 @@ func Build(ctx context.Context, s *state.Store, verified *prepare.Verified, q ar
 			}
 		}
 	}
-	if err := a.addWitnesses(entries, c.Entries, effect, sources); err != nil {
+	witnessed := c.Entries
+	if limits.ScanEntries > 0 {
+		sinkMethod := map[string]string{}
+		if nodes := sinkNodes(entries, effect); len(nodes) > 0 {
+			records, err := a.discover("methods", "scan-sink-methods", map[string]any{"node_ids": nodes}, inventoryRecords, inventoryPages)
+			if err != nil {
+				return nil, err
+			}
+			for _, raw := range records {
+				var n node
+				if err := jsonx.Decode(raw, &n, true); err != nil {
+					return nil, err
+				}
+				if n.Method != nil {
+					sinkMethod[n.ID] = methodKey(n.Method.Method)
+				}
+			}
+		}
+		planScan(entries, effect, limits, sinkMethod)
+		witnessed = append([]Entry(nil), c.Entries...)
+		inContext := map[string]bool{}
+		for _, e := range c.Entries {
+			inContext[e.ID] = true
+		}
+		planned, routed, sinks := 0, 0, map[string]bool{}
+		for _, e := range entries {
+			if e.Scan.Tier == ScanTierRouted {
+				routed++
+				sinks[e.Scan.Sink] = true
+			}
+			if e.Scan.Planned {
+				planned++
+				if !inContext[e.ID] {
+					witnessed = append(witnessed, e)
+				}
+			}
+		}
+		c.Gaps = append(c.Gaps, fmt.Sprintf("whole-library scan plan: %d of %d API entries are in the scan plan (%d have a static call path to the property's effect calls, grouped into %d effect sinks, at most %d entries per sink and %d in all; plus at most %d without such a path); plan entries outside this context are added as planned units that Recon did not assess, and every entry of this context stays planned; graph paths rank entries and are not evidence of a flow", planned, len(entries), routed, len(sinks), limits.ScanPerSink, limits.ScanEntries, limits.ScanUnrouted))
+	}
+	if err := a.addWitnesses(entries, witnessed, effect, sources); err != nil {
 		return nil, err
 	}
 	// Retain relevant bounded calls as graph facts, without implying a complete

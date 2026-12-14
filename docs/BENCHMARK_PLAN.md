@@ -178,6 +178,25 @@ Steps 2–6 run from one organiser file, `tekmerion-bench-series-1`
   default `bench-spec` without `-fix`: no corrected control, since no CVE
   fix corrects a scan candidate; properties with no default oracle payload
   get their candidates recorded, not experimented) and `skip_scan`.
+- Scan plan (`scan_plan`, default `{"entries":128,"per_sink":2,"exploration":4}`;
+  `{"off":true}` restores the Recon-context units): each bench Recon runs
+  with `recon -scan-entries/-scan-per-sink/-scan-exploration -scan-plan`,
+  so the scan hunts the API entries with a static Ariadne path to the
+  property's effect calls, beyond the Recon model context (16 entries),
+  at most two per effect sink (the method making the effect call), plus
+  four exploration entries per property without such a path. The plan only
+  adds Recon units; guided runs select from the same Recon as before. Waves
+  hold one level each (a sink's 1st entry, its 2nd, exploration) and run
+  in `scan.json` `wave_order`: every property's 1st-per-sink waves first,
+  interleaved in proportion to each plan, then 2nd entries, exploration
+  last — the budget reaches distinct sinks before variants. Beanutils
+  offline (2026-12-14): 1019 entries per property; before, 16 per property
+  in identity order (288 units, none with an effect path in 12 properties);
+  now 249 units: property-path-reflection 139 routed → 54 sinks → 85 units;
+  file-confinement 571 and outbound-request 552 routed entries all reach a
+  single commons-logging `LogFactory` sink → 2 units each; 12 properties
+  without a path → 4 exploration units each. `bench-report` shows routed
+  entries and sinks per property.
 - One offline `recon -property P` per property per library (new flag: one
   prepared build serves every property; recorded in the Recon manifest),
   ablating every CVE of the library that is an exemplar of P.

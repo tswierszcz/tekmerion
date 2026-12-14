@@ -3,11 +3,15 @@ package bench
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/tswierszcz/tekmerion/internal/recon"
 )
 
 // ScanRun is the resumable record of a library's full scan: per catalogue
@@ -22,6 +26,12 @@ type ScanRun struct {
 	BudgetUSD  string          `json:"budget_usd"`
 	Properties []PropertyScan  `json:"properties"`
 	Steps      map[string]bool `json:"steps"`
+	// Order is the run order of the waves across properties (wave ids):
+	// waves of each property's best-ranked entry per effect sink first,
+	// interleaved across properties in proportion to their plans, then
+	// further entries per sink, then exploration. Empty in a record from
+	// before scan plans: waves then run property by property.
+	Order []string `json:"wave_order,omitempty"`
 	// Exhausted says why the scan stopped before every planned unit was
 	// hunted: the library budget was spent.
 	Exhausted  string   `json:"exhausted,omitempty"`
@@ -36,19 +46,31 @@ type PropertyScan struct {
 	ReconError string `json:"recon_error,omitempty"`
 	// Planned are the property's planned Recon units; Guided the ones a
 	// CVE-guided Hunt already covered, which the waves skip.
-	Planned    int       `json:"planned_units"`
-	Guided     int       `json:"guided_units"`
-	Spec       string    `json:"experiment_spec,omitempty"`
-	SpecSource string    `json:"experiment_spec_source,omitempty"` // organiser | default
-	SpecNote   string    `json:"experiment_spec_note,omitempty"`
-	Waves      []WaveRun `json:"waves"`
+	Planned int `json:"planned_units"`
+	Guided  int `json:"guided_units"`
+	// Scan plan totals (recon -scan-plan): API entries, those with a static
+	// path to the property's effect calls, their distinct effect sinks, and
+	// how many of the planned units are routed or exploration. Zero without
+	// a plan.
+	Entries      int       `json:"plan_entries,omitempty"`
+	Routed       int       `json:"plan_routed_entries,omitempty"`
+	Sinks        int       `json:"plan_sinks,omitempty"`
+	RoutedUnits  int       `json:"plan_routed_units,omitempty"`
+	ExploreUnits int       `json:"plan_exploration_units,omitempty"`
+	Spec         string    `json:"experiment_spec,omitempty"`
+	SpecSource   string    `json:"experiment_spec_source,omitempty"` // organiser | default
+	SpecNote     string    `json:"experiment_spec_note,omitempty"`
+	Waves        []WaveRun `json:"waves"`
 }
 
 // WaveRun is one Hunt over a slice of a property's units, with its
 // candidates' experiments and validations and its export.
 type WaveRun struct {
-	ID         string         `json:"id"`
-	Units      []string       `json:"units"`
+	ID    string   `json:"id"`
+	Units []string `json:"units"`
+	// Level orders the wave: 0.. the entry's index among its effect sink's
+	// planned entries, exploration after every routed level.
+	Level      int            `json:"level,omitempty"`
 	Hunt       string         `json:"hunt,omitempty"`
 	HuntReport string         `json:"hunt_report,omitempty"`
 	HuntCost   string         `json:"hunt_cost_usd,omitempty"`
@@ -114,52 +136,58 @@ func (r *Runner) scan(ctx context.Context, l *Library, lr *LibraryRun) error {
 		ps.ReconError = ""
 		ps.Recon = rc
 		if err := step(rec.Steps, "plan:"+prop, "", save, func() error {
-			units, err := r.plannedUnits(ctx, rc)
+			units, plan, err := r.plannedUnits(ctx, rc)
 			if err != nil {
 				return err
 			}
 			ps.Planned, ps.Guided, ps.Waves = len(units), 0, nil
-			var todo []string
+			ps.Entries, ps.Routed, ps.Sinks, ps.RoutedUnits, ps.ExploreUnits = 0, 0, 0, 0, 0
+			if plan != nil {
+				ps.Entries, ps.Routed, ps.Sinks = plan.Entries, plan.Routed, plan.Sinks
+			}
+			var todo []plannedUnit
 			for _, u := range units {
-				if guided[prop][u] {
+				switch u.tier {
+				case recon.ScanTierRouted:
+					ps.RoutedUnits++
+				case recon.ScanTierExploration:
+					ps.ExploreUnits++
+				}
+				if guided[prop][u.id] {
 					ps.Guided++
 					continue
 				}
 				todo = append(todo, u)
 			}
-			for i := 0; i < len(todo); i += r.Series.ScanWaveUnits {
-				end := min(i+r.Series.ScanWaveUnits, len(todo))
-				ps.Waves = append(ps.Waves, WaveRun{ID: fmt.Sprintf("%s-w%02d", prop, len(ps.Waves)+1), Units: todo[i:end]})
-			}
+			ps.Waves = planWaves(prop, todo, r.Series.ScanWaveUnits)
 			return nil
 		}); err != nil {
 			return fail(err)
 		}
 	}
+	rec.Order = waveOrder(rec.Properties)
+	if err := save(); err != nil {
+		return fail(err)
+	}
 	if r.Mode == ModeOffline {
 		return nil
 	}
 	var unfinished []string
-	for pi := range rec.Properties {
-		ps := &rec.Properties[pi]
-		if len(ps.Waves) == 0 {
-			continue
-		}
+	for _, ref := range runOrder(rec) {
+		ps := &rec.Properties[ref.property]
 		if err := r.scanSpec(l, dir, ps, rec.Steps, save); err != nil {
 			return fail(err)
 		}
-		for wi := range ps.Waves {
-			w := &ps.Waves[wi]
-			u, err := r.wave(ctx, l, lr, dir, ps, w, rec.Steps, save)
-			if err != nil {
-				if errBudget, ok := err.(budgetSpent); ok {
-					rec.Exhausted = string(errBudget)
-					return nil
-				}
-				return fail(err)
+		w := &ps.Waves[ref.wave]
+		u, err := r.wave(ctx, l, lr, dir, ps, w, rec.Steps, save)
+		if err != nil {
+			if errBudget, ok := err.(budgetSpent); ok {
+				rec.Exhausted = string(errBudget)
+				return nil
 			}
-			unfinished = append(unfinished, u...)
+			return fail(err)
 		}
+		unfinished = append(unfinished, u...)
 	}
 	if len(unfinished) > 0 {
 		return fail(fmt.Errorf("%d scan step(s) unfinished: %s", len(unfinished), strings.Join(unfinished, "; ")))
@@ -259,11 +287,24 @@ func (r *Runner) scanSpec(l *Library, dir string, ps *PropertyScan, steps map[st
 	return save()
 }
 
-// plannedUnits lists a Recon's planned unit ids in Recon order.
-func (r *Runner) plannedUnits(ctx context.Context, rc string) ([]string, error) {
+// plannedUnit is one unit the scan may hunt, with its scan-plan priority.
+type plannedUnit struct {
+	id    string
+	tier  string
+	level int
+}
+
+// ScanPlanPath is where a bench Recon writes its scan plan.
+func ScanPlanPath(reconState string) string { return reconState + ".scan-plan.json" }
+
+// plannedUnits lists the units the scan hunts for one Recon. With a scan
+// plan they are the plan's units in plan order (routed by rank, then
+// exploration); without one (a Recon from before scan plans, or scan_plan
+// off) every planned Recon unit, in report order.
+func (r *Runner) plannedUnits(ctx context.Context, rc string) ([]plannedUnit, *recon.ScanPlan, error) {
 	raw, err := r.Exec.Output(ctx, "report", "-state", rc, "-format", "json")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var rep struct {
 		Coverage []struct {
@@ -272,15 +313,137 @@ func (r *Runner) plannedUnits(ctx context.Context, rc string) ([]string, error) 
 		} `json:"coverage"`
 	}
 	if err := json.Unmarshal(raw, &rep); err != nil {
-		return nil, fmt.Errorf("recon report: %w", err)
+		return nil, nil, fmt.Errorf("recon report: %w", err)
 	}
-	var out []string
+	planned := map[string]bool{}
+	var out []plannedUnit
 	for _, u := range rep.Coverage {
 		if u.Status == "planned" {
-			out = append(out, u.ID)
+			planned[u.ID] = true
+			out = append(out, plannedUnit{id: u.ID})
 		}
 	}
-	return out, nil
+	sp := r.Series.ScanPlan
+	if sp == nil || sp.Off {
+		return out, nil, nil
+	}
+	pr, err := os.ReadFile(ScanPlanPath(rc))
+	if errors.Is(err, os.ErrNotExist) {
+		return out, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	var plan recon.ScanPlan
+	if err := json.Unmarshal(pr, &plan); err != nil || plan.Schema != recon.ScanPlanSchema {
+		return nil, nil, fmt.Errorf("scan plan %s: not a %s document", ScanPlanPath(rc), recon.ScanPlanSchema)
+	}
+	out = out[:0]
+	for _, u := range plan.Units {
+		if !planned[u.UnitID] {
+			return nil, nil, fmt.Errorf("scan plan %s lists unit %s that its Recon did not plan", ScanPlanPath(rc), u.UnitID)
+		}
+		level := u.SinkIndex
+		if u.Tier != recon.ScanTierRouted {
+			level = explorationLevel
+		}
+		out = append(out, plannedUnit{id: u.UnitID, tier: u.Tier, level: level})
+	}
+	return out, &plan, nil
+}
+
+// explorationLevel orders exploration units after every routed level.
+const explorationLevel = 1 << 16
+
+// planWaves cuts a property's units into Hunt waves of at most size units,
+// one priority level per wave, best levels first and plan order within one.
+func planWaves(prop string, units []plannedUnit, size int) []WaveRun {
+	sorted := append([]plannedUnit(nil), units...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].level < sorted[j].level })
+	var waves []WaveRun
+	for i := 0; i < len(sorted); {
+		end := i
+		for end < len(sorted) && end-i < size && sorted[end].level == sorted[i].level {
+			end++
+		}
+		w := WaveRun{ID: fmt.Sprintf("%s-w%02d", prop, len(waves)+1), Level: sorted[i].level}
+		for _, u := range sorted[i:end] {
+			w.Units = append(w.Units, u.id)
+		}
+		waves = append(waves, w)
+		i = end
+	}
+	return waves
+}
+
+// waveOrder orders every planned wave of the scan: by level (each sink's
+// best entry before any sink's second, exploration last), then by how far
+// into its property's units of that level the wave starts (so properties
+// share each level in proportion to their plans), then property order.
+func waveOrder(props []PropertyScan) []string {
+	type item struct {
+		id    string
+		level int
+		frac  float64
+		prop  int
+		pos   int
+	}
+	var items []item
+	for pi, p := range props {
+		total, seen := map[int]int{}, map[int]int{}
+		for _, w := range p.Waves {
+			total[w.Level] += len(w.Units)
+		}
+		for wi, w := range p.Waves {
+			items = append(items, item{id: w.ID, level: w.Level, frac: float64(seen[w.Level]) / float64(total[w.Level]), prop: pi, pos: wi})
+			seen[w.Level] += len(w.Units)
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if a.level != b.level {
+			return a.level < b.level
+		}
+		if a.frac != b.frac {
+			return a.frac < b.frac
+		}
+		if a.prop != b.prop {
+			return a.prop < b.prop
+		}
+		return a.pos < b.pos
+	})
+	out := make([]string, len(items))
+	for i, it := range items {
+		out[i] = it.id
+	}
+	return out
+}
+
+type waveRef struct{ property, wave int }
+
+// runOrder resolves the scan's wave order; a record without one (from before
+// scan plans) runs its waves property by property.
+func runOrder(rec *ScanRun) []waveRef {
+	index := map[string]waveRef{}
+	var natural []waveRef
+	for pi, p := range rec.Properties {
+		for wi, w := range p.Waves {
+			index[w.ID] = waveRef{pi, wi}
+			natural = append(natural, waveRef{pi, wi})
+		}
+	}
+	if len(rec.Order) != len(natural) {
+		return natural
+	}
+	out := make([]waveRef, 0, len(rec.Order))
+	for _, id := range rec.Order {
+		ref, ok := index[id]
+		if !ok {
+			return natural
+		}
+		out = append(out, ref)
+	}
+	return out
 }
 
 // guidedUnits returns, per property, the units the CVE-guided Hunts of the

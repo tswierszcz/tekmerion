@@ -351,6 +351,9 @@ func (r *Runner) recon(ctx context.Context, l *Library, lr *LibraryRun, property
 		if r.Series.ReconMaxContextBytes > 0 {
 			args = append(args, "-max-context-bytes", strconv.Itoa(r.Series.ReconMaxContextBytes))
 		}
+		if sp := r.Series.ScanPlan; sp != nil && !sp.Off {
+			args = append(args, "-scan-entries", strconv.Itoa(sp.Entries), "-scan-per-sink", strconv.Itoa(sp.PerSink), "-scan-exploration", strconv.Itoa(sp.Exploration), "-scan-plan", ScanPlanPath(state))
+		}
 		for _, id := range LibraryHoldOuts(l, property) {
 			args = append(args, "-hold-out-exemplar", id)
 		}
