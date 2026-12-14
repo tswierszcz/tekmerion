@@ -121,6 +121,70 @@ reported as a coverage limit, not a miss).
 
 Variance: a second T run on a 5-CVE subset.
 
+### 6.1 Series runner (`bench-run`, `bench-report`)
+
+Steps 2–6 run from one organiser file, `tekmerion-bench-series-1`
+(paths relative to it):
+
+```json
+{
+  "schema_version": "tekmerion-bench-series-1",
+  "ariadne": "/opt/src/ariadne/bin/ariadne",
+  "hunt_model": "models/hunt-sonnet.json",
+  "validate_model": "models/validate-gemini.json",
+  "prices": "pricing.json",
+  "validate_budget": "budget-validate.json",
+  "external_tool": "mythos",
+  "confirmation_budget": {"schema_version": "tekmerion-budget-1", "currency": "USD", "limit_usd": "3.00", "validation_reserve_usd": "0", "reporting_reserve_usd": "0", "max_requests": 20, "max_tokens": 2000000, "wall_time_seconds": 2400},
+  "libraries": [{
+    "id": "kerby",
+    "package": "kerby/package.json",
+    "project": "kerby/project.json", "checkout": "/src/directory-kerby",
+    "external_sarif": "kerby/mythos.sarif",
+    "cves": {"CVE-2023-25613": {"property": "ldap-filter-injection", "fix_patch": "kerby/fix-CVE-2023-25613.patch"}}
+  }]
+}
+```
+
+- `package` is the frozen §2 package (library, coordinates, repository,
+  commit, `cves[].advisory`), the file both tools get. Everything
+  organiser-only — the property chosen from the advisory, the fix patch, an
+  optional hand-written `experiment` spec, `skip` — sits in the series.
+- Prepared input: `prepared_work`, or `project` (tekmerion-project-1 build
+  recipe) + `checkout` for `prepare`.
+- `tekmerion bench-run -series S -out DIR [-offline] [-only LIB[/CVE]]`:
+  per library `prepare` (unless given) and one offline Recon per hold-out
+  set — a CVE that is a catalogue exemplar of its property gets `recon
+  -hold-out-exemplar` automatically (§3); per CVE intake (advisory only) →
+  Hunt → experiment every candidate → validate the reproduced ones →
+  export. Each step is a child `tekmerion` process with its own log under
+  `DIR/<lib>/<cve>/`; `run.json` records finished steps, so a rerun
+  continues (an unfinished step is redone from an empty directory, export is
+  redone when a validation finished later). A CVE whose Hunt tasks all
+  failed (refusing gateway, exhausted guardrail) stops the series.
+  `-offline` (separate `-out`) is the free check of step 2: builds, Recon, intake
+  and an offline Hunt plan.
+- Experiment spec: the organiser's, else the property's default
+  (`harness_from: candidate`, the fix as correction, one ordinary value and
+  one marker payload for the most common sink context, both again against
+  the fix). Defaults exist for the O5 oracles (markup, line, query, filter,
+  XPath, redirect); other properties need a hand-written spec, else their
+  candidates are not experimented. `tekmerion bench-spec -property P -fix
+  PATCH` prints the default to start from.
+- `tekmerion bench-report -series S -out DIR [-format markdown|json]`
+  (offline, rerunnable when Mythos's SARIF arrives): per CVE the T stage
+  (`proven`, or where it was lost: `validate`, `experiment`, `hunt`,
+  `selection`), located / proven / extra, cost from the export ledger,
+  Mythos located; Mythos extras per library (results that locate no CVE of
+  the library). Its markdown is the body of
+  `docs/pilots/benchmark-20-metrics.md`.
+
+Kerby check (2026-12-14, series `/opt/src/tekmerion-pilot/bench-kerby/series.json`):
+`-offline` 17 s, intake selects `doGetIdentity`; paid run with the default
+LDAP spec (no hand harness) — 2 candidates, one refused (its proposed
+harness sets up the abstract `AbstractIdentityBackend`, not a build-verified
+class), one reproduced and `confirmed`; stage `proven`, $1.14, 432 s.
+
 ## 7. Dress rehearsal — Kerby CVE-2023-25613 (2026-12-13)
 
 Benchmark format end to end on one known target, Tekmerion arm only.

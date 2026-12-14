@@ -64,6 +64,12 @@ func main() {
 		err = cmdSASTMap(os.Args[2:])
 	case "bench-score":
 		err = cmdBenchScore(os.Args[2:])
+	case "bench-run":
+		err = cmdBenchRun(ctx, os.Args[2:])
+	case "bench-report":
+		err = cmdBenchReport(os.Args[2:])
+	case "bench-spec":
+		err = cmdBenchSpec(os.Args[2:])
 	default:
 		usage()
 	}
@@ -90,6 +96,9 @@ func usage() {
   tekmerion sweep   -id RULE_ID -property PROP -pattern REGEX -prefix FILE ... [-fix FILE ...] [-control FILE ...] -target DIR [-out SARIF]
   tekmerion sast-map -sarif FILE [-format text|json]
   tekmerion bench-score -cve ID -patch FILE [-work DIR] [-export DIR] [-sarif FILE -tool NAME] [-format text|json]
+  tekmerion bench-run -series FILE -out DIR [-offline] [-only LIB[/CVE] ...]
+  tekmerion bench-report -series FILE -out DIR [-format markdown|json]
+  tekmerion bench-spec -property ID -fix PATCH
   tekmerion corpus-metrics [-dir testdata/corpus] [-flagged FILE] [-format text|json]
   tekmerion corpus-harvest -advisories DIR [-property PROP] [-limit N] [-format text|json]
   tekmerion scorecard -file PATH [-observe-model M -observe-class C -observe-correct true|false] [-format text|json]
