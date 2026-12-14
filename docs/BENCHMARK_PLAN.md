@@ -153,6 +153,8 @@ Lessons for the full run:
   Per CVE the organiser then writes only the experiment cases (normal,
   candidate with `{{marker}}` for O5, corrected controls) and the fix patch;
   a hand harness stays the fallback when no proposal reproduces.
+  Kerby check (2026-12-14, `run-gen.sh`, $0.97): 2 of 3 candidates came
+  with a harness and both reproduced without the hand harness.
 - One `prepare` + `recon` per library, then per CVE: intake → Hunt →
   experiment for every candidate → validate the reproduced ones → export →
   `bench-score`; `run-bench.sh` is the template.

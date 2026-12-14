@@ -555,6 +555,12 @@ Increments:
   like the hand harness; a `hunt-16` Hunt proposed `LdapConnection` and
   `Config` recorders itself (case-argument index 1 instead of 0, which led to
   fix 4 and the prompt note); with index 0 that proposal reproduces.
+  Confirmed on main after #113 (2026-12-14, paid Sonnet `hunt-16`, $0.97):
+  three candidates, all on `LdapIdentityBackend#doGetIdentity`; two carried a
+  Hunt-proposed harness (an `LdapConnection` recorder, case argument 0, one
+  with a `Config` recorder, one with `new Conf()`) and both reproduced under
+  `harness_from: candidate` with no hand harness; the third proposed none and
+  was refused as such.
 - **W3-3 — held-out pilots.** Selection (2026-12-06, advisories and fix
   diffs checked): `log-and-header-injection` → Jenkins
   `support-log-formatter` 1.3 → 1.3.1 (CVE-2025-59476, fix `6ac0a7e`
