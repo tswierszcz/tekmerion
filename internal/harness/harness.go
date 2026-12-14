@@ -22,6 +22,13 @@ type Template struct {
 	Input string `json:"input"` // string | archive-file | archive-bytes | raw-file | raw-bytes | base64-bytes | sentinel-bytes
 	Setup Setup  `json:"setup"`
 	Call  Call   `json:"call"`
+	// MeasureAllocation makes the harness record the calling thread's allocated
+	// bytes across the call under test and print them on a
+	// "tekmerion-metric allocated_bytes <n>" line. It feeds the O7
+	// amplification oracle a true allocation signal, since the sandbox's
+	// peak_rss is a committed-memory figure that does not track per-call
+	// allocation.
+	MeasureAllocation bool `json:"measure_allocation,omitempty"`
 }
 
 // Setup constructs (or names, when Static is true) the target object and
@@ -79,15 +86,21 @@ type New struct {
 // identity is a single-method String->String mapper; field is a static field
 // reference; new constructs a support object.
 type Value struct {
-	Ref      string  `json:"ref,omitempty"`    // "dest" | "input" | "nonce" | "endpoint"
-	Arg      *int    `json:"arg,omitempty"`    // case-argument index, 0-based
-	String   *string `json:"string,omitempty"` // string literal
-	Int      *int64  `json:"int,omitempty"`    // int literal
-	Bool     *bool   `json:"bool,omitempty"`   // boolean literal
-	Null     bool    `json:"null,omitempty"`   // null literal
-	Identity string  `json:"identity,omitempty"`
-	Field    string  `json:"field,omitempty"`
-	New      *New    `json:"new,omitempty"`
+	Ref    string  `json:"ref,omitempty"`    // "dest" | "input" | "nonce" | "endpoint"
+	Arg    *int    `json:"arg,omitempty"`    // case-argument index, 0-based
+	String *string `json:"string,omitempty"` // string literal
+	Int    *int64  `json:"int,omitempty"`    // int literal
+	// ScaledInt is a base integer the harness multiplies by the per-case
+	// SCALE (system property tekmerion.scale, default 1) and casts to int:
+	// it renders as (int)(base * SCALE). It lets one O7 template drive a
+	// value-sized workload (e.g. list.get(base*scale)) across scaled cases,
+	// which a String arg or a shared int literal cannot express.
+	ScaledInt *int64 `json:"scaled_int,omitempty"`
+	Bool      *bool  `json:"bool,omitempty"` // boolean literal
+	Null      bool   `json:"null,omitempty"` // null literal
+	Identity  string `json:"identity,omitempty"`
+	Field     string `json:"field,omitempty"`
+	New       *New   `json:"new,omitempty"`
 	// Recorder is a Java interface the harness implements with a recording
 	// stand-in (java.lang.reflect.Proxy): every call prints each CharSequence
 	// argument on its own "tekmerion-recorded <method>: <arg>" line and
@@ -243,19 +256,21 @@ var descriptorPattern = regexp.MustCompile(`^\(.*\).+$`)
 // validate rejects a value token that sets no field or more than one.
 func (v Value) validate() error {
 	n := 0
-	for _, set := range []bool{v.Ref != "", v.Arg != nil, v.String != nil, v.Int != nil, v.Bool != nil, v.Null, v.Identity != "", v.Field != "", v.New != nil, v.Recorder != ""} {
+	for _, set := range []bool{v.Ref != "", v.Arg != nil, v.String != nil, v.Int != nil, v.ScaledInt != nil, v.Bool != nil, v.Null, v.Identity != "", v.Field != "", v.New != nil, v.Recorder != ""} {
 		if set {
 			n++
 		}
 	}
 	if n != 1 {
-		return fmt.Errorf("a value token sets exactly one of ref, arg, string, int, bool, null, identity, field, new or recorder")
+		return fmt.Errorf("a value token sets exactly one of ref, arg, string, int, scaled_int, bool, null, identity, field, new or recorder")
 	}
 	switch {
 	case v.Ref != "" && v.Ref != "dest" && v.Ref != "input" && v.Ref != "nonce" && v.Ref != "endpoint":
 		return fmt.Errorf("ref must be dest, input, nonce or endpoint")
 	case v.Arg != nil && (*v.Arg < 0 || *v.Arg > 15):
 		return fmt.Errorf("arg index out of range")
+	case v.ScaledInt != nil && (*v.ScaledInt < 1 || *v.ScaledInt > 1<<30):
+		return fmt.Errorf("scaled_int base must be in [1, 2^30] so base*scale stays within int range")
 	case v.Identity != "" && !fieldPattern.MatchString(v.Identity):
 		return fmt.Errorf("identity must be interface#method")
 	case v.Field != "" && !fieldPattern.MatchString(v.Field):

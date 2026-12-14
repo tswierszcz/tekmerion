@@ -131,3 +131,43 @@ func TestO7BoundedMeasurementScaling(t *testing.T) {
 		t.Fatalf("super-linear control must prevent reproduction, got outcome=%q scaling=%+v", a.Outcome, a.Scaling)
 	}
 }
+
+func TestO7AmplificationMode(t *testing.T) {
+	rule := ScalingRule{Mode: "amplification", Metric: "peak_rss_bytes", AmpExponent: 0.9, MinMeasure: 1 << 20, InputFlatRatio: 2.0}
+
+	// Allocation grows ~linearly with the scaled argument while the request
+	// stays constant-size (InputBytes 0 for every scale) => amplification.
+	amp := []CaseSummary{
+		{CaseID: "normal", Role: "normal", Outcome: "property_held", Assertion: "held", Metrics: &CaseMetrics{Scale: 1, PeakRSSBytes: 10 << 20, InputBytes: 0}},
+		{CaseID: "c1", Role: "candidate", Outcome: "property_held", Assertion: "held", Metrics: &CaseMetrics{Scale: 1, PeakRSSBytes: 10 << 20, InputBytes: 0}},
+		{CaseID: "c2", Role: "candidate", Outcome: "property_held", Assertion: "held", Metrics: &CaseMetrics{Scale: 2, PeakRSSBytes: 20 << 20, InputBytes: 0}},
+		{CaseID: "c4", Role: "candidate", Outcome: "property_held", Assertion: "held", Metrics: &CaseMetrics{Scale: 4, PeakRSSBytes: 40 << 20, InputBytes: 0}},
+		{CaseID: "k1", Role: "control", Outcome: "property_held", Assertion: "held", Metrics: &CaseMetrics{Scale: 1, PeakRSSBytes: 1 << 20, InputBytes: 0}},
+		{CaseID: "k4", Role: "control", Outcome: "property_held", Assertion: "held", Metrics: &CaseMetrics{Scale: 4, PeakRSSBytes: 1 << 20, InputBytes: 0}},
+	}
+	sv := EvaluateScaling(amp, rule)
+	if !sv.Violated || sv.Mode != "amplification" {
+		t.Fatalf("constant-request linear allocation should amplify, got %+v", sv)
+	}
+
+	// Same allocation growth, but the request grows with scale too
+	// (InputBytes 1000/2000/4000) => honest input-size-driven, not amplification.
+	honest := []CaseSummary{
+		{CaseID: "normal", Role: "normal", Outcome: "property_held", Assertion: "held", Metrics: &CaseMetrics{Scale: 1, PeakRSSBytes: 10 << 20, InputBytes: 1000}},
+		{CaseID: "c1", Role: "candidate", Outcome: "property_held", Assertion: "held", Metrics: &CaseMetrics{Scale: 1, PeakRSSBytes: 10 << 20, InputBytes: 1000}},
+		{CaseID: "c2", Role: "candidate", Outcome: "property_held", Assertion: "held", Metrics: &CaseMetrics{Scale: 2, PeakRSSBytes: 20 << 20, InputBytes: 2000}},
+		{CaseID: "c4", Role: "candidate", Outcome: "property_held", Assertion: "held", Metrics: &CaseMetrics{Scale: 4, PeakRSSBytes: 40 << 20, InputBytes: 4000}},
+	}
+	if sv := EvaluateScaling(honest, rule); sv.Violated {
+		t.Fatalf("input-size-driven growth must not count as amplification, got %+v", sv)
+	}
+
+	// Constant request but flat allocation => not amplification.
+	flatAlloc := []CaseSummary{
+		{CaseID: "c1", Role: "candidate", Outcome: "property_held", Assertion: "held", Metrics: &CaseMetrics{Scale: 1, PeakRSSBytes: 10 << 20, InputBytes: 0}},
+		{CaseID: "c4", Role: "candidate", Outcome: "property_held", Assertion: "held", Metrics: &CaseMetrics{Scale: 4, PeakRSSBytes: 11 << 20, InputBytes: 0}},
+	}
+	if sv := EvaluateScaling(flatAlloc, rule); sv.Violated {
+		t.Fatalf("flat allocation must not amplify, got %+v", sv)
+	}
+}

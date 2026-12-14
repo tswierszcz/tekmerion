@@ -787,6 +787,7 @@
         "unbounded-decompression",
         "unbounded-recursion",
         "unbounded-allocation",
+        "argument-amplification",
         "alternate-entry",
         "other"
       ],

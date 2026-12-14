@@ -292,3 +292,22 @@ func TestTemplateRefersTo(t *testing.T) {
 		t.Fatal("then-step reference misreported")
 	}
 }
+
+func TestRenderScaledIntValue(t *testing.T) {
+	base := int64(250000)
+	v := Value{ScaledInt: &base}
+	if err := v.validate(); err != nil {
+		t.Fatalf("scaled_int should validate: %v", err)
+	}
+	got, err := Template{}.renderValue(v)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if got != "((int)(250000L * SCALE))" {
+		t.Fatalf("scaled_int render = %q", got)
+	}
+	bad := int64(0)
+	if (Value{ScaledInt: &bad}).validate() == nil {
+		t.Fatal("scaled_int base 0 should be rejected")
+	}
+}
