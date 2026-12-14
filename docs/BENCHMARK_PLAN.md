@@ -147,6 +147,12 @@ Lessons for the full run:
 - The experiment harness and its corrected control came from the earlier
   pilot; for the benchmark each CVE's harness is prepared in advance and its
   control uses the fix, which Hunt never sees — reported as such.
+- Generated harnesses (`harness_from: "candidate"`) replace the hand
+  harness when Hunt proposes one: for service sinks (LDAP/JDBC/JNDI) it uses
+  the `recorder` token (see OWASP plan, generated harness for service sinks).
+  Per CVE the organiser then writes only the experiment cases (normal,
+  candidate with `{{marker}}` for O5, corrected controls) and the fix patch;
+  a hand harness stays the fallback when no proposal reproduces.
 - One `prepare` + `recon` per library, then per CVE: intake → Hunt →
   experiment for every candidate → validate the reproduced ones → export →
   `bench-score`; `run-bench.sh` is the template.

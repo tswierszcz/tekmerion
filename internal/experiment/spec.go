@@ -260,12 +260,32 @@ func (s Spec) checkMarkerPlacement(tmpl *harness.Template) error {
 			}
 		}
 	}
+	// A generated harness may read only case arguments every case supplies:
+	// a higher index reads the oracle's own trailing arguments (the O5
+	// marker, an endpoint) or nothing, so the case would test something other
+	// than the spec's input and its verdict would mislead.
+	if tmpl != nil {
+		for _, i := range tmpl.ArgIndices() {
+			for _, c := range s.Cases {
+				if i >= len(c.Args) {
+					return fmt.Errorf("case %s: the harness reads case argument %d but the case supplies %d (case arguments are numbered from 0)", c.ID, i, len(c.Args))
+				}
+			}
+		}
+	}
 	if !structural || tmpl == nil || tmpl.RefersTo("nonce") {
 		return nil
 	}
+	read := tmpl.ArgIndices()
 	for _, c := range s.Cases {
-		if c.Role == "candidate" && !slices.ContainsFunc(c.Args, func(a string) bool { return strings.Contains(a, MarkerPlaceholder) }) {
+		if c.Role != "candidate" {
+			continue
+		}
+		if !slices.ContainsFunc(c.Args, func(a string) bool { return strings.Contains(a, MarkerPlaceholder) }) {
 			return fmt.Errorf("case %s: under %s a generated harness needs %s in a candidate case argument (or {\"ref\":\"nonce\"} in the template), or the marker never reaches the target", c.ID, s.oracleName(), MarkerPlaceholder)
+		}
+		if !slices.ContainsFunc(read, func(i int) bool { return strings.Contains(c.Args[i], MarkerPlaceholder) }) {
+			return fmt.Errorf("case %s: under %s the harness reads no case argument that carries %s, so the marker never reaches the target", c.ID, s.oracleName(), MarkerPlaceholder)
 		}
 	}
 	return nil

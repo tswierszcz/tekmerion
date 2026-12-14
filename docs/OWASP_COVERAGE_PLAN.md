@@ -534,6 +534,27 @@ Increments:
   Original scope: template support for building the
   payload around the marker, so Hunt-proposed harnesses (OW-6b) work for the
   three properties.
+- **Generated harness for service sinks (2026-12-13).** ✅ A Hunt-proposed
+  harness could not reproduce a sink that sends the controlled value to an
+  external service (LDAP, JDBC, JNDI): with no service in the sandbox the
+  target fails to connect and the oracle sees nothing; the Kerby pilot needed a
+  hand-written recording proxy. Four fixes: (1) value token
+  `{"recorder":"fq.Interface"}` — a `java.lang.reflect.Proxy` whose calls
+  print every `CharSequence` argument as `tekmerion-recorded <method>: <arg>`
+  (the prefix keeps a recorded value from starting a line) and return
+  false/0/null; Hunt prompt `hunt-16` describes it and when to use it;
+  (2) `call.method` inherited from a superclass outside the source index (a
+  dependency) is resolved by walking super classes in the pinned classpath
+  jars (`harness.ClasspathLookup`, `RenderWith`); (3) `harness_from:
+  candidate` takes the first occurrence that proposed a harness, not only the
+  first occurrence; (4) a template reading a case argument some case lacks
+  (it would read the oracle's trailing marker instead) or, under O5, reading
+  no argument that carries `{{marker}}` is refused instead of yielding a
+  misleading `not_reproduced`; the prompt now says the lower-trust value is
+  case argument 0. Kerby CVE-2023-25613: an inline recorder template reproduces
+  like the hand harness; a `hunt-16` Hunt proposed `LdapConnection` and
+  `Config` recorders itself (case-argument index 1 instead of 0, which led to
+  fix 4 and the prompt note); with index 0 that proposal reproduces.
 - **W3-3 — held-out pilots.** Selection (2026-12-06, advisories and fix
   diffs checked): `log-and-header-injection` → Jenkins
   `support-log-formatter` 1.3 → 1.3.1 (CVE-2025-59476, fix `6ac0a7e`
