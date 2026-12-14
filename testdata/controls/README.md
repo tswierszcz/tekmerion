@@ -67,3 +67,8 @@ implementation.
   draws tokens from self-seeded `SecureRandom` instances, so no ciphertext
   block repeats, no encryption repeats, no digest is the unsalted MD5/SHA-1
   of the secret and no draw is predictable or shared (O8 `crypto-output`).
+- `property-path-reflection/SafeProperties.java` — resolves a caller-supplied
+  property path only against an allow-list of the bean's own data properties
+  and rejects the class/declaringClass/classLoader steps, so every path
+  resolves to an ordinary data type and never to a Class or ClassLoader
+  (O9 `object-exposure`).

@@ -95,6 +95,7 @@ column points at §4.
 | A07 Authentication | `credential-check` ✅ | 287, 290, 208 | O6 / static | low | done (acceptance; held-out pilot deferred) |
 | A04 Crypto | `crypto-misuse` ✅ | 327, 328, 330, 338 | O8 `crypto-output` | medium | done (Wave 4; pilot Spring Security CVE-2019-3795 confirmed, held-out by exemplar ablation) |
 | A01 | `open-redirect` ✅ | 601 | O5f | low | done (Wave 4; held-out pilot Shiro CVE-2023-46750 confirmed) |
+| A01 Access control | `property-path-reflection` ✅ | 470, 913, 915, 284 | O9 `object-exposure` | medium | done (Wave 5; benchmark commons-beanutils CVE-2025-48734) |
 | A06 Insecure design | — | — | Recon "negative space" (OW-11) | — | leads only (OW-11 done); oracle-backed coverage 4 |
 | A03 Supply chain | — | — | out of scope (SCA) — see §8 | — | — |
 
@@ -124,6 +125,7 @@ chosen by the catalogue `oracle` field.
 | O6 | Forgery acceptance | API verdict on a forged artifact (loopback TLS, token, signature) | forged artifact rejected | forged-artifact generators; reuses O3 |
 | O7 | Bounded measurement | wall/CPU/peak-memory per case at sizes n, 2n, 4n | growth within the declared bound; a limit kill alone is not a violation | repeated cases; scaling decision rules (ties into the Jazzer note) |
 | O8 | Crypto output (`crypto-output`) | target outputs on oracle-planted inputs: ciphertext of a period-16 plaintext, digest of a random secret, token draws per generator | no repeated 16-byte ciphertext block, no identical ciphertext of the same plaintext, no unsalted MD5/SHA-1 of the secret, no draw sequence shared by two generators or predicted by `java.util.Random` LCG state recovery (≥64 bits) | host-side decoders and LCG brute force (≤2^22 per start); faces without an observable trace stay evidence class `static_only`, capped at `needs_validation` |
+| O9 | Object exposure (`object-exposure`) | the runtime class name of the object a lower-trust property path resolved to, printed by the harness (chain ending `.getClass().getName()`) | a path resolves only to the bean's data types; violated when it reaches a Class, ClassLoader (any subtype), ProtectionDomain, Module, Thread, Runtime or MethodHandles | host-side class-name check; the fixed introspector suppresses the property so nothing resolves and the oracle holds |
 
 Every oracle keeps today's three-case shape: a normal input that holds, a
 candidate input, and a corrected-variant control that holds. OW-1 adds
