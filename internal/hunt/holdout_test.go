@@ -153,3 +153,47 @@ func openRecon(t *testing.T, ctx context.Context, dir string) (*state.Store, *st
 	}
 	return s, snap
 }
+
+// TestReconPropertyOverride: recon -property scans one prepared build for
+// another catalogue property; the choice is recorded in the Recon manifest
+// and report, and the Hunt derived from it runs for that property.
+func TestReconPropertyOverride(t *testing.T) {
+	ctx, work, _, bin := preparedRecon(t)
+	root := t.TempDir()
+	q := func(dir string) *ariadne.CLI {
+		return &ariadne.CLI{Binary: bin, Bundle: filepath.Join(work, "bundle"), Evidence: ariadne.Recorder{Root: filepath.Join(dir, "ariadne-invocations")}}
+	}
+	limits := recon.DefaultLimits()
+	limits.MaxEntries = 64
+	limits.MaxBytes = 128 << 10
+	if err := recon.Start(ctx, recon.Options{Work: work, State: filepath.Join(root, "bad"), Limits: limits, Offline: true, Querier: q(filepath.Join(root, "bad")), Property: "no-such-property"}); err == nil {
+		t.Fatal("unknown -property accepted")
+	}
+	dir := filepath.Join(root, "recon-cmd")
+	if err := recon.Start(ctx, recon.Options{Work: work, State: dir, Limits: limits, Offline: true, Querier: q(dir), Property: "command-execution"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := recon.Resume(ctx, dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	rs, rsnap := openRecon(t, ctx, dir)
+	var rm recon.Manifest
+	if err := decode(ctx, rs, rsnap.Run.ManifestSHA, &rm); err != nil {
+		t.Fatal(err)
+	}
+	if rm.PropertyOverride != "command-execution" || rm.DeclaredProperty == "command-execution" {
+		t.Fatalf("override not recorded: %+v", rm)
+	}
+	report, err := recon.Architecture(ctx, rs, rsnap)
+	if err != nil || !strings.Contains(report, "Property chosen by -property: command-execution") {
+		t.Fatalf("Recon report does not surface the override: %v", err)
+	}
+	h := filepath.Join(root, "hunt")
+	if err := Start(ctx, Options{Recon: dir, Work: work, State: h, Binary: bin, MaxUnits: 2, Offline: true}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, m := openRun(t, ctx, h)
+	if m.Property != "command-execution" {
+		t.Fatalf("Hunt property %q, want command-execution", m.Property)
+	}
+}

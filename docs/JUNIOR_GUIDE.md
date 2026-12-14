@@ -533,7 +533,7 @@ go test -race ./...
 
 ## 10. Benchmark — jak samodzielnie odpalić serię bibliotek
 
-Benchmark porównuje Tekmerion z innym narzędziem (np. Mythos) na zestawie bibliotek ze znanymi CVE. Całą serię prowadzi jedna komenda `bench-run`, która dla każdego CVE odpala kolejne etapy pipeline'u jako osobne procesy. Szczegóły i uzasadnienia: [BENCHMARK_PLAN.md](BENCHMARK_PLAN.md), §6.
+Benchmark porównuje Tekmerion z innym narzędziem (np. Mythos) na zestawie bibliotek ze znanymi CVE. **Oba narzędzia przeszukują całą bibliotekę** — lista CVE jest tylko podpowiedzią i znaną „prawdą” do oceny. Całą serię prowadzi jedna komenda `bench-run`, która odpala kolejne etapy pipeline'u jako osobne procesy, w ramach jednego budżetu na bibliotekę (domyślnie $20). Szczegóły i uzasadnienia: [BENCHMARK_PLAN.md](BENCHMARK_PLAN.md), §6.
 
 ### Krok 1: Zbuduj binarkę i ustaw klucz API
 
@@ -557,11 +557,12 @@ Wzorem jest seria dla Kerby: `/opt/src/tekmerion-pilot/bench-kerby/series.json`.
   - Gotowy `prepared_work` **albo** para `project` + `checkout`. Z tej pary `bench-run` sam zrobi `prepare`.
   - `cves`: dla każdego CVE `property` (typ podatności dobrany z treści advisory) i `fix_patch` (poprawka). Hunt nigdy nie widzi poprawki: służy ona tylko do kontroli w eksperymencie i do oceny wyniku.
   - Opcjonalnie `external_sarif`, czyli wyniki porównywanego narzędzia w formacie SARIF.
+  - Opcjonalnie `budget_usd` (nadpisuje `library_budget_usd` serii, domyślnie `20.00`), `scan_properties` (ogranicza pełny skan do wybranych właściwości), `scan_experiments` (ręczne spece dla kandydatów ze skanu) i `skip_scan`.
   - Opcjonalnie `hunt_model`, który nadpisuje model Hunt dla tej jednej biblioteki. Przydaje się, gdy Sonnet odmawia danej klasy podatności. Wtedy wskaż konfigurację GLM, np. `/opt/src/tekmerion-pilot/wave5/hunt-model-glm.json`, z `provider: z-ai` i `use_json_schema: true`. Pamiętaj, że plik `prices` musi wtedy zawierać także cenę GLM (gotowe cenniki: np. `wave5/pricing-glm.json`).
 
 ### Krok 3: Darmowy przebieg offline
 
-Sprawdza buildy, Recon, intake i plan Hunt bez wywoływania modeli. Daj mu **osobny** katalog wyjściowy:
+Sprawdza buildy, Recon dla każdej właściwości, intake, plan Hunt i plan pełnego skanu bez wywoływania modeli. Plan skanu mówi, ile jednostek kodu trzeba będzie przejrzeć; przy Sonnecie to ok. $0.14 za jednostkę, więc to zarazem szacunek kosztu. Daj mu **osobny** katalog wyjściowy:
 
 ```sh
 ./tekmerion bench-run -series series.json -out out-offline -offline
@@ -569,12 +570,14 @@ Sprawdza buildy, Recon, intake i plan Hunt bez wywoływania modeli. Daj mu **oso
 
 ### Krok 4: Płatny przebieg
 
-Dla każdego CVE kolejno: intake (tylko advisory) → Hunt → experiment każdego kandydata → validate tych, które się odtworzyły → export.
+Najpierw **przebiegi prowadzone przez CVE**: dla każdego CVE intake (tylko advisory) → Hunt → experiment każdego kandydata → validate tych, które się odtworzyły → export.
+
+Potem **pełny skan**: dla każdej właściwości z katalogu Hunt przegląda w falach (`scan_wave_units`, domyślnie 16) wszystkie jednostki zaplanowane przez Recon, z pominięciem tych, które obejrzał już przebieg CVE. Kandydaci ze skanu przechodzą eksperyment i walidację. Skan trwa, dopóki starcza budżetu biblioteki. Jego wyniki trafiają do `out/<lib>/scan/` (rekord `scan.json`).
 
 ```sh
 ./tekmerion bench-run -series series.json -out out
 ./tekmerion bench-run -series series.json -out out -only kerby                  # jedna biblioteka
-./tekmerion bench-run -series series.json -out out -only kerby/CVE-2023-25613   # jedno CVE
+./tekmerion bench-run -series series.json -out out -only kerby/CVE-2023-25613   # jedno CVE, bez pełnego skanu
 ```
 
 - **Wznawianie:** to samo polecenie odpalone ponownie kontynuuje od miejsca przerwania. Gotowe kroki są zapisane w `out/run.json`. Krok przerwany w połowie jest powtarzany od zera.
@@ -589,7 +592,15 @@ Działa offline i można go powtarzać, np. gdy dojdzie SARIF z drugiego narzęd
 ./tekmerion bench-report -series series.json -out out -format markdown > benchmark-20-metrics.md
 ```
 
-Dla każdego CVE raport pokazuje, na którym etapie Tekmerion odpadł: `proven`, `validate`, `experiment`, `hunt` albo `selection`. Pokazuje też metryki `located`/`proven`/`extra`, koszt oraz wynik porównywanego narzędzia.
+Dla każdego CVE raport pokazuje, na którym etapie Tekmerion odpadł: `proven`, `validate`, `experiment`, `hunt` albo `selection`. Etap liczony jest po wszystkich wynikach biblioteki, także tych ze skanu.
+
+Dla każdej biblioteki raport pokazuje:
+- wyniki obu narzędzi i ich znaleziska spoza listy CVE (*extra*); u Tekmeriona extra są podzielone na odtworzone i potwierdzone;
+- koszt Tekmeriona względem budżetu;
+- pokrycie skanu dla każdej właściwości;
+- listę znalezisk extra.
+
+Każde potwierdzone extra to potencjalnie nowa podatność, którą trzeba ręcznie zweryfikować.
 
 ### Komendy pomocnicze
 
@@ -598,6 +609,8 @@ Dla każdego CVE raport pokazuje, na którym etapie Tekmerion odpadł: `proven`,
 # wyroczni O5; dla innych właściwości bez ręcznego speca kandydaci nie trafią
 # do eksperymentu.
 ./tekmerion bench-spec -property ldap-filter-injection -fix fix.patch
+# Bez -fix: spec dla kandydatów z pełnego skanu (bez kontroli z poprawką)
+./tekmerion bench-spec -property ldap-filter-injection
 
 # Ocena pojedynczego CVE względem poprawki (Tekmerion i/lub narzędzie z SARIF)
 ./tekmerion bench-score -cve CVE-2023-25613 -patch fix.patch -export DIR -sarif mythos.sarif -tool mythos -format text

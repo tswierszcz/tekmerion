@@ -8,10 +8,13 @@ CVE's advisory text.
 
 ## 1. Question
 
-Given the same library, code, commit and CVE list, how do Tekmerion and
-Mythos compare at (a) locating each listed CVE in the code, (b) proving it
-(Tekmerion: reproduced by an oracle and confirmed by validation), and (c)
-anything they report beyond the list — at what cost and time?
+**Both tools search the whole library** (decided 2026-12-14): Mythos scans
+everything, so Tekmerion does too; the CVE list is a hint and the known
+ground truth, not the scope. Given the same library, code, commit and CVE
+list, how do Tekmerion and Mythos compare at (a) locating each listed CVE in
+the code, (b) proving it (Tekmerion: reproduced by an oracle and confirmed
+by validation), and (c) everything else they find in the library — at what
+cost and time? Tekmerion's budget is **$20 per library** for all of it.
 
 ## 2. Input package (identical for both tools)
 
@@ -40,11 +43,15 @@ Tekmerion reads the advisory through the intake spec: `cve.id` plus
 
 | Arm | What runs | Output |
 |---|---|---|
-| **T** | Tekmerion per (library, CVE): `prepare` → `intake` (goal `confirm_cve`, or `confirm_and_find_variants` for §5 extras) → `recon` → `hunt -intake` (advisory-guided: no patch, units selected by the code the advisory names, advisory shown to Hunt as untrusted context — #111) → `experiment` → `validate`. Hunt `anthropic/claude-sonnet-5.5` (GLM `z-ai` + `use_json_schema` fallback on refusal), validate `google/gemini-3.8-flash`. | candidates with labels `confirmed` / `needs_validation` / `rejected`, export |
+| **T** | Tekmerion per library, within one library budget ($20): `prepare` → one offline `recon -property P` per catalogue property → (1) **guided runs**, per CVE: `intake` (goal `confirm_cve`) → `hunt -intake` (advisory-guided: no patch, units selected by the code the advisory names, advisory shown to Hunt as untrusted context — #111) → `experiment` → `validate`; then (2) the **full scan**: every planned Recon unit of every property not already covered by a guided run, in Hunt waves (`hunt -unit …`), each candidate experimented (default spec without a corrected control) and the reproduced ones validated. Hunt `anthropic/claude-sonnet-5.5` (per-library `hunt_model`, e.g. GLM `z-ai` + `use_json_schema`, where Sonnet refuses), validate `google/gemini-3.8-flash`. | candidates with labels `confirmed` / `needs_validation` / `rejected`, one export per guided run and per wave |
 | **M** | Mythos, run by the user on the same package | SARIF 2.1.0 per library |
 
 Tekmerion's intake spec holds one CVE, so a library with *k* listed CVEs is
-*k* intake runs sharing one `prepare`/`recon`.
+*k* guided runs sharing one `prepare` and the Recon of their property. The
+guided runs come first, so the library budget is spent on the CVE hints
+before the rest of the library; the scan then covers what is left in
+property order (the CVEs' properties first) until the budget is spent, and
+the report says how far it got.
 
 **Fairness rule — catalogue exemplars.** If a listed CVE is an exemplar in
 Tekmerion's catalogue, the catalogue would tell Tekmerion its sink and
@@ -86,10 +93,16 @@ Per tool, per CVE (then aggregated per library and overall):
 - **missed**: neither located nor proven; for T recorded with the stage it
   stopped at (recon did not plan the unit / Hunt did not cite it /
   experiment held / validation rejected / budget).
-- **extra results**: results outside every listed CVE's fix diff — counted,
-  adjudicated where possible (§4.2 for M, labels for T); any confirmed one is
-  reviewed by hand before any disclosure, none is published from this
-  benchmark.
+- **extra results**: results outside every listed CVE's fix diff, counted
+  per library — the rest of the whole-library search, a first-class result
+  for both tools. Adjudicated where possible (§4.2 for M; for T its own
+  oracle and validation labels: reproduced / confirmed). Every confirmed one
+  is a possible new vulnerability: checked by hand for novelty (Tekmerion
+  leaves Novelty `undetermined`) and reviewed before any disclosure; none is
+  published from this benchmark.
+- **scan coverage** (T): per library and property, Recon units planned,
+  covered by guided runs, hunted by the scan, and whether the budget stopped
+  it.
 - **cost** (USD, tokens) and **wall time** per CVE and per library, for T;
   for M as the user reports it.
 
@@ -154,18 +167,34 @@ Steps 2–6 run from one organiser file, `tekmerion-bench-series-1`
   recipe) + `checkout` for `prepare`.
 - `hunt_model` on a library overrides the series' Hunt model (GLM `z-ai`
   with `use_json_schema` where Sonnet refuses the class).
+- Full scan: `library_budget_usd` (default `20.00`; per library
+  `budget_usd`) caps every paid step of a library — guided Hunts (their
+  intake confirmation budget is capped to what is left), scan waves and
+  validations; below $0.25 left a step is not started and the record says
+  so. `scan_budget` (default: the confirmation budget) is the template for
+  each wave, its limit capped likewise; `scan_wave_units` (default 16)
+  units per wave. Per library: `scan_properties` (default every catalogue
+  property, the CVEs' first), `scan_experiments` (property → hand spec;
+  default `bench-spec` without `-fix`: no corrected control, since no CVE
+  fix corrects a scan candidate; properties with no default oracle payload
+  get their candidates recorded, not experimented) and `skip_scan`.
+- One offline `recon -property P` per property per library (new flag: one
+  prepared build serves every property; recorded in the Recon manifest),
+  ablating every CVE of the library that is an exemplar of P.
 - `tekmerion bench-run -series S -out DIR [-offline] [-only LIB[/CVE]]`:
-  per library `prepare` (unless given) and one offline Recon per hold-out
-  set — a CVE that is a catalogue exemplar of its property gets `recon
-  -hold-out-exemplar` automatically (§3); per CVE intake (advisory only) →
+  per library `prepare` (unless given) and one offline Recon per property —
+  the library's CVEs that are catalogue exemplars of it are held out
+  (`recon -hold-out-exemplar`, §3); per CVE intake (advisory only) →
   Hunt → experiment every candidate → validate the reproduced ones →
-  export. Each step is a child `tekmerion` process with its own log under
+  export; then the full scan in waves (`DIR/<lib>/scan/`, record
+  `scan.json`). `-only LIB/CVE` runs that guided run alone, no scan. Each step is a child `tekmerion` process with its own log under
   `DIR/<lib>/<cve>/`; `run.json` records finished steps, so a rerun
   continues (an unfinished step is redone from an empty directory, export is
   redone when a validation finished later). A CVE whose Hunt tasks all
   failed (refusing gateway, exhausted guardrail) stops the series.
-  `-offline` (separate `-out`) is the free check of step 2: builds, Recon, intake
-  and an offline Hunt plan.
+  `-offline` (separate `-out`) is the free check of step 2: builds, Recon per
+  property, intake, an offline Hunt plan and the scan plan (units per
+  property — at roughly $0.14 per unit with Sonnet, the cost estimate).
 - Experiment spec: the organiser's, else the property's default
   (`harness_from: candidate`, the fix as correction, one ordinary value and
   one marker payload for the most common sink context, both again against
@@ -176,9 +205,10 @@ Steps 2–6 run from one organiser file, `tekmerion-bench-series-1`
 - `tekmerion bench-report -series S -out DIR [-format markdown|json]`
   (offline, rerunnable when Mythos's SARIF arrives): per CVE the T stage
   (`proven`, or where it was lost: `validate`, `experiment`, `hunt`,
-  `selection`), located / proven / extra, cost from the export ledger,
-  Mythos located; Mythos extras per library (results that locate no CVE of
-  the library). Its markdown is the body of
+  `selection`) scored over **all** of the library's T results (guided and
+  scan), located / proven, guided-run cost, Mythos located; per library both
+  tools' results and extras (T: reproduced / confirmed), T cost against the
+  budget, the scan's coverage per property, and the list of T extras. Its markdown is the body of
   `docs/pilots/benchmark-20-metrics.md`.
 
 Kerby check (2026-12-14, series `/opt/src/tekmerion-pilot/bench-kerby/series.json`):

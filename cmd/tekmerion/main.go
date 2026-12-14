@@ -86,7 +86,7 @@ func usage() {
   tekmerion validate -experiment EXPERIMENT_STATE (-print-context | -state NEW_DIR (-offline | -replay FILE | -model FILE -prices FILE -budget FILE) [-second-replay FILE | -second-model FILE] [-scorecard FILE -cheap-model FILE [-shadow-rate F]])
   tekmerion experiment -hunt HUNT_STATE -work DIR -spec FILE -candidate ID -state NEW_DIR [-intake INTAKE_DIR]
   tekmerion hunt -recon RECON_STATE -work DIR -ariadne BIN -state NEW_DIR [-sast SARIF | -semgrep-rules PATH | -unit ID ... | -intake DIR] (-offline | -replay FILE | -model FILE -prices FILE -budget FILE)
-  tekmerion recon -work DIR -ariadne BIN -state NEW_DIR [-hold-out-exemplar CVE ...] (-offline | -replay FILE | -model FILE -prices FILE -budget FILE)
+  tekmerion recon -work DIR -ariadne BIN -state NEW_DIR [-property ID] [-hold-out-exemplar CVE ...] (-offline | -replay FILE | -model FILE -prices FILE -budget FILE)
   tekmerion infer -request FILE -prices FILE -budget FILE -state NEW_DIR [-attempts N] [-timeout-seconds N]
   tekmerion estimate -plan FILE -prices FILE [-budget FILE] [-state DIR] [-at RFC3339]
   tekmerion prepare -project FILE -checkout DIR -work DIR [-ariadne BIN] [-allow-network] [-sources auto|always|never]
@@ -98,7 +98,7 @@ func usage() {
   tekmerion bench-score -cve ID -patch FILE [-work DIR] [-export DIR] [-sarif FILE -tool NAME] [-format text|json]
   tekmerion bench-run -series FILE -out DIR [-offline] [-only LIB[/CVE] ...]
   tekmerion bench-report -series FILE -out DIR [-format markdown|json]
-  tekmerion bench-spec -property ID -fix PATCH
+  tekmerion bench-spec -property ID [-fix PATCH]
   tekmerion corpus-metrics [-dir testdata/corpus] [-flagged FILE] [-format text|json]
   tekmerion corpus-harvest -advisories DIR [-property PROP] [-limit N] [-format text|json]
   tekmerion scorecard -file PATH [-observe-model M -observe-class C -observe-correct true|false] [-format text|json]
