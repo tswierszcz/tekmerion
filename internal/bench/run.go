@@ -11,11 +11,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/tswierszcz/tekmerion/internal/intake"
+	"github.com/tswierszcz/tekmerion/internal/state"
 )
 
 // Executor runs tekmerion subcommands for the series runner. Run sends the
@@ -88,13 +89,15 @@ var ErrHuntRefused = errors.New("every Hunt request failed")
 
 // LibraryRun is the resumable record of one library's shared steps.
 type LibraryRun struct {
-	Library string            `json:"library"`
-	Work    string            `json:"work"`
-	Recons  map[string]string `json:"recons"` // hold-out key → Recon state dir
-	Steps   map[string]bool   `json:"steps"`
+	Library string `json:"library"`
+	Work    string `json:"work"`
+	// Recons maps a catalogue property to its offline Recon state: one per
+	// property, shared by the CVE-guided Hunts and the full scan.
+	Recons map[string]string `json:"recons"`
+	Steps  map[string]bool   `json:"steps"`
 }
 
-// CVERun is the resumable record of one CVE's Tekmerion arm: what ran, where
+// CVERun is the resumable record of one CVE's guided run: what ran, where
 // its state is, and how each candidate fared. bench-report reads it.
 type CVERun struct {
 	Schema     string          `json:"schema_version"`
@@ -108,6 +111,7 @@ type CVERun struct {
 	Intake     string          `json:"intake,omitempty"`
 	Hunt       string          `json:"hunt,omitempty"`
 	HuntReport string          `json:"hunt_report,omitempty"`
+	HuntCost   string          `json:"hunt_cost_usd,omitempty"`
 	Spec       string          `json:"experiment_spec,omitempty"`
 	SpecSource string          `json:"experiment_spec_source,omitempty"` // organiser | default
 	SpecNote   string          `json:"experiment_spec_note,omitempty"`
@@ -117,33 +121,45 @@ type CVERun struct {
 	Steps      map[string]bool `json:"steps"`
 	WallSecond int64           `json:"wall_seconds"`
 	Errors     []string        `json:"errors,omitempty"`
+	// BudgetNote says why a paid step did not run: the library budget was
+	// spent.
+	BudgetNote string `json:"budget_note,omitempty"`
 }
 
 // CandidateRun is one Hunt candidate's experiment and validation.
 type CandidateRun struct {
-	ID         string `json:"id"`
-	Experiment string `json:"experiment,omitempty"`
-	Refused    string `json:"experiment_refused,omitempty"`
-	Outcome    string `json:"outcome,omitempty"`
-	Reason     string `json:"reason,omitempty"`
-	Validation string `json:"validation,omitempty"`
+	ID           string `json:"id"`
+	Experiment   string `json:"experiment,omitempty"`
+	Refused      string `json:"experiment_refused,omitempty"`
+	Outcome      string `json:"outcome,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	Validation   string `json:"validation,omitempty"`
+	ValidateCost string `json:"validate_cost_usd,omitempty"`
+	BudgetNote   string `json:"budget_note,omitempty"`
 }
 
 const CVERunSchema = "tekmerion-bench-cve-run-1"
 
-// Runner drives a series: per library prepare (unless given) and an offline
-// Recon per hold-out set, then per CVE intake → Hunt → experiment every
-// candidate → validate the reproduced ones → export. Every finished step is
-// recorded, so a rerun after an interruption (or an exhausted budget)
-// continues where it stopped; a step that did not finish is redone from an
-// empty directory.
+// MinStepUSD is the least library budget a paid step is started with; below
+// it the library's paid work stops and the report says so.
+var MinStepUSD = state.Dollar / 4
+
+// Runner drives a series. Per library: prepare (unless given) and one
+// offline Recon per catalogue property; then each CVE's guided run (intake
+// → Hunt shown the advisory → experiment every candidate → validate the
+// reproduced ones → export) and the full scan (every planned Recon unit of
+// every property, in Hunt waves). All paid work of a library shares its
+// budget. Every finished step is recorded, so a rerun after an interruption
+// (or an exhausted budget) continues where it stopped; a step that did not
+// finish is redone from an empty directory.
 type Runner struct {
 	Series *Series
 	Out    string
 	Mode   string
 	Exec   Executor
 	Log    io.Writer
-	// Only limits the run to these libraries or library/CVE pairs.
+	// Only limits the run to these libraries or library/CVE pairs. A
+	// library/CVE pair runs that CVE's guided run only, no full scan.
 	Only []string
 	Now  func() time.Time
 }
@@ -166,8 +182,25 @@ func (r *Runner) selected(lib, cve string) bool {
 	return false
 }
 
-// RunAll runs every selected CVE. A CVE that fails is recorded and the series
-// goes on; ErrHuntRefused stops it.
+// scanSelected reports whether the library's full scan runs: the whole
+// library is selected and the series does not skip its scan.
+func (r *Runner) scanSelected(l *Library) bool {
+	if l.SkipScan {
+		return false
+	}
+	if len(r.Only) == 0 {
+		return true
+	}
+	for _, o := range r.Only {
+		if o == l.ID {
+			return true
+		}
+	}
+	return false
+}
+
+// RunAll runs every selected library. A step that fails is recorded and the
+// series goes on; ErrHuntRefused stops it.
 func (r *Runner) RunAll(ctx context.Context) error {
 	if r.Mode != ModeOffline && r.Mode != ModePaid {
 		return fmt.Errorf("mode %q must be offline or paid", r.Mode)
@@ -197,7 +230,8 @@ func (r *Runner) RunAll(ctx context.Context) error {
 				todo = append(todo, c)
 			}
 		}
-		if len(todo) == 0 {
+		scan := r.scanSelected(l)
+		if len(todo) == 0 && !scan {
 			continue
 		}
 		lr, err := r.library(ctx, l)
@@ -213,6 +247,15 @@ func (r *Runner) RunAll(ctx context.Context) error {
 				}
 				r.logf("%s/%s: %v", l.ID, c.ID, err)
 				failed = append(failed, l.ID+"/"+c.ID)
+			}
+		}
+		if scan {
+			if err := r.scan(ctx, l, lr); err != nil {
+				if errors.Is(err, ErrHuntRefused) || ctx.Err() != nil {
+					return fmt.Errorf("%s scan: %w", l.ID, err)
+				}
+				r.logf("%s scan: %v", l.ID, err)
+				failed = append(failed, l.ID+" scan")
 			}
 		}
 	}
@@ -267,13 +310,6 @@ func step(steps map[string]bool, name, dir string, save func() error, fn func() 
 	return save()
 }
 
-func holdKey(h []string) string {
-	if len(h) == 0 {
-		return "recon"
-	}
-	return "recon-holdout-" + strings.Join(h, "+")
-}
-
 func (r *Runner) library(ctx context.Context, l *Library) (*LibraryRun, error) {
 	dir := filepath.Join(r.Out, l.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -298,37 +334,104 @@ func (r *Runner) library(ctx context.Context, l *Library) (*LibraryRun, error) {
 		}
 		lr.Work = work
 	}
-	// One offline Recon per distinct hold-out set among the selected CVEs.
-	sets := map[string][]string{}
-	for _, c := range l.pkg.CVEs {
-		o := l.CVEs[c.ID]
-		if o.Skip || !r.selected(l.ID, c.ID) {
-			continue
-		}
-		h := HoldOuts(o.Property, c.ID)
-		sets[holdKey(h)] = h
-	}
-	keys := make([]string, 0, len(sets))
-	for k := range sets {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		h := sets[k]
-		state := filepath.Join(dir, k)
-		if err := step(lr.Steps, k, state, save, func() error {
-			r.logf("%s: %s", l.ID, k)
-			args := []string{"recon", "-work", lr.Work, "-ariadne", r.Series.Path(r.Series.Ariadne), "-state", state, "-offline"}
-			for _, id := range h {
-				args = append(args, "-hold-out-exemplar", id)
-			}
-			return r.Exec.Run(ctx, filepath.Join(dir, k+".log"), args...)
-		}); err != nil {
-			return nil, err
-		}
-		lr.Recons[k] = state
-	}
 	return lr, save()
+}
+
+// recon returns the library's offline Recon for a property, running it once.
+// It ablates every CVE of the library that is an exemplar of the property.
+func (r *Runner) recon(ctx context.Context, l *Library, lr *LibraryRun, property string) (string, error) {
+	dir := filepath.Join(r.Out, l.ID)
+	recPath := filepath.Join(dir, "library.json")
+	save := func() error { return writeJSON(recPath, lr) }
+	key := "recon-" + property
+	state := filepath.Join(dir, key)
+	if err := step(lr.Steps, key, state, save, func() error {
+		r.logf("%s: %s", l.ID, key)
+		args := []string{"recon", "-work", lr.Work, "-ariadne", r.Series.Path(r.Series.Ariadne), "-state", state, "-offline", "-property", property}
+		if r.Series.ReconMaxContextBytes > 0 {
+			args = append(args, "-max-context-bytes", strconv.Itoa(r.Series.ReconMaxContextBytes))
+		}
+		for _, id := range LibraryHoldOuts(l, property) {
+			args = append(args, "-hold-out-exemplar", id)
+		}
+		return r.Exec.Run(ctx, filepath.Join(dir, key+".log"), args...)
+	}); err != nil {
+		return "", err
+	}
+	lr.Recons[property] = state
+	return state, save()
+}
+
+// remaining is what is left of the library budget after every recorded
+// paid step of the library.
+func (r *Runner) remaining(l *Library) (state.Money, error) {
+	spent, err := LibrarySpent(r.Out, l)
+	if err != nil {
+		return 0, err
+	}
+	return r.Series.Budget(l) - spent, nil
+}
+
+// LibrarySpent sums the settled cost of every Hunt and validation recorded
+// for the library: the CVE-guided runs and the full scan.
+func LibrarySpent(out string, l *Library) (state.Money, error) {
+	var total state.Money
+	add := func(s string) {
+		if m, err := state.ParseMoney(s); err == nil {
+			total += m
+		}
+	}
+	for _, c := range l.pkg.CVEs {
+		var rec CVERun
+		if _, err := loadRecord(filepath.Join(out, l.ID, c.ID, "run.json"), &rec); err != nil {
+			return 0, err
+		}
+		add(rec.HuntCost)
+		for _, cr := range rec.Candidates {
+			add(cr.ValidateCost)
+		}
+	}
+	var sr ScanRun
+	if _, err := loadRecord(filepath.Join(out, l.ID, "scan", "scan.json"), &sr); err != nil {
+		return 0, err
+	}
+	for _, p := range sr.Properties {
+		for _, w := range p.Waves {
+			add(w.HuntCost)
+			for _, cr := range w.Candidates {
+				add(cr.ValidateCost)
+			}
+		}
+	}
+	return total, nil
+}
+
+// capped returns the budget template with its limit lowered to at most
+// remaining, and whether at least MinStepUSD remains.
+func capped(b state.BudgetConfig, remaining state.Money) (state.BudgetConfig, bool) {
+	if remaining < MinStepUSD {
+		return b, false
+	}
+	if b.Limit > remaining {
+		b.Limit = remaining
+	}
+	if reserves := b.ValidationReserve + b.ReportingReserve; reserves > b.Limit {
+		b.ValidationReserve, b.ReportingReserve = 0, 0
+	}
+	return b, true
+}
+
+// settled reads a state's settled spend from its report.
+func (r *Runner) settled(ctx context.Context, dir string) string {
+	raw, err := r.Exec.Output(ctx, "report", "-state", dir, "-format", "json")
+	if err != nil {
+		return ""
+	}
+	var hr huntReport
+	if json.Unmarshal(raw, &hr) != nil {
+		return ""
+	}
+	return hr.Budget.Settled
 }
 
 func (r *Runner) cve(ctx context.Context, l *Library, lr *LibraryRun, c PackageCVE) error {
@@ -343,8 +446,8 @@ func (r *Runner) cve(ctx context.Context, l *Library, lr *LibraryRun, c PackageC
 		return err
 	}
 	rec.Mode, rec.Library, rec.CVE, rec.Property = r.Mode, l.ID, c.ID, o.Property
-	rec.HoldOuts = HoldOuts(o.Property, c.ID)
-	rec.Work, rec.Recon = lr.Work, lr.Recons[holdKey(rec.HoldOuts)]
+	rec.HoldOuts = LibraryHoldOuts(l, o.Property)
+	rec.Work = lr.Work
 	rec.Errors = nil
 	t0 := r.Now()
 	save := func() error { return writeJSON(recPath, rec) }
@@ -356,17 +459,45 @@ func (r *Runner) cve(ctx context.Context, l *Library, lr *LibraryRun, c PackageC
 		rec.Errors = append(rec.Errors, err.Error())
 		return err
 	}
+	rc, err := r.recon(ctx, l, lr, o.Property)
+	if err != nil {
+		return fail(err)
+	}
+	rec.Recon = rc
 
-	// Intake: the package's advisory text, no fix.
+	// Intake: the package's advisory text, no fix. Its confirmation budget
+	// is what the library budget still allows, so it is redone (it is free)
+	// until the Hunt that spends it has run.
 	in := filepath.Join(dir, "intake")
+	if !rec.Steps["hunt"] {
+		delete(rec.Steps, "intake")
+		if r.Mode == ModePaid {
+			left, err := r.remaining(l)
+			if err != nil {
+				return fail(err)
+			}
+			if _, ok := capped(*r.Series.ConfirmationBudget, left); !ok {
+				rec.BudgetNote = fmt.Sprintf("library budget spent (%s left): guided Hunt not run", left)
+				return nil
+			}
+		}
+	}
 	if err := step(rec.Steps, "intake", in, save, func() error {
 		r.logf("%s/%s: intake", l.ID, c.ID)
+		budget := *r.Series.ConfirmationBudget
+		if r.Mode == ModePaid {
+			left, err := r.remaining(l)
+			if err != nil {
+				return err
+			}
+			budget, _ = capped(budget, left)
+		}
 		spec := intake.Spec{
 			Schema: intake.SpecSchema, Goal: intake.GoalConfirmCVE, Property: o.Property,
 			Target: intake.TargetInput{Coordinates: l.pkg.Coordinates, Source: &intake.SourceInput{
 				Repository: l.pkg.Repository, Revision: l.pkg.Commit, PreparedWork: lr.Work}},
 			CVE:     &intake.CVEInput{ID: c.ID, References: []intake.ReferenceInput{{File: r.Series.packagePath(l, c.Advisory)}}},
-			Budgets: intake.StageBudgets{Confirmation: r.Series.ConfirmationBudget},
+			Budgets: intake.StageBudgets{Confirmation: &budget},
 		}
 		specPath := filepath.Join(dir, "intake.json")
 		if err := writeJSON(specPath, spec); err != nil {
@@ -377,6 +508,7 @@ func (r *Runner) cve(ctx context.Context, l *Library, lr *LibraryRun, c PackageC
 		return fail(err)
 	}
 	rec.Intake = in
+	rec.BudgetNote = ""
 
 	// Hunt.
 	h := filepath.Join(dir, "hunt")
@@ -384,31 +516,9 @@ func (r *Runner) cve(ctx context.Context, l *Library, lr *LibraryRun, c PackageC
 	if err := step(rec.Steps, "hunt", h, save, func() error {
 		r.logf("%s/%s: hunt (%s)", l.ID, c.ID, r.Mode)
 		args := []string{"hunt", "-recon", rec.Recon, "-work", lr.Work, "-ariadne", r.Series.Path(r.Series.Ariadne), "-state", h, "-intake", in}
-		if r.Mode == ModeOffline {
-			args = append(args, "-offline")
-		} else {
-			model := r.Series.HuntModel
-			if l.HuntModel != "" {
-				model = l.HuntModel
-			}
-			args = append(args, "-model", r.Series.Path(model), "-prices", r.Series.Path(r.Series.Prices))
-		}
-		if err := r.Exec.Run(ctx, filepath.Join(dir, "hunt.log"), args...); err != nil {
-			return err
-		}
-		raw, err := r.Exec.Output(ctx, "report", "-state", h, "-format", "json")
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(rec.HuntReport, raw, 0o644); err != nil {
-			return err
-		}
-		if r.Mode == ModePaid {
-			if n, all := huntTasksFailed(raw); all {
-				return fmt.Errorf("%w: all %d Hunt tasks failed, see %s (an exhausted key or guardrail?)", ErrHuntRefused, n, filepath.Join(dir, "hunt.log"))
-			}
-		}
-		return nil
+		cost, err := r.hunt(ctx, args, filepath.Join(dir, "hunt.log"), h, rec.HuntReport, l)
+		rec.HuntCost = cost
+		return err
 	}); err != nil {
 		return fail(err)
 	}
@@ -438,30 +548,77 @@ func (r *Runner) cve(ctx context.Context, l *Library, lr *LibraryRun, c PackageC
 		}
 	}
 
-	ids, err := candidateIDs(rec.HuntReport)
+	unfinished, err := r.candidates(ctx, l, lr, l.ID+"/"+c.ID, dir, h, rec.HuntReport, rec.Spec, &rec.Candidates, rec.Steps, save)
 	if err != nil {
 		return fail(err)
 	}
-	byID := map[string]*CandidateRun{}
-	for i := range rec.Candidates {
-		byID[rec.Candidates[i].ID] = &rec.Candidates[i]
+	x := filepath.Join(dir, "export")
+	if err := r.export(ctx, l.ID+"/"+c.ID, dir, h, x, rec.Candidates, rec.Steps, &rec.ExportRuns, save); err != nil {
+		return fail(err)
+	}
+	rec.Export = x
+	if len(unfinished) > 0 {
+		return fail(fmt.Errorf("%d candidate step(s) unfinished: %s", len(unfinished), strings.Join(unfinished, "; ")))
+	}
+	return nil
+}
+
+// hunt runs one Hunt (args without model flags), saves its report and
+// returns its settled cost. In paid mode a Hunt whose every task failed with
+// nothing spent is a refusing gateway (ErrHuntRefused).
+func (r *Runner) hunt(ctx context.Context, args []string, log, h, reportPath string, l *Library) (string, error) {
+	if r.Mode == ModeOffline {
+		args = append(args, "-offline")
+	} else {
+		args = append(args, "-model", r.Series.HuntModelOf(l), "-prices", r.Series.Path(r.Series.Prices))
+	}
+	if err := r.Exec.Run(ctx, log, args...); err != nil {
+		return "", err
+	}
+	raw, err := r.Exec.Output(ctx, "report", "-state", h, "-format", "json")
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(reportPath, raw, 0o644); err != nil {
+		return "", err
+	}
+	var hr huntReport
+	_ = json.Unmarshal(raw, &hr)
+	if r.Mode == ModePaid {
+		if n, all := huntTasksFailed(raw); all {
+			return hr.Budget.Settled, fmt.Errorf("%w: all %d Hunt tasks failed, see %s (an exhausted key or guardrail?)", ErrHuntRefused, n, log)
+		}
+	}
+	return hr.Budget.Settled, nil
+}
+
+// candidates experiments every candidate of a Hunt report with spec (when
+// there is one) and validates the reproduced ones while the library budget
+// allows. It returns the candidate steps that did not finish.
+func (r *Runner) candidates(ctx context.Context, l *Library, lr *LibraryRun, label, dir, h, reportPath, spec string, cands *[]CandidateRun, steps map[string]bool, save func() error) ([]string, error) {
+	ids, err := candidateIDs(reportPath)
+	if err != nil {
+		return nil, err
+	}
+	have := map[string]bool{}
+	for _, cr := range *cands {
+		have[cr.ID] = true
 	}
 	for _, id := range ids {
-		if byID[id] == nil {
-			rec.Candidates = append(rec.Candidates, CandidateRun{ID: id})
-			byID[id] = &rec.Candidates[len(rec.Candidates)-1]
+		if !have[id] {
+			*cands = append(*cands, CandidateRun{ID: id})
 		}
 	}
 	var unfinished []string
-	for i := range rec.Candidates {
-		cr := &rec.Candidates[i]
+	for i := range *cands {
+		cr := &(*cands)[i]
 		short := shortID(cr.ID)
-		if rec.Spec != "" {
+		if spec != "" {
 			e := filepath.Join(dir, "exp-"+short)
-			if err := step(rec.Steps, "experiment:"+cr.ID, e, save, func() error {
-				r.logf("%s/%s: experiment %s", l.ID, c.ID, short)
+			if err := step(steps, "experiment:"+cr.ID, e, save, func() error {
+				r.logf("%s: experiment %s", label, short)
 				cr.Experiment, cr.Refused, cr.Outcome, cr.Reason = "", "", "", ""
-				if err := r.Exec.Run(ctx, e+".log", "experiment", "-hunt", h, "-work", lr.Work, "-spec", rec.Spec, "-candidate", cr.ID, "-state", e); err != nil {
+				if err := r.Exec.Run(ctx, e+".log", "experiment", "-hunt", h, "-work", lr.Work, "-spec", spec, "-candidate", cr.ID, "-state", e); err != nil {
 					if ctx.Err() != nil {
 						return err
 					}
@@ -482,27 +639,69 @@ func (r *Runner) cve(ctx context.Context, l *Library, lr *LibraryRun, c PackageC
 				continue
 			}
 		}
-		if cr.Outcome != "reproduced" {
+		if cr.Outcome != "reproduced" || steps["validate:"+cr.ID] {
 			continue
 		}
+		left, err := r.remaining(l)
+		if err != nil {
+			return nil, err
+		}
+		budget, ok, err := r.validateBudget(left)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			cr.BudgetNote = fmt.Sprintf("library budget spent (%s left): not validated", left)
+			_ = save()
+			continue
+		}
+		cr.BudgetNote = ""
 		v := filepath.Join(dir, "val-"+short)
-		if err := step(rec.Steps, "validate:"+cr.ID, v, save, func() error {
-			r.logf("%s/%s: validate %s", l.ID, c.ID, short)
+		if err := step(steps, "validate:"+cr.ID, v, save, func() error {
+			r.logf("%s: validate %s", label, short)
+			bp := v + ".budget.json"
+			if err := writeJSON(bp, budget); err != nil {
+				return err
+			}
 			if err := r.Exec.Run(ctx, v+".log", "validate", "-experiment", cr.Experiment, "-state", v,
 				"-model", r.Series.Path(r.Series.ValidateModel), "-prices", r.Series.Path(r.Series.Prices),
-				"-budget", r.Series.Path(r.Series.ValidateBudget)); err != nil {
+				"-budget", bp); err != nil {
 				return err
 			}
 			cr.Validation = v
+			cr.ValidateCost = r.settled(ctx, v)
+			if cr.ValidateCost == "" {
+				// Unknown spend counts as the whole budget given.
+				cr.ValidateCost = budget.Limit.String()
+			}
 			return nil
 		}); err != nil {
 			unfinished = append(unfinished, err.Error())
 		}
 	}
+	return unfinished, nil
+}
 
-	// Export whenever its inputs changed (a validation finished on a rerun).
+// validateBudget is the series' validation budget capped by what the
+// library has left.
+func (r *Runner) validateBudget(left state.Money) (state.BudgetConfig, bool, error) {
+	var b state.BudgetConfig
+	raw, err := os.ReadFile(r.Series.Path(r.Series.ValidateBudget))
+	if err != nil {
+		return b, false, err
+	}
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return b, false, fmt.Errorf("validate_budget: %w", err)
+	}
+	b, ok := capped(b, left)
+	return b, ok, nil
+}
+
+// export exports a Hunt with its experiments and validations, whenever its
+// inputs changed (a validation finished on a rerun), and verifies it.
+func (r *Runner) export(ctx context.Context, label, dir, h, x string, cands []CandidateRun, steps map[string]bool, exported *[]string, save func() error) error {
 	var runs []string
-	for _, cr := range rec.Candidates {
+	for _, cr := range cands {
 		if cr.Experiment != "" {
 			runs = append(runs, cr.Experiment)
 		}
@@ -510,32 +709,25 @@ func (r *Runner) cve(ctx context.Context, l *Library, lr *LibraryRun, c PackageC
 			runs = append(runs, cr.Validation)
 		}
 	}
-	if !equalStrings(runs, rec.ExportRuns) {
-		delete(rec.Steps, "export")
+	if !equalStrings(runs, *exported) {
+		delete(steps, "export")
 	}
-	x := filepath.Join(dir, "export")
-	if err := step(rec.Steps, "export", x, save, func() error {
-		r.logf("%s/%s: export", l.ID, c.ID)
+	return step(steps, "export", x, save, func() error {
+		r.logf("%s: export", label)
 		args := []string{"export", "-hunt", h}
 		for _, run := range runs {
 			args = append(args, "-run", run)
 		}
 		args = append(args, "-provenance", "real", "-out", x)
-		if err := r.Exec.Run(ctx, filepath.Join(dir, "export.log"), args...); err != nil {
+		if err := r.Exec.Run(ctx, x+".log", args...); err != nil {
 			return err
 		}
-		if err := r.Exec.Run(ctx, filepath.Join(dir, "export-verify.log"), "export", "-verify", x); err != nil {
+		if err := r.Exec.Run(ctx, x+"-verify.log", "export", "-verify", x); err != nil {
 			return err
 		}
-		rec.Export, rec.ExportRuns = x, runs
+		*exported = runs
 		return nil
-	}); err != nil {
-		return fail(err)
-	}
-	if len(unfinished) > 0 {
-		return fail(fmt.Errorf("%d candidate step(s) unfinished: %s", len(unfinished), strings.Join(unfinished, "; ")))
-	}
-	return nil
+	})
 }
 
 func equalStrings(a, b []string) bool {
@@ -594,7 +786,8 @@ func huntTasksFailed(raw []byte) (int, bool) {
 			failed++
 		}
 	}
-	return n, n > 0 && failed == n && len(r.Candidates) == 0
+	spent, _ := state.ParseMoney(r.Budget.Settled)
+	return n, n > 0 && failed == n && len(r.Candidates) == 0 && spent == 0
 }
 
 func candidateIDs(reportPath string) ([]string, error) {

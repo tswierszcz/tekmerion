@@ -31,6 +31,9 @@ func Architecture(ctx context.Context, s *state.Store, snap *state.Snapshot) (st
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "## Recon scope\n\nRepository: %s\n\nRevision: `%s`\n\nPrepared input: `%s`\n\nSource: `%s`\n\nAnalysis: `%s`\n\nSelected API methods: %d; known deferred methods: %d.\n\n", escape(c.Repository), c.Revision, c.PreparedSHA, c.SourceSHA, c.AnalysisID, len(c.Entries), c.DeferredCount)
 	fmt.Fprintf(&b, "The %s boundary is a catalogue candidate. Recon does not establish attacker authority, a checked invariant or a vulnerability.\n\n", escape(c.Property))
+	if m.PropertyOverride != "" {
+		fmt.Fprintf(&b, "Property chosen by -property: %s (the prepared project declares %s).\n\n", escape(m.PropertyOverride), escape(dashIfEmpty(m.DeclaredProperty)))
+	}
 	if len(m.HeldOutExemplars) > 0 {
 		fmt.Fprintf(&b, "Held-out by exemplar ablation: catalogue exemplar(s) %s of this property are withheld from Hunt prompts for this run.\n\n", escape(strings.Join(m.HeldOutExemplars, ", ")))
 	}
@@ -118,4 +121,11 @@ func Architecture(ctx context.Context, s *state.Store, snap *state.Snapshot) (st
 }
 func escape(text string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "|", "&#124;", "\n", " ", "\r", " ", "[", "\\[", "]", "\\]", "!", "\\!", "`", "\\`", "*", "\\*", "_", "\\_").Replace(text)
+}
+
+func dashIfEmpty(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
 }

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/tswierszcz/tekmerion/internal/sourceindex"
+	"github.com/tswierszcz/tekmerion/internal/state"
 )
 
 const SeriesReportSchema = "tekmerion-bench-report-1"
@@ -56,14 +57,38 @@ type CVEReport struct {
 	Score       *Score       `json:"score,omitempty"`
 }
 
-// LibraryReport counts the external tool's results that locate no CVE of the
-// library: its extras are per library, since one scan covers every CVE.
+// LibraryReport is one library's whole search by both tools. Extras are the
+// results that locate no CVE of the library: findings of the full scan, to
+// be adjudicated (Tekmerion's carry their oracle and validation labels).
 type LibraryReport struct {
 	Library        string `json:"library"`
 	ExternalSARIF  bool   `json:"external_sarif"`
 	ExternalResult int    `json:"external_results"`
 	ExternalExtra  int    `json:"external_extra"`
 	SkippedResults int    `json:"external_skipped_results"`
+
+	TBudgetUSD       string           `json:"tekmerion_budget_usd"`
+	TCostUSD         string           `json:"tekmerion_cost_usd"`
+	TResults         int              `json:"tekmerion_results"`
+	TExtra           int              `json:"tekmerion_extra"`
+	TExtraReproduced int              `json:"tekmerion_extra_reproduced"`
+	TExtraConfirmed  int              `json:"tekmerion_extra_confirmed"`
+	Scan             []PropertyReport `json:"tekmerion_scan"`
+	ScanExhausted    string           `json:"tekmerion_scan_exhausted,omitempty"`
+	TExtras          []Scored         `json:"tekmerion_extras"`
+}
+
+// PropertyReport is one property of the full scan: units planned by Recon,
+// covered by the guided runs, hunted by the scan's waves, and candidates.
+type PropertyReport struct {
+	Property   string `json:"property"`
+	Planned    int    `json:"planned_units"`
+	Guided     int    `json:"guided_units"`
+	Hunted     int    `json:"scan_hunted_units"`
+	Candidates int    `json:"candidates"`
+	Reproduced int    `json:"reproduced"`
+	Confirmed  int    `json:"confirmed"`
+	Spec       string `json:"experiment_spec_source,omitempty"`
 }
 
 // Totals sums the rows.
@@ -72,6 +97,7 @@ type Totals struct {
 	TLocated        int            `json:"tekmerion_located"`
 	TProven         int            `json:"tekmerion_proven"`
 	TExtra          int            `json:"tekmerion_extra"`
+	TExtraConfirmed int            `json:"tekmerion_extra_confirmed"`
 	ExternalLocated int            `json:"external_located"`
 	ExternalExtra   int            `json:"external_extra"`
 	ExternalCVEs    int            `json:"external_scored_cves"`
@@ -90,10 +116,10 @@ func BuildReport(s *Series, out string) (*SeriesReport, error) {
 		rep.Mode = strings.TrimSpace(string(b))
 	}
 	rep.Totals.Stages = map[string]int{}
-	var totalCost float64
+	var totalCost state.Money
 	for i := range s.Libraries {
 		l := &s.Libraries[i]
-		lr := LibraryReport{Library: l.ID}
+		lr := LibraryReport{Library: l.ID, TBudgetUSD: s.Budget(l).String(), Scan: []PropertyReport{}, TExtras: []Scored{}}
 		var ext []Result
 		if l.ExternalSARIF != "" {
 			raw, err := os.ReadFile(s.Path(l.ExternalSARIF))
@@ -106,20 +132,35 @@ func BuildReport(s *Series, out string) (*SeriesReport, error) {
 			}
 			ext, lr.ExternalSARIF, lr.ExternalResult, lr.SkippedResults = rs, true, len(rs), len(sk)
 		}
-		locatedExt := map[string]bool{}
+		lt, err := libraryResults(s, out, l)
+		if err != nil {
+			return nil, fmt.Errorf("library %s: %w", l.ID, err)
+		}
+		lr.TResults = len(lt.results)
+		spent, err := LibrarySpent(out, l)
+		if err != nil {
+			return nil, fmt.Errorf("library %s: %w", l.ID, err)
+		}
+		lr.TCostUSD = spent.String()
+		totalCost += spent
+		lr.Scan, lr.ScanExhausted = lt.scan, lt.exhausted
+		locatedExt, locatedT := map[string]bool{}, map[string]bool{}
 		for _, c := range l.pkg.CVEs {
 			o := l.CVEs[c.ID]
 			if o.Skip {
 				continue
 			}
-			row, err := cveReport(s, out, l, c.ID, o, ext)
+			row, err := cveReport(s, out, l, c.ID, o, lt, ext)
 			if err != nil {
 				return nil, fmt.Errorf("%s/%s: %w", l.ID, c.ID, err)
 			}
 			if row.Score != nil {
 				for _, r := range row.Score.Results {
-					if r.Tool == s.Tool() && r.Located {
+					switch {
+					case r.Tool == s.Tool() && r.Located:
 						locatedExt[r.ID] = true
+					case r.Tool == "tekmerion" && r.Located:
+						locatedT[r.ID] = true
 					}
 				}
 			}
@@ -129,27 +170,137 @@ func BuildReport(s *Series, out string) (*SeriesReport, error) {
 			t.Stages[row.Stage]++
 			t.TLocated += min(row.T.Located, 1)
 			t.TProven += min(row.T.Proven, 1)
-			t.TExtra += row.T.Extra
 			if row.External != nil {
 				t.ExternalCVEs++
 				t.ExternalLocated += min(row.External.Located, 1)
 			}
 			t.WallSeconds += row.WallSeconds
-			if f, err := strconv.ParseFloat(row.CostUSD, 64); err == nil {
-				totalCost += f
-			}
 		}
+		for _, r := range lt.results {
+			if locatedT[r.ID] {
+				continue
+			}
+			lr.TExtra++
+			if lt.repro[r.ID] == "reproduced" {
+				lr.TExtraReproduced++
+			}
+			if r.Label == "confirmed" {
+				lr.TExtraConfirmed++
+			}
+			lr.TExtras = append(lr.TExtras, Scored{Result: r})
+		}
+		rep.Totals.TExtra += lr.TExtra
+		rep.Totals.TExtraConfirmed += lr.TExtraConfirmed
+		rep.Totals.WallSeconds += lt.scanWall
 		if lr.ExternalSARIF {
 			lr.ExternalExtra = lr.ExternalResult - len(locatedExt)
 			rep.Totals.ExternalExtra += lr.ExternalExtra
 		}
 		rep.Libraries = append(rep.Libraries, lr)
 	}
-	rep.Totals.CostUSD = fmt.Sprintf("%.2f", totalCost)
+	rep.Totals.CostUSD = usd(totalCost.String())
 	return rep, nil
 }
 
-func cveReport(s *Series, out string, l *Library, id string, o OrganiserCVE, ext []Result) (CVEReport, error) {
+// libResults is everything Tekmerion reported on one library: the results
+// of every export (the CVE-guided runs and the scan's waves), their
+// reproduction outcomes, and the scan's coverage.
+type libResults struct {
+	results   []Result
+	repro     map[string]string
+	scan      []PropertyReport
+	exhausted string
+	scanWall  int64
+}
+
+func libraryResults(s *Series, out string, l *Library) (libResults, error) {
+	lt := libResults{repro: map[string]string{}, scan: []PropertyReport{}}
+	seen := map[string]bool{}
+	read := func(dir string) error {
+		if dir == "" {
+			return nil
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, "report.json"))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		rs, err := ExportResults(raw)
+		if err != nil {
+			return err
+		}
+		for _, r := range rs {
+			if !seen[r.ID] {
+				seen[r.ID] = true
+				lt.results = append(lt.results, r)
+			}
+		}
+		var x struct {
+			Findings []struct {
+				ID           string `json:"candidate_id"`
+				Reproduction string `json:"reproduction"`
+			} `json:"findings"`
+		}
+		if err := json.Unmarshal(raw, &x); err != nil {
+			return err
+		}
+		for _, f := range x.Findings {
+			lt.repro[f.ID] = f.Reproduction
+		}
+		return nil
+	}
+	for _, c := range l.pkg.CVEs {
+		var rec CVERun
+		if _, err := loadRecord(filepath.Join(out, l.ID, c.ID, "run.json"), &rec); err != nil {
+			return lt, err
+		}
+		if err := read(rec.Export); err != nil {
+			return lt, err
+		}
+	}
+	var sr ScanRun
+	if _, err := loadRecord(filepath.Join(out, l.ID, "scan", "scan.json"), &sr); err != nil {
+		return lt, err
+	}
+	lt.exhausted, lt.scanWall = sr.Exhausted, sr.WallSecond
+	for _, p := range sr.Properties {
+		pr := PropertyReport{Property: p.Property, Planned: p.Planned, Guided: p.Guided, Spec: p.SpecSource}
+		for _, w := range p.Waves {
+			if sr.Steps["hunt:"+w.ID] {
+				pr.Hunted += len(w.Units)
+			}
+			pr.Candidates += len(w.Candidates)
+			for _, cr := range w.Candidates {
+				if cr.Outcome == "reproduced" {
+					pr.Reproduced++
+				}
+			}
+			if err := read(w.Export); err != nil {
+				return lt, err
+			}
+		}
+		lt.scan = append(lt.scan, pr)
+	}
+	// Confirmed counts need the export labels.
+	label := map[string]string{}
+	for _, r := range lt.results {
+		label[r.ID] = r.Label
+	}
+	for i, p := range sr.Properties {
+		for _, w := range p.Waves {
+			for _, cr := range w.Candidates {
+				if label[cr.ID] == "confirmed" {
+					lt.scan[i].Confirmed++
+				}
+			}
+		}
+	}
+	return lt, nil
+}
+
+func cveReport(s *Series, out string, l *Library, id string, o OrganiserCVE, lt libResults, ext []Result) (CVEReport, error) {
 	row := CVEReport{Library: l.ID, CVE: id, Property: o.Property, Stage: StageNotRun, T: ToolSummary{Tool: "tekmerion"}, CostUSD: "0", Notes: []string{}, FixMethods: []string{}}
 	row.HeldOut = len(HoldOuts(o.Property, id)) > 0
 	if o.Note != "" {
@@ -168,42 +319,14 @@ func cveReport(s *Series, out string, l *Library, id string, o OrganiserCVE, ext
 	if work == "" && l.PreparedWork != "" {
 		work = s.Path(l.PreparedWork)
 	}
+	if work == "" {
+		work = filepath.Join(out, l.ID, "prepared")
+	}
 	var ix *sourceindex.Index
-	if work != "" {
-		if ix, err = sourceindex.Load(filepath.Join(work, "source-index.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return row, err
-		}
+	if ix, err = sourceindex.Load(filepath.Join(work, "source-index.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return row, err
 	}
-	var results []Result
-	repro := map[string]string{}
-	if ok && rec.Export != "" {
-		raw, err := os.ReadFile(filepath.Join(rec.Export, "report.json"))
-		if err != nil {
-			return row, err
-		}
-		rs, err := ExportResults(raw)
-		if err != nil {
-			return row, err
-		}
-		results = append(results, rs...)
-		var x struct {
-			Findings []struct {
-				ID           string `json:"candidate_id"`
-				Reproduction string `json:"reproduction"`
-			} `json:"findings"`
-			Costs struct {
-				Settled string `json:"settled_usd"`
-			} `json:"costs"`
-		}
-		if err := json.Unmarshal(raw, &x); err != nil {
-			return row, err
-		}
-		for _, f := range x.Findings {
-			repro[f.ID] = f.Reproduction
-		}
-		row.CostUSD = x.Costs.Settled
-	}
-	results = append(results, ext...)
+	results := append(append([]Result(nil), lt.results...), ext...)
 	score, err := ScoreCVE(id, patch, ix, results)
 	if err != nil {
 		return row, err
@@ -227,28 +350,43 @@ func cveReport(s *Series, out string, l *Library, id string, o OrganiserCVE, ext
 	if !ok {
 		return row, nil
 	}
+	var cost state.Money
+	for _, v := range append([]string{rec.HuntCost}, validateCosts(rec.Candidates)...) {
+		if m, err := state.ParseMoney(v); err == nil {
+			cost += m
+		}
+	}
+	row.CostUSD = cost.String()
 	row.WallSeconds, row.Spec = rec.WallSecond, rec.SpecSource
 	if rec.SpecNote != "" {
 		row.Notes = append(row.Notes, "experiment spec: "+rec.SpecNote)
+	}
+	if rec.BudgetNote != "" {
+		row.Notes = append(row.Notes, rec.BudgetNote)
 	}
 	row.Notes = append(row.Notes, rec.Errors...)
 	var planned map[string]bool
 	if raw, err := os.ReadFile(rec.HuntReport); err == nil {
 		planned = plannedMethods(raw)
-		if row.CostUSD == "0" {
-			var hr huntReport
-			if json.Unmarshal(raw, &hr) == nil && hr.Budget.Settled != "" {
-				row.CostUSD = hr.Budget.Settled
-			}
-		}
 	}
 	for _, c := range rec.Candidates {
 		if c.Refused != "" {
 			row.Notes = append(row.Notes, fmt.Sprintf("candidate %s: experiment refused: %s", shortID(c.ID), c.Refused))
 		}
+		if c.BudgetNote != "" {
+			row.Notes = append(row.Notes, fmt.Sprintf("candidate %s: %s", shortID(c.ID), c.BudgetNote))
+		}
 	}
-	row.Stage = stage(rec, score, repro, planned)
+	row.Stage = stage(rec, score, lt.repro, planned)
 	return row, nil
+}
+
+func validateCosts(cs []CandidateRun) []string {
+	var out []string
+	for _, c := range cs {
+		out = append(out, c.ValidateCost)
+	}
+	return out
 }
 
 // stage places the CVE in the pipeline from its best located result.
@@ -300,14 +438,15 @@ func stage(rec CVERun, score Score, repro map[string]string, planned map[string]
 	return StageSelection
 }
 
-// WriteMarkdown renders the report as the benchmark's metrics table.
+// WriteMarkdown renders the report as the benchmark's metrics tables.
 func (r *SeriesReport) WriteMarkdown(w io.Writer) error {
 	ext := r.Tool
 	p := func(format string, a ...any) { fmt.Fprintf(w, format, a...) }
 	p("# Benchmark — Tekmerion vs %s\n\n", ext)
-	p("Mode: %s. A result is *located* when it points at a line the organiser's fix changes or into a method that contains one; *proven* when located and labelled `confirmed` (reproduced by an oracle and independently validated). Stage: where Tekmerion proved the CVE or lost it.\n\n", r.Mode)
-	p("| Library | CVE | Property | T stage | T located | T proven | T extra | T cost (USD) | %s located | Spec |\n", ext)
-	p("|---|---|---|---|---|---|---|---|---|---|\n")
+	p("Mode: %s. Both tools search each whole library; the CVE list is a hint and the known ground truth. A result is *located* when it points at a line the organiser's fix changes or into a method that contains one; *proven* when located and labelled `confirmed` (reproduced by an oracle and independently validated). Stage: where Tekmerion proved the CVE or lost it. *Extra*: results that locate no listed CVE — the rest of the search, to adjudicate.\n\n", r.Mode)
+	p("## Listed CVEs\n\n")
+	p("| Library | CVE | Property | T stage | T located | T proven | T guided cost (USD) | %s located | Spec |\n", ext)
+	p("|---|---|---|---|---|---|---|---|---|\n")
 	for _, c := range r.CVEs {
 		e := "—"
 		if c.External != nil {
@@ -317,11 +456,11 @@ func (r *SeriesReport) WriteMarkdown(w io.Writer) error {
 		if c.HeldOut {
 			prop += " (held-out exemplar)"
 		}
-		p("| %s | %s | %s | %s | %s | %s | %d | %s | %s | %s |\n", c.Library, c.CVE, prop, c.Stage,
-			yesNo(c.T.Located > 0), yesNo(c.T.Proven > 0), c.T.Extra, usd(c.CostUSD), e, dash(c.Spec))
+		p("| %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", c.Library, c.CVE, prop, c.Stage,
+			yesNo(c.T.Located > 0), yesNo(c.T.Proven > 0), usd(c.CostUSD), e, dash(c.Spec))
 	}
 	t := r.Totals
-	p("| **total** | %d | | | %d | %d | %d | %s | %d / %d | |\n\n", t.CVEs, t.TLocated, t.TProven, t.TExtra, t.CostUSD, t.ExternalLocated, t.ExternalCVEs)
+	p("| **total** | %d | | | %d | %d | | %d / %d | |\n\n", t.CVEs, t.TLocated, t.TProven, t.ExternalLocated, t.ExternalCVEs)
 	stages := make([]string, 0, len(t.Stages))
 	for s := range t.Stages {
 		stages = append(stages, s)
@@ -331,15 +470,48 @@ func (r *SeriesReport) WriteMarkdown(w io.Writer) error {
 	for _, s := range stages {
 		p(" %s %d;", s, t.Stages[s])
 	}
-	p(" wall %ds (CVE steps; per-library prepare and Recon excluded).\n\n", t.WallSeconds)
-	p("## %s per library\n\n| Library | SARIF | results | extra (locate no CVE) | skipped |\n|---|---|---|---|---|\n", ext)
+	p(" wall %ds (guided runs and scans; prepare and Recon excluded).\n\n", t.WallSeconds)
+
+	p("## Whole library\n\n")
+	p("| Library | T results | T extra | T extra reproduced | T extra confirmed | T cost / budget (USD) | %s SARIF | %s results | %s extra | skipped |\n", ext, ext, ext)
+	p("|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, l := range r.Libraries {
-		if !l.ExternalSARIF {
-			p("| %s | not yet | | | |\n", l.Library)
+		e := "| not yet | | | "
+		if l.ExternalSARIF {
+			e = fmt.Sprintf("| yes | %d | %d | %d ", l.ExternalResult, l.ExternalExtra, l.SkippedResults)
+		}
+		p("| %s | %d | %d | %d | %d | %s / %s %s|\n", l.Library, l.TResults, l.TExtra, l.TExtraReproduced, l.TExtraConfirmed, usd(l.TCostUSD), usd(l.TBudgetUSD), e)
+	}
+	p("| **total** | | %d | | %d | %s | | | %d | |\n\n", t.TExtra, t.TExtraConfirmed, t.CostUSD, t.ExternalExtra)
+
+	p("## Tekmerion full-scan coverage\n\n")
+	for _, l := range r.Libraries {
+		if len(l.Scan) == 0 {
 			continue
 		}
-		p("| %s | yes | %d | %d | %d |\n", l.Library, l.ExternalResult, l.ExternalExtra, l.SkippedResults)
+		p("**%s**", l.Library)
+		if l.ScanExhausted != "" {
+			p(" — stopped: %s", l.ScanExhausted)
+		}
+		p("\n\n| Property | planned units | guided | scan hunted | candidates | reproduced | confirmed | spec |\n|---|---|---|---|---|---|---|---|\n")
+		for _, s := range l.Scan {
+			p("| %s | %d | %d | %d | %d | %d | %d | %s |\n", s.Property, s.Planned, s.Guided, s.Hunted, s.Candidates, s.Reproduced, s.Confirmed, dash(s.Spec))
+		}
+		p("\n")
 	}
+
+	p("## Tekmerion extras\n\n")
+	any := false
+	for _, l := range r.Libraries {
+		for _, x := range l.TExtras {
+			any = true
+			p("- %s `%s` %s:%d-%d — %s\n", l.Library, shortID(x.ID), x.Path, x.Start, x.End, dash(x.Label))
+		}
+	}
+	if !any {
+		p("None.\n")
+	}
+
 	p("\n## Notes\n\n")
 	for _, c := range r.CVEs {
 		if len(c.FixMethods) == 0 && len(c.Notes) == 0 {

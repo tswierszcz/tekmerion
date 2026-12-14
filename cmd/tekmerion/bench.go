@@ -12,16 +12,18 @@ import (
 )
 
 // cmdBenchRun runs the Tekmerion arm of a benchmark series (tekmerion-bench-
-// series-1): per library prepare and offline Recon, per CVE intake → Hunt →
-// experiment → validate → export, each step a child tekmerion process with its
-// own log. A rerun continues from the last finished step.
+// series-1): per library prepare, one offline Recon per property, each CVE's
+// guided run (intake → Hunt → experiment → validate → export) and the full
+// scan of every property in Hunt waves, all within the library budget; each
+// step a child tekmerion process with its own log. A rerun continues from the
+// last finished step.
 func cmdBenchRun(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("bench-run", flag.ContinueOnError)
 	seriesPath := fs.String("series", "", "tekmerion-bench-series-1 file")
 	out := fs.String("out", "", "output directory (created; reused to resume)")
-	offline := fs.Bool("offline", false, "no model calls: prepare, Recon, intake and an offline Hunt plan per CVE")
+	offline := fs.Bool("offline", false, "no model calls: prepare, Recon per property, intake and an offline Hunt plan per CVE, and the full-scan plan")
 	var only multiFlag
-	fs.Var(&only, "only", "library id or library/CVE to run (repeatable; default all)")
+	fs.Var(&only, "only", "library id (guided runs and full scan) or library/CVE (that guided run only) to run (repeatable; default all)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -81,12 +83,12 @@ func cmdBenchReport(args []string) error {
 func cmdBenchSpec(args []string) error {
 	fs := flag.NewFlagSet("bench-spec", flag.ContinueOnError)
 	property := fs.String("property", "", "catalogue property id")
-	fix := fs.String("fix", "", "organiser's fix patch (the corrected-control build)")
+	fix := fs.String("fix", "", "organiser's fix patch (the corrected-control build); omit for a full-scan spec with no corrected control")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *property == "" || *fix == "" || fs.NArg() != 0 {
-		return fmt.Errorf("bench-spec requires -property ID -fix PATCH")
+	if *property == "" || fs.NArg() != 0 {
+		return fmt.Errorf("bench-spec requires -property ID [-fix PATCH]")
 	}
 	s, context, err := bench.DefaultExperimentSpec(*property, *fix)
 	if err != nil {

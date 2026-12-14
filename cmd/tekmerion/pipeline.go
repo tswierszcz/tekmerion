@@ -36,6 +36,7 @@ func cmdRecon(ctx context.Context, args []string) error {
 	budget := fs.String("budget", "", "optional local or required model run budget")
 	var holdOut multiFlag
 	fs.Var(&holdOut, "hold-out-exemplar", "catalogue exemplar CVE id of the selected property to remove from Hunt prompts, for a held-out pilot on that CVE (repeatable); recorded in Recon provenance")
+	property := fs.String("property", "", "catalogue property id to Recon instead of the one the prepared project declares (recorded in the Recon manifest)")
 	limits := recon.DefaultLimits()
 	fs.IntVar(&limits.MaxEntries, "max-entries", limits.MaxEntries, "maximum entry methods in Recon context")
 	fs.IntVar(&limits.MaxPages, "max-pages", limits.MaxPages, "maximum discovery pages per operation")
@@ -47,7 +48,7 @@ func cmdRecon(ctx context.Context, args []string) error {
 		return fmt.Errorf("recon requires -work, -ariadne and new -state directory")
 	}
 	options := recon.Options{
-		Work: *work, State: *dir, Limits: limits, Offline: *offline, CalleeContext: *callees, HoldOutExemplars: holdOut,
+		Work: *work, State: *dir, Limits: limits, Offline: *offline, CalleeContext: *callees, HoldOutExemplars: holdOut, Property: *property,
 		Querier: &ariadne.CLI{Binary: *binary, Bundle: filepath.Join(*work, "bundle"), Evidence: ariadne.Recorder{Root: filepath.Join(*dir, "ariadne-invocations")}},
 	}
 	var err error

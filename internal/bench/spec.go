@@ -41,7 +41,9 @@ var defaultLimits = sandbox.Limits{
 // payload carrying the marker, and both again against the corrected build.
 // Other oracles need a value meaningful only to a hand harness ("forged",
 // "sentinel"), so for them it returns an error and the organiser supplies the
-// spec.
+// spec. With no fix patch (a full-scan candidate, which no CVE's fix
+// corrects) the spec has no correction and no corrected controls: the
+// experiment then records that no property-preserving control was supplied.
 func DefaultExperimentSpec(propertyID, fixPatch string) (experiment.Spec, string, error) {
 	p, err := recon.SelectProperty(propertyID)
 	if err != nil {
@@ -58,16 +60,20 @@ func DefaultExperimentSpec(propertyID, fixPatch string) (experiment.Spec, string
 		HarnessFrom: "candidate",
 		HeapMB:      256,
 		Limits:      defaultLimits,
-		Correction: &experiment.Correction{
-			Patch:       fixPatch,
-			Description: "The organiser's fix for the CVE under test (ground truth; never shown to Hunt).",
-		},
 		Cases: []experiment.Case{
 			{ID: "benign", Role: "normal", Description: "An ordinary value", Args: []string{d.normal}},
 			{ID: "breakout", Role: "candidate", Description: "A lower-trust value that breaks out of " + d.context + " with the per-case marker (benchmark default payload)", Args: []string{d.candidate}},
-			{ID: "corrected-breakout", Role: "control", Variant: experiment.Corrected, Description: "The same value against the fix", Args: []string{d.candidate}},
-			{ID: "corrected-benign", Role: "control", Variant: experiment.Corrected, Description: "The ordinary value against the fix", Args: []string{d.normal}},
 		},
+	}
+	if fixPatch != "" {
+		s.Correction = &experiment.Correction{
+			Patch:       fixPatch,
+			Description: "The organiser's fix for the CVE under test (ground truth; never shown to Hunt).",
+		}
+		s.Cases = append(s.Cases,
+			experiment.Case{ID: "corrected-breakout", Role: "control", Variant: experiment.Corrected, Description: "The same value against the fix", Args: []string{d.candidate}},
+			experiment.Case{ID: "corrected-benign", Role: "control", Variant: experiment.Corrected, Description: "The ordinary value against the fix", Args: []string{d.normal}},
+		)
 	}
 	if err := s.Validate(); err != nil {
 		return experiment.Spec{}, "", fmt.Errorf("default spec for %s: %w", propertyID, err)

@@ -33,6 +33,11 @@ type Manifest struct {
 	// lives here, not in Context, because Context is sent to the model and the
 	// id would name the answer.
 	HeldOutExemplars []string `json:"held_out_exemplars,omitempty"`
+	// PropertyOverride records a property chosen with -property instead of
+	// the one the prepared project declares (DeclaredProperty), so one
+	// prepared build is scanned for every catalogue property.
+	PropertyOverride string `json:"property_override,omitempty"`
+	DeclaredProperty string `json:"declared_property,omitempty"`
 }
 type Config struct {
 	Schema             string `json:"schema_version"`
@@ -62,6 +67,9 @@ type Options struct {
 	// HoldOutExemplars names catalogue exemplar CVE ids of the selected
 	// property to ablate for a held-out pilot; see Manifest.HeldOutExemplars.
 	HoldOutExemplars []string
+	// Property selects the catalogue property instead of the one the
+	// prepared project declares; see Manifest.PropertyOverride.
+	Property string
 }
 
 // Start snapshots verified preparation, bounded discovery and model input. It
@@ -108,6 +116,14 @@ func Start(ctx context.Context, options Options) error {
 	v, err := prepare.Verify(options.Work)
 	if err != nil {
 		return err
+	}
+	var override, declared string
+	if options.Property != "" {
+		if _, err := selectProperty(options.Property); err != nil {
+			return fmt.Errorf("-property: %w", err)
+		}
+		override, declared = options.Property, v.Project.Property
+		v.Project.Property = options.Property
 	}
 	heldOut, err := normalizeHeldOut(v.Project.Property, options.HoldOutExemplars)
 	if err != nil {
@@ -195,7 +211,7 @@ func Start(ctx context.Context, options Options) error {
 			return err
 		}
 	}
-	m := Manifest{Schema: RunSchema, Mode: mode, ContextSHA: contextSHA, InventorySHA: inventorySHA, PreparedSHA: hash(v.RawManifest), PromptSHA: hash([]byte(prompt)), CatalogueSHA: hash(catalogue), Limits: options.Limits, HeldOutExemplars: heldOut}
+	m := Manifest{Schema: RunSchema, Mode: mode, ContextSHA: contextSHA, InventorySHA: inventorySHA, PreparedSHA: hash(v.RawManifest), PromptSHA: hash([]byte(prompt)), CatalogueSHA: hash(catalogue), Limits: options.Limits, HeldOutExemplars: heldOut, PropertyOverride: override, DeclaredProperty: declared}
 	raw, err := json.Marshal(m)
 	if err != nil {
 		return err

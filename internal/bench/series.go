@@ -52,6 +52,20 @@ type Series struct {
 	ValidateBudget string `json:"validate_budget"`
 	// ConfirmationBudget is the Hunt budget written into every CVE intake.
 	ConfirmationBudget *state.BudgetConfig `json:"confirmation_budget"`
+	// LibraryBudgetUSD caps all paid Tekmerion work on one library: the
+	// CVE-guided Hunts, the full scan and every validation (default 20.00).
+	LibraryBudgetUSD string `json:"library_budget_usd,omitempty"`
+	// ScanBudget is the template for each full-scan Hunt wave; its limit is
+	// lowered to what remains of the library budget (default: the
+	// confirmation budget).
+	ScanBudget *state.BudgetConfig `json:"scan_budget,omitempty"`
+	// ScanWaveUnits is the number of Recon units per full-scan Hunt wave
+	// (default 16, at most 64).
+	ScanWaveUnits int `json:"scan_wave_units,omitempty"`
+	// ReconMaxContextBytes, when set, raises every bench Recon's source/API
+	// context cap (recon -max-context-bytes), for libraries whose API is too
+	// large for the default under some property.
+	ReconMaxContextBytes int `json:"recon_max_context_bytes,omitempty"`
 	// ExternalTool names the compared tool in reports (default "external").
 	ExternalTool string    `json:"external_tool,omitempty"`
 	Libraries    []Library `json:"libraries"`
@@ -72,8 +86,19 @@ type Library struct {
 	ExternalSARIF string `json:"external_sarif,omitempty"`
 	// HuntModel overrides the series' Hunt model for this library (a model
 	// that does not refuse the library's vulnerability class).
-	HuntModel string                  `json:"hunt_model,omitempty"`
-	CVEs      map[string]OrganiserCVE `json:"cves"`
+	HuntModel string `json:"hunt_model,omitempty"`
+	// BudgetUSD overrides the series' library budget for this library.
+	BudgetUSD string `json:"budget_usd,omitempty"`
+	// ScanProperties limits the full scan to these catalogue properties
+	// (default: every property, the CVEs' properties first).
+	ScanProperties []string `json:"scan_properties,omitempty"`
+	// ScanExperiments maps a property to the organiser's experiment spec for
+	// full-scan candidates of that property (default: DefaultExperimentSpec
+	// without a correction).
+	ScanExperiments map[string]string `json:"scan_experiments,omitempty"`
+	// SkipScan runs only the CVE-guided Hunts.
+	SkipScan bool                    `json:"skip_scan,omitempty"`
+	CVEs     map[string]OrganiserCVE `json:"cves"`
 
 	pkg Package
 }
@@ -143,6 +168,25 @@ func (s *Series) load() error {
 	if err := s.ConfirmationBudget.Validate(); err != nil {
 		return fmt.Errorf("confirmation_budget: %w", err)
 	}
+	if s.LibraryBudgetUSD == "" {
+		s.LibraryBudgetUSD = DefaultLibraryBudgetUSD
+	}
+	if m, err := state.ParseMoney(s.LibraryBudgetUSD); err != nil || m <= 0 {
+		return fmt.Errorf("library_budget_usd %q must be a positive amount", s.LibraryBudgetUSD)
+	}
+	if s.ScanBudget == nil {
+		b := *s.ConfirmationBudget
+		s.ScanBudget = &b
+	}
+	if err := s.ScanBudget.Validate(); err != nil {
+		return fmt.Errorf("scan_budget: %w", err)
+	}
+	if s.ScanWaveUnits == 0 {
+		s.ScanWaveUnits = DefaultScanWaveUnits
+	}
+	if s.ScanWaveUnits < 1 || s.ScanWaveUnits > 64 {
+		return fmt.Errorf("scan_wave_units must be 1..64")
+	}
 	if len(s.Libraries) == 0 {
 		return fmt.Errorf("no libraries")
 	}
@@ -153,6 +197,21 @@ func (s *Series) load() error {
 			return fmt.Errorf("library %d: id %q must be unique and match %s", i, l.ID, libIDPattern)
 		}
 		seen[l.ID] = true
+		if l.BudgetUSD != "" {
+			if m, err := state.ParseMoney(l.BudgetUSD); err != nil || m <= 0 {
+				return fmt.Errorf("library %s: budget_usd %q must be a positive amount", l.ID, l.BudgetUSD)
+			}
+		}
+		for _, p := range l.ScanProperties {
+			if _, err := recon.SelectProperty(p); err != nil || p == "" {
+				return fmt.Errorf("library %s: scan property %q is not a catalogue property id", l.ID, p)
+			}
+		}
+		for p := range l.ScanExperiments {
+			if _, err := recon.SelectProperty(p); err != nil || p == "" {
+				return fmt.Errorf("library %s: scan experiment property %q is not a catalogue property id", l.ID, p)
+			}
+		}
 		if (l.PreparedWork == "") == (l.Project == "" || l.Checkout == "") {
 			return fmt.Errorf("library %s: give prepared_work, or project and checkout", l.ID)
 		}
@@ -202,6 +261,71 @@ func (s *Series) load() error {
 		}
 	}
 	return nil
+}
+
+// Defaults of a series.
+const (
+	DefaultLibraryBudgetUSD = "20.00"
+	DefaultScanWaveUnits    = 16
+)
+
+// Budget returns the library's paid-work cap.
+func (s *Series) Budget(l *Library) state.Money {
+	v := s.LibraryBudgetUSD
+	if l.BudgetUSD != "" {
+		v = l.BudgetUSD
+	}
+	m, _ := state.ParseMoney(v)
+	return m
+}
+
+// HuntModelOf returns the Hunt model config for the library.
+func (s *Series) HuntModelOf(l *Library) string {
+	if l.HuntModel != "" {
+		return s.Path(l.HuntModel)
+	}
+	return s.Path(s.HuntModel)
+}
+
+// LibraryHoldOuts returns, for a property, every CVE of the library (not
+// skipped) that is a catalogue exemplar of it. One Recon per property serves
+// both the CVE-guided Hunts and the full scan, so it ablates all of them: no
+// Hunt of this library is ever shown one of its own CVEs.
+func LibraryHoldOuts(l *Library, property string) []string {
+	var out []string
+	for _, c := range l.pkg.CVEs {
+		if l.CVEs[c.ID].Skip {
+			continue
+		}
+		out = append(out, HoldOuts(property, c.ID)...)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ScanOrder returns the properties of the library's full scan: the listed
+// ones, or every catalogue property with the CVEs' properties first.
+func ScanOrder(l *Library) []string {
+	if len(l.ScanProperties) > 0 {
+		return append([]string(nil), l.ScanProperties...)
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, c := range l.pkg.CVEs {
+		o := l.CVEs[c.ID]
+		if !o.Skip && !seen[o.Property] {
+			seen[o.Property] = true
+			out = append(out, o.Property)
+		}
+	}
+	all, _ := recon.AllProperties()
+	for _, p := range all {
+		if !seen[p.ID] {
+			seen[p.ID] = true
+			out = append(out, p.ID)
+		}
+	}
+	return out
 }
 
 var cveIDPattern = regexp.MustCompile(`^(CVE-[0-9]{4}-[0-9]{4,}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})$`)

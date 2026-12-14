@@ -15,7 +15,9 @@ import (
 )
 
 // fakeExec stands in for the tekmerion binary: it creates each state
-// directory and answers `report` with canned JSON.
+// directory and answers `report` with canned JSON. Guided Hunts (-intake)
+// propose candA and candB; each full-scan wave proposes one new candidate
+// in another file (an extra).
 type fakeExec struct {
 	t     *testing.T
 	calls []string
@@ -30,6 +32,10 @@ type fakeExec struct {
 	// rootCause maps a candidate id to its export root cause.
 	rootCause map[string]string
 	labels    map[string]string
+	huntCands map[string][]string
+	waves     int
+	units     int
+	args      map[string][]string // last args per command
 }
 
 func flagVal(args []string, name string) string {
@@ -43,6 +49,7 @@ func flagVal(args []string, name string) string {
 
 func (f *fakeExec) Run(_ context.Context, log string, args ...string) error {
 	f.calls = append(f.calls, args[0])
+	f.args[args[0]] = args
 	_ = os.WriteFile(log, []byte(strings.Join(args, " ")+"\n"), 0o644)
 	switch args[0] {
 	case "recon", "hunt", "experiment", "validate":
@@ -57,12 +64,21 @@ func (f *fakeExec) Run(_ context.Context, log string, args ...string) error {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
-		if args[0] == "hunt" {
-			f.reports[dir] = f.huntReport()
-		}
-		if args[0] == "experiment" {
+		switch args[0] {
+		case "recon":
+			var cov []string
+			for i := 1; i <= f.units; i++ {
+				cov = append(cov, fmt.Sprintf(`{"id":"u%d","status":"planned"}`, i))
+			}
+			cov = append(cov, `{"id":"ux","status":"blocked"}`)
+			f.reports[dir] = `{"coverage":[` + strings.Join(cov, ",") + `]}`
+		case "hunt":
+			f.reports[dir] = f.huntReport(dir, args)
+		case "experiment":
 			id := flagVal(args, "-candidate")
 			f.reports[dir] = fmt.Sprintf(`{"reproductions":[{"candidate_id":%q,"outcome":"reproduced","reason":"every candidate case violated"}]}`, id)
+		case "validate":
+			f.reports[dir] = `{"budget":{"settled_usd":"0.04"}}`
 		}
 	case "intake":
 		return os.MkdirAll(flagVal(args, "-out"), 0o755)
@@ -74,21 +90,31 @@ func (f *fakeExec) Run(_ context.Context, log string, args ...string) error {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
-		var findings []map[string]string
-		validated := map[string]bool{}
+		findings := []map[string]string{}
+		validated, experimented := map[string]bool{}, map[string]bool{}
 		for i, a := range args {
-			if a == "-run" && strings.Contains(args[i+1], "val-") {
-				validated[shortID(strings.TrimPrefix(filepath.Base(args[i+1]), "val-"))] = true
+			if a != "-run" {
+				continue
+			}
+			base := filepath.Base(args[i+1])
+			if strings.HasPrefix(base, "val-") {
+				validated[strings.TrimPrefix(base, "val-")] = true
+			}
+			if strings.HasPrefix(base, "exp-") {
+				experimented[strings.TrimPrefix(base, "exp-")] = true
 			}
 		}
-		for id, rc := range f.rootCause {
-			label := "needs_validation"
-			if validated[shortID(id)] {
+		for _, id := range f.huntCands[flagVal(args, "-hunt")] {
+			label, repro := "needs_validation", "not_run"
+			if experimented[shortID(id)] {
+				repro = "reproduced"
+			}
+			if validated[shortID(id)] && f.labels[id] != "" {
 				label = f.labels[id]
 			}
-			findings = append(findings, map[string]string{"candidate_id": id, "label": label, "root_cause": rc, "reproduction": "reproduced"})
+			findings = append(findings, map[string]string{"candidate_id": id, "label": label, "root_cause": f.rootCause[id], "reproduction": repro})
 		}
-		b, _ := json.Marshal(map[string]any{"findings": findings, "costs": map[string]string{"settled_usd": "1.25"}})
+		b, _ := json.Marshal(map[string]any{"findings": findings})
 		return os.WriteFile(filepath.Join(dir, "report.json"), b, 0o644)
 	default:
 		f.t.Fatalf("unexpected command %v", args)
@@ -107,7 +133,7 @@ func (f *fakeExec) Output(_ context.Context, args ...string) ([]byte, error) {
 const candA = "sha256:aaaaaaaa11111111"
 const candB = "sha256:bbbbbbbb22222222"
 
-func (f *fakeExec) huntReport() string {
+func (f *fakeExec) huntReport(dir string, args []string) string {
 	if f.huntFails {
 		return `{"candidates":null,"tasks":[{"id":"hunt-001","status":"failed"},{"id":"hunt-002","status":"failed"}],"coverage":[]}`
 	}
@@ -115,11 +141,48 @@ func (f *fakeExec) huntReport() string {
 		c, _ := json.Marshal([]string{"repo", m, "x"})
 		return fmt.Sprintf(`{"canonical":%q,"status":%q}`, c, st)
 	}
-	return `{"candidates":[{"id":"` + candA + `"},{"id":"` + candB + `"}],"tasks":[{"id":"hunt-001","status":"completed"}],` +
-		`"coverage":[` + unit("p.Backend#get(Ljava/lang/String;)V", "planned") + `,` + unit("p.Backend#add()V", "deferred") + `],"budget":{"settled_usd":"0.97"}}`
+	var cands, hist []string
+	settled := "0.50"
+	if flagVal(args, "-intake") != "" {
+		cands, hist, settled = []string{candA, candB}, []string{"u1"}, "0.97"
+	} else {
+		f.waves++
+		id := fmt.Sprintf("sha256:w%07d", f.waves)
+		f.rootCause[id] = fmt.Sprintf("src/main/java/p/Other.java:%d-%d (sha256:z)", f.waves, f.waves)
+		cands = []string{id}
+		for i, a := range args {
+			if a == "-unit" {
+				hist = append(hist, args[i+1])
+			}
+		}
+	}
+	if flagVal(args, "-offline") != "" || contains(args, "-offline") {
+		cands, settled = nil, "0"
+	}
+	f.huntCands[dir] = cands
+	var cj, hj []string
+	for _, c := range cands {
+		cj = append(cj, fmt.Sprintf(`{"id":%q}`, c))
+	}
+	for _, h := range hist {
+		hj = append(hj, fmt.Sprintf(`{"unit_id":%q,"status":"checked"}`, h))
+	}
+	return `{"candidates":[` + strings.Join(cj, ",") + `],"tasks":[{"id":"hunt-001","status":"completed"}],` +
+		`"coverage":[` + unit("p.Backend#get(Ljava/lang/String;)V", "planned") + `,` + unit("p.Backend#add()V", "deferred") + `],` +
+		`"coverage_history":[` + strings.Join(hj, ",") + `],"budget":{"settled_usd":"` + settled + `"}}`
 }
 
-// fixture writes a one-library series with two CVEs on the LDAP property.
+func contains(args []string, s string) bool {
+	for _, a := range args {
+		if a == s {
+			return true
+		}
+	}
+	return false
+}
+
+// fixture writes a one-library series with two CVEs on the LDAP property;
+// the full scan is limited to LDAP and markup, two units per wave.
 func fixture(t *testing.T) (*Series, string) {
 	t.Helper()
 	d := t.TempDir()
@@ -132,6 +195,8 @@ func fixture(t *testing.T) (*Series, string) {
 		must(t, os.WriteFile(filepath.Join(d, "lib", "advisories", id+".txt"), []byte("LdapBackend builds a filter from the principal name."), 0o644))
 		must(t, os.WriteFile(filepath.Join(d, "lib", id+".patch"), []byte(patch), 0o644))
 	}
+	must(t, os.WriteFile(filepath.Join(d, "budget.json"), []byte(`{"schema_version": "tekmerion-budget-1", "currency": "USD", "limit_usd": "1.00",
+    "validation_reserve_usd": "0", "reporting_reserve_usd": "0", "max_requests": 4, "max_tokens": 400000, "wall_time_seconds": 600}`), 0o644))
 	must(t, os.WriteFile(filepath.Join(d, "lib", "package.json"), []byte(`{
   "library": "Example LDAP backend", "coordinates": "org.example:ldap:1.0",
   "repository": "https://example.org/ldap", "commit": "0123456789abcdef0123456789abcdef01234567",
@@ -141,9 +206,11 @@ func fixture(t *testing.T) (*Series, string) {
   "schema_version": "tekmerion-bench-series-1",
   "ariadne": "/bin/ariadne", "hunt_model": "hunt.json", "validate_model": "val.json",
   "prices": "pricing.json", "validate_budget": "budget.json", "external_tool": "mythos",
+  "scan_wave_units": 2,
   "confirmation_budget": {"schema_version": "tekmerion-budget-1", "currency": "USD", "limit_usd": "3.00",
     "validation_reserve_usd": "0", "reporting_reserve_usd": "0", "max_requests": 20, "max_tokens": 2000000, "wall_time_seconds": 2400},
   "libraries": [{"id": "ldap", "package": "lib/package.json", "prepared_work": "prepared",
+    "scan_properties": ["ldap-filter-injection", "markup-injection"],
     "cves": {"CVE-2099-0001": {"property": "ldap-filter-injection", "fix_patch": "lib/CVE-2099-0001.patch"},
              "CVE-2022-45046": {"property": "ldap-filter-injection", "fix_patch": "lib/CVE-2022-45046.patch"}}}]}`), 0o644))
 	s, err := LoadSeries(filepath.Join(d, "series.json"))
@@ -161,9 +228,9 @@ func must(t *testing.T, err error) {
 }
 
 func newFake(t *testing.T) *fakeExec {
-	return &fakeExec{t: t, refuse: map[string]bool{candB: true}, reports: map[string]string{},
+	return &fakeExec{t: t, refuse: map[string]bool{candB: true}, reports: map[string]string{}, huntCands: map[string][]string{}, units: 5, args: map[string][]string{},
 		rootCause: map[string]string{candA: "src/main/java/p/Backend.java:21-21 (sha256:x)", candB: "src/main/java/p/Backend.java:45-45 (sha256:y)"},
-		labels:    map[string]string{candA: "confirmed"}}
+		labels:    map[string]string{candA: "confirmed", "sha256:w0000001": "confirmed"}}
 }
 
 func count(calls []string, name string) int {
@@ -189,19 +256,39 @@ func TestRunnerPaidAndResume(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "unfinished") {
 		t.Fatalf("a failed validation must leave the CVE unfinished, got %v", err)
 	}
-	// Two CVEs; the exemplar CVE-2022-45046 gets its own held-out Recon.
-	if count(f.calls, "recon") != 2 || count(f.calls, "hunt") != 2 || count(f.calls, "experiment") != 4 || count(f.calls, "validate") != 2 {
+	// One Recon per property (LDAP shared by both CVEs and the scan, markup
+	// for the scan); 2 guided Hunts; LDAP scan: 5 planned - u1 guided = 4
+	// units = 2 waves; markup: 5 units = 3 waves.
+	if count(f.calls, "recon") != 2 || count(f.calls, "hunt") != 7 || count(f.calls, "experiment") != 9 || count(f.calls, "validate") != 7 {
 		t.Fatalf("calls %v", f.calls)
+	}
+	if !contains(f.args["recon"], "-property") {
+		t.Fatalf("recon without -property: %v", f.args["recon"])
 	}
 	var rec CVERun
 	if _, err := loadRecord(filepath.Join(out, "ldap", "CVE-2022-45046", "run.json"), &rec); err != nil {
 		t.Fatal(err)
 	}
-	if len(rec.HoldOuts) != 1 || !strings.HasSuffix(rec.Recon, "recon-holdout-CVE-2022-45046") || rec.SpecSource != "default" {
+	if len(rec.HoldOuts) != 1 || !strings.HasSuffix(rec.Recon, "recon-ldap-filter-injection") || rec.SpecSource != "default" || rec.HuntCost != "0.97" {
 		t.Fatalf("record %+v", rec)
 	}
 	if rec.Candidates[1].Refused == "" || !strings.Contains(rec.Candidates[1].Refused, "proposed a harness") {
 		t.Fatalf("refusal not recorded: %+v", rec.Candidates)
+	}
+	var sr ScanRun
+	if _, err := loadRecord(filepath.Join(out, "ldap", "scan", "scan.json"), &sr); err != nil {
+		t.Fatal(err)
+	}
+	if len(sr.Properties) != 2 || sr.Properties[0].Guided != 1 || len(sr.Properties[0].Waves) != 2 || sr.Properties[0].Waves[0].Units[0] != "u2" || sr.Properties[0].SpecSource != "default" {
+		t.Fatalf("scan %+v", sr.Properties)
+	}
+	wave := f.args["hunt"]
+	if !contains(wave, "-unit") || flagVal(wave, "-max-units") != "1" || flagVal(wave, "-budget") == "" {
+		t.Fatalf("last wave args %v", wave)
+	}
+	spec, _ := os.ReadFile(sr.Properties[0].Spec)
+	if strings.Contains(string(spec), "corrected") {
+		t.Fatal("a scan spec must have no corrected control")
 	}
 
 	// Rerun: only the validations and exports are redone.
@@ -210,8 +297,8 @@ func TestRunnerPaidAndResume(t *testing.T) {
 	if err := r.RunAll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(f.calls, ","); got != "validate,export,export,validate,export,export" {
-		t.Fatalf("resume ran %s", got)
+	if count(f.calls, "validate") != 7 || count(f.calls, "export") != 14 || len(f.calls) != 21 {
+		t.Fatalf("resume ran %v", f.calls)
 	}
 	f.calls = nil
 	if err := r.RunAll(context.Background()); err != nil || len(f.calls) != 0 {
@@ -222,18 +309,68 @@ func TestRunnerPaidAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Totals.CVEs != 2 || rep.Totals.TProven != 2 || rep.Totals.TExtra != 2 || rep.Totals.CostUSD != "2.50" {
-		t.Fatalf("totals %+v", rep.Totals)
+	lib := rep.Libraries[0]
+	// candB (refused) plus 5 wave candidates locate no CVE; wave 1 confirmed.
+	if rep.Totals.CVEs != 2 || rep.Totals.TProven != 2 || lib.TExtra != 6 || lib.TExtraConfirmed != 1 || lib.TExtraReproduced != 5 || rep.Totals.CostUSD != "4.72" {
+		t.Fatalf("totals %+v / library %+v", rep.Totals, lib)
 	}
-	if rep.CVEs[0].Stage != StageProven || !rep.CVEs[1].HeldOut || rep.CVEs[0].External != nil {
+	if rep.CVEs[0].Stage != StageProven || !rep.CVEs[1].HeldOut || rep.CVEs[0].External != nil || rep.CVEs[0].CostUSD != "1.010000000" {
 		t.Fatalf("rows %+v", rep.CVEs)
+	}
+	if lib.Scan[0].Planned != 5 || lib.Scan[0].Hunted != 4 || lib.Scan[1].Hunted != 5 || lib.Scan[0].Confirmed != 1 {
+		t.Fatalf("scan coverage %+v", lib.Scan)
 	}
 	var md bytes.Buffer
 	must(t, rep.WriteMarkdown(&md))
-	for _, want := range []string{"| ldap | CVE-2099-0001 | ldap-filter-injection | proven | yes | yes | 1 | 1.25 | — | default |", "(held-out exemplar)", "experiment refused", "| ldap | not yet |"} {
+	for _, want := range []string{"| ldap | CVE-2099-0001 | ldap-filter-injection | proven | yes | yes | 1.01 | — | default |", "(held-out exemplar)", "experiment refused",
+		"| ldap | 7 | 6 | 5 | 1 | 4.72 / 20.00 | not yet |", "| ldap-filter-injection | 5 | 1 | 4 | 2 | 2 | 1 | default |", "src/main/java/p/Other.java:1-1 — confirmed"} {
 		if !strings.Contains(md.String(), want) {
 			t.Errorf("markdown lacks %q:\n%s", want, md.String())
 		}
+	}
+}
+
+// TestRunnerLibraryBudget: every paid step of a library draws on one budget;
+// when it is spent the validation and the scan stop, and the records say so.
+func TestRunnerLibraryBudget(t *testing.T) {
+	s, out := fixture(t)
+	s.Libraries[0].BudgetUSD = "2.00"
+	f := newFake(t)
+	r := &Runner{Series: s, Out: out, Mode: ModePaid, Exec: f}
+	if err := r.RunAll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// CVE 1: Hunt 0.97 + validation 0.04; CVE 2: Hunt 0.97, then 0.02 left.
+	if count(f.calls, "hunt") != 2 || count(f.calls, "validate") != 1 {
+		t.Fatalf("calls %v", f.calls)
+	}
+	var rec CVERun
+	if _, err := loadRecord(filepath.Join(out, "ldap", "CVE-2022-45046", "run.json"), &rec); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rec.Candidates[0].BudgetNote, "library budget spent") {
+		t.Fatalf("validation budget note missing: %+v", rec.Candidates)
+	}
+	var sr ScanRun
+	if _, err := loadRecord(filepath.Join(out, "ldap", "scan", "scan.json"), &sr); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sr.Exhausted, "before wave ldap-filter-injection-w01") {
+		t.Fatalf("scan exhaustion not recorded: %q", sr.Exhausted)
+	}
+	// The confirmation budget given to CVE 2's Hunt was capped to what was left.
+	raw, _ := os.ReadFile(filepath.Join(out, "ldap", "CVE-2022-45046", "intake.json"))
+	if !strings.Contains(string(raw), `"limit_usd": "0.990000000"`) {
+		t.Fatalf("intake budget not capped: %s", raw)
+	}
+	rep, err := BuildReport(s, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var md bytes.Buffer
+	must(t, rep.WriteMarkdown(&md))
+	if !strings.Contains(md.String(), "stopped: library budget spent") || !strings.Contains(md.String(), "1.98 / 2.00") {
+		t.Fatalf("markdown:\n%s", md.String())
 	}
 }
 
@@ -256,13 +393,13 @@ func TestRunnerStopsWhenGatewayRefuses(t *testing.T) {
 	if rec.Steps["hunt"] {
 		t.Fatal("a refused Hunt must not be marked done")
 	}
-	// The key is fixed: the rerun redoes the Hunt from an empty directory.
+	// The key is fixed: the rerun redoes the intake and the Hunt.
 	f.huntFails = false
 	f.calls = nil
 	if err := r.RunAll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if count(f.calls, "hunt") != 2 || count(f.calls, "intake") != 1 {
+	if count(f.calls, "hunt") != 7 || count(f.calls, "intake") != 2 {
 		t.Fatalf("rerun calls %v", f.calls)
 	}
 }
@@ -283,6 +420,21 @@ func TestRunnerOfflineAndModeGuard(t *testing.T) {
 	}
 	if rep.CVEs[0].Stage != StageSelected || rep.CVEs[1].Stage != StageNotRun {
 		t.Fatalf("offline stages %s %s", rep.CVEs[0].Stage, rep.CVEs[1].Stage)
+	}
+	// The whole library offline: Recon and the scan plan, no waves.
+	f.calls = nil
+	r.Only = nil
+	if err := r.RunAll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if count(f.calls, "recon") != 1 || count(f.calls, "hunt") != 1 {
+		t.Fatalf("offline library calls %v", f.calls)
+	}
+	if rep, err = BuildReport(s, out); err != nil {
+		t.Fatal(err)
+	}
+	if sc := rep.Libraries[0].Scan; len(sc) != 2 || sc[1].Planned != 5 || sc[1].Hunted != 0 {
+		t.Fatalf("offline scan plan %+v", sc)
 	}
 	r.Mode = ModePaid
 	if err := r.RunAll(context.Background()); err == nil || !strings.Contains(err.Error(), "offline run") {
@@ -336,6 +488,10 @@ func TestDefaultExperimentSpec(t *testing.T) {
 		}
 		if s.HarnessFrom != "candidate" || s.Correction.Patch != "/fix.patch" || len(s.Cases) != 4 {
 			t.Fatalf("%s: %+v", prop, s)
+		}
+		scan, _, err := DefaultExperimentSpec(prop, "")
+		if err != nil || scan.Correction != nil || len(scan.Cases) != 2 {
+			t.Fatalf("%s scan spec: %+v %v", prop, scan, err)
 		}
 	}
 	if _, _, err := DefaultExperimentSpec("trust-verification", "/fix.patch"); err == nil {
