@@ -83,6 +83,7 @@ var knownOracles = []string{
 	"bounded-measurement",   // O7
 	"crypto-output",         // O8 (observable crypto misuse)
 	"static-only",           // O8 (no observable effect)
+	"object-exposure",       // O9 (property-path reflection, A01)
 }
 
 type catalogueDoc struct {

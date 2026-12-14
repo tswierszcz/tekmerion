@@ -1,0 +1,12 @@
+{
+  "schema_version": "tekmerion-corpus-entry-1",
+  "id": "control_property-path-reflection_safeproperties",
+  "target": "tekmerion/testdata/controls/property-path-reflection",
+  "revision": "control-1",
+  "property": "property-path-reflection-1",
+  "unit": "SafeProperties#main([Ljava/lang/String;)V",
+  "verdict": "false_positive",
+  "fp_category": "missing_sanitizer",
+  "provenance": "checked-in negative control (testdata/controls/property-path-reflection/SafeProperties.java); stays held under O9 object-exposure",
+  "note": "Resolves a caller-supplied property path only against an explicit allow-list of the bean's own data properties and rejects the class/declaringClass/classLoader steps, as a SuppressPropertiesBeanIntrospector does from Commons BeanUtils 1.11.0, so every path resolves to an ordinary data type (java.lang.String, an application bean) and never to a Class or ClassLoader; the object-exposure oracle holds."
+}

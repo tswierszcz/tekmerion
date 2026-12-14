@@ -129,6 +129,8 @@ func selectOracle(name string) (Oracle, error) {
 		return credentialAcceptanceOracle{}, nil
 	case "bounded-measurement":
 		return boundedMeasurementOracle{}, nil
+	case "object-exposure":
+		return objectExposureOracle{}, nil
 	case "crypto-output":
 		return cryptoOutputOracle{}, nil
 	case markupStructureOracle.name:

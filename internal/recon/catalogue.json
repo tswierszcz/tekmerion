@@ -10,7 +10,11 @@
       "unit_noun": "file-confinement",
       "effect_phrase": "creates, writes, renames or deletes a file or changes its permissions through java.io or java.nio.file",
       "effect_noun": "filesystem effect",
-      "cwe": ["22", "23", "59"],
+      "cwe": [
+        "22",
+        "23",
+        "59"
+      ],
       "owasp": "A01",
       "oracle": "filesystem-escape",
       "evidence_class": "observable",
@@ -31,7 +35,12 @@
           ]
         }
       ],
-      "sast_rules": ["java/zipslip", "java/path-injection", "raptor.java.path-traversal", "java-path-traversal"],
+      "sast_rules": [
+        "java/zipslip",
+        "java/path-injection",
+        "raptor.java.path-traversal",
+        "java-path-traversal"
+      ],
       "negative_space": [
         "Is there a canonicalization-then-containment check (resolve, then verify the result stays under the authorized base) before the filesystem effect, or is it missing?",
         "Is symlink resolution handled before the effect, or can a link escape the base after the check?",
@@ -127,11 +136,17 @@
       "unit_noun": "command-execution",
       "effect_phrase": "starts an operating-system process or command through java.lang.Runtime or java.lang.ProcessBuilder",
       "effect_noun": "process-execution effect",
-      "cwe": ["78", "88"],
+      "cwe": [
+        "78",
+        "88"
+      ],
       "owasp": "A05",
       "oracle": "filesystem-escape",
       "evidence_class": "observable",
-      "sast_rules": ["java/command-line-injection", "java-command-line-injection"],
+      "sast_rules": [
+        "java/command-line-injection",
+        "java-command-line-injection"
+      ],
       "negative_space": [
         "Is there argument quoting or escaping before the process starts, or is a caller value spliced in unescaped?",
         "Are arguments passed as a list to ProcessBuilder, or assembled into one shell string where a metacharacter can break out?",
@@ -185,7 +200,10 @@
       "unit_noun": "file-read-confinement",
       "effect_phrase": "opens or reads a file through java.io or java.nio.file",
       "effect_noun": "filesystem-read effect",
-      "cwe": ["22", "73"],
+      "cwe": [
+        "22",
+        "73"
+      ],
       "owasp": "A01",
       "oracle": "canary-disclosure",
       "evidence_class": "observable",
@@ -206,7 +224,10 @@
           ]
         }
       ],
-      "sast_rules": ["java/path-traversal-read", "java-file-read-traversal"],
+      "sast_rules": [
+        "java/path-traversal-read",
+        "java-file-read-traversal"
+      ],
       "negative_space": [
         "Is there a canonicalization-then-containment check (resolve and verify the path stays under the authorized base) before the file is opened for reading, or is it missing?",
         "Are symbolic links rejected or canonicalized before reading so a link inside the base cannot disclose a file outside it?",
@@ -290,37 +311,58 @@
       "unit_noun": "xml-external-entity",
       "effect_phrase": "parses XML or stylesheets through javax.xml or org.xml.sax",
       "effect_noun": "xml-parsing effect",
-      "cwe": ["611", "776"],
+      "cwe": [
+        "611",
+        "776"
+      ],
       "owasp": "A05",
       "oracle": "canary-disclosure",
       "evidence_class": "observable",
       "sanitizers": [
         {
           "declared_class_prefix": "javax.xml.parsers.DocumentBuilderFactory",
-          "methods": ["setFeature"]
+          "methods": [
+            "setFeature"
+          ]
         },
         {
           "declared_class_prefix": "javax.xml.parsers.SAXParserFactory",
-          "methods": ["setFeature"]
+          "methods": [
+            "setFeature"
+          ]
         },
         {
           "declared_class_prefix": "javax.xml.stream.XMLInputFactory",
-          "methods": ["setProperty"]
+          "methods": [
+            "setProperty"
+          ]
         },
         {
           "declared_class_prefix": "javax.xml.transform.TransformerFactory",
-          "methods": ["setFeature", "setAttribute"]
+          "methods": [
+            "setFeature",
+            "setAttribute"
+          ]
         },
         {
           "declared_class_prefix": "javax.xml.validation.SchemaFactory",
-          "methods": ["setFeature", "setProperty"]
+          "methods": [
+            "setFeature",
+            "setProperty"
+          ]
         },
         {
           "declared_class_prefix": "org.xml.sax.XMLReader",
-          "methods": ["setFeature"]
+          "methods": [
+            "setFeature"
+          ]
         }
       ],
-      "sast_rules": ["java/xxe", "java-xxe", "raptor.java.xxe"],
+      "sast_rules": [
+        "java/xxe",
+        "java-xxe",
+        "raptor.java.xxe"
+      ],
       "negative_space": [
         "Does every XML parser factory disable DOCTYPE declarations and external general/parameter entities before parsing, or are defaults left enabled?",
         "Are ACCESS_EXTERNAL_DTD, ACCESS_EXTERNAL_SCHEMA and ACCESS_EXTERNAL_STYLESHEET restricted on transformers, validators and schema factories?",
@@ -397,29 +439,45 @@
       "unit_noun": "unsafe-deserialization",
       "effect_phrase": "deserializes objects through java.io.ObjectInputStream, java.beans.XMLDecoder, org.yaml.snakeyaml or com.thoughtworks.xstream",
       "effect_noun": "object-deserialization effect",
-      "cwe": ["502"],
+      "cwe": [
+        "502"
+      ],
       "owasp": "A08",
       "oracle": "evaluation-sentinel",
       "evidence_class": "observable",
       "sanitizers": [
         {
           "declared_class_prefix": "java.io.ObjectInputStream",
-          "methods": ["setObjectInputFilter"]
+          "methods": [
+            "setObjectInputFilter"
+          ]
         },
         {
           "declared_class_prefix": "java.io.ObjectInputFilter",
-          "methods": ["setSerialFilter"]
+          "methods": [
+            "setSerialFilter"
+          ]
         },
         {
           "declared_class_prefix": "org.yaml.snakeyaml.constructor.SafeConstructor",
-          "methods": ["<init>"]
+          "methods": [
+            "<init>"
+          ]
         },
         {
           "declared_class_prefix": "com.thoughtworks.xstream.XStream",
-          "methods": ["allowTypes", "allowTypesByWildcard", "addPermission"]
+          "methods": [
+            "allowTypes",
+            "allowTypesByWildcard",
+            "addPermission"
+          ]
         }
       ],
-      "sast_rules": ["java/unsafe-deserialization", "java-unsafe-deserialization", "raptor.java.unsafe-deserialization"],
+      "sast_rules": [
+        "java/unsafe-deserialization",
+        "java-unsafe-deserialization",
+        "raptor.java.unsafe-deserialization"
+      ],
       "negative_space": [
         "Is an explicit ObjectInputFilter or resolveClass allow-list installed before readObject(), or can any Serializable class on the classpath be instantiated?",
         "Does the deserializer rely on an incomplete deny-list rather than a strict type allow-list?",
@@ -486,7 +544,11 @@
       "unit_noun": "expression-injection",
       "effect_phrase": "evaluates an expression or script through SpEL, OGNL, EL, JEXL, MVEL or javax.script",
       "effect_noun": "expression-evaluation effect",
-      "cwe": ["917", "94", "1336"],
+      "cwe": [
+        "917",
+        "94",
+        "1336"
+      ],
       "owasp": "A05",
       "oracle": "evaluation-sentinel",
       "evidence_class": "observable",
@@ -499,7 +561,12 @@
           ]
         }
       ],
-      "sast_rules": ["java/spel-injection", "java/ognl-injection", "java/el-injection", "java-expression-injection"],
+      "sast_rules": [
+        "java/spel-injection",
+        "java/ognl-injection",
+        "java/el-injection",
+        "java-expression-injection"
+      ],
       "negative_space": [
         "Is expression evaluation restricted to a data-binding-only context (e.g. SimpleEvaluationContext or type allow-list), or does it expose arbitrary reflection and static method calls?",
         "Is lower-trust input concatenated into an expression string before parsing rather than bound as a data variable?",
@@ -524,31 +591,50 @@
       "effect_calls": [
         {
           "declared_class_prefix": "org.springframework.expression.ExpressionParser",
-          "methods": ["parseExpression"]
+          "methods": [
+            "parseExpression"
+          ]
         },
         {
           "declared_class_prefix": "org.springframework.expression.Expression",
-          "methods": ["getValue", "setValue"]
+          "methods": [
+            "getValue",
+            "setValue"
+          ]
         },
         {
           "declared_class_prefix": "ognl.Ognl",
-          "methods": ["getValue", "setValue"]
+          "methods": [
+            "getValue",
+            "setValue"
+          ]
         },
         {
           "declared_class_prefix": "javax.el.ExpressionFactory",
-          "methods": ["createValueExpression", "createMethodExpression"]
+          "methods": [
+            "createValueExpression",
+            "createMethodExpression"
+          ]
         },
         {
           "declared_class_prefix": "javax.script.ScriptEngine",
-          "methods": ["eval"]
+          "methods": [
+            "eval"
+          ]
         },
         {
           "declared_class_prefix": "org.apache.commons.jexl3.JexlEngine",
-          "methods": ["createExpression", "createScript"]
+          "methods": [
+            "createExpression",
+            "createScript"
+          ]
         },
         {
           "declared_class_prefix": "org.mvel2.MVEL",
-          "methods": ["eval", "executeExpression"]
+          "methods": [
+            "eval",
+            "executeExpression"
+          ]
         }
       ],
       "questions": [
@@ -567,7 +653,10 @@
       "unit_noun": "outbound-request",
       "effect_phrase": "opens an outbound network connection through java.net.URL, java.net.http.HttpClient, java.net.Socket, Apache HttpClient or OkHttp",
       "effect_noun": "outbound-network effect",
-      "cwe": ["918", "441"],
+      "cwe": [
+        "918",
+        "441"
+      ],
       "owasp": "A01",
       "oracle": "loopback-listener",
       "evidence_class": "observable",
@@ -583,10 +672,17 @@
         },
         {
           "declared_class_prefix": "java.net.URI",
-          "methods": ["getHost", "getScheme"]
+          "methods": [
+            "getHost",
+            "getScheme"
+          ]
         }
       ],
-      "sast_rules": ["java/ssrf", "java-ssrf", "raptor.java.ssrf"],
+      "sast_rules": [
+        "java/ssrf",
+        "java-ssrf",
+        "raptor.java.ssrf"
+      ],
       "negative_space": [
         "Are URL scheme, resolved IP address (rejecting loopback, link-local and private ranges) and host allow-list enforced before connecting, or is any caller-supplied URL fetched?",
         "Are HTTP redirects re-validated against the same host/IP policy, or can a redirect pivot to an internal address?",
@@ -611,23 +707,36 @@
       "effect_calls": [
         {
           "declared_class_prefix": "java.net.URL",
-          "methods": ["openConnection", "openStream"]
+          "methods": [
+            "openConnection",
+            "openStream"
+          ]
         },
         {
           "declared_class_prefix": "java.net.http.HttpClient",
-          "methods": ["send", "sendAsync"]
+          "methods": [
+            "send",
+            "sendAsync"
+          ]
         },
         {
           "declared_class_prefix": "java.net.Socket",
-          "methods": ["<init>", "connect"]
+          "methods": [
+            "<init>",
+            "connect"
+          ]
         },
         {
           "declared_class_prefix": "org.apache.http.client.HttpClient",
-          "methods": ["execute"]
+          "methods": [
+            "execute"
+          ]
         },
         {
           "declared_class_prefix": "okhttp3.OkHttpClient",
-          "methods": ["newCall"]
+          "methods": [
+            "newCall"
+          ]
         }
       ],
       "questions": [
@@ -646,11 +755,20 @@
       "unit_noun": "resource-exhaustion",
       "effect_phrase": "matches regular expressions, decompresses streams or allocates buffers through java.util.regex, java.util.zip or java.io.InputStream",
       "effect_noun": "resource-consumption effect",
-      "cwe": ["400", "1333", "674", "770"],
+      "cwe": [
+        "400",
+        "1333",
+        "674",
+        "770"
+      ],
       "owasp": "A10",
       "oracle": "bounded-measurement",
       "evidence_class": "observable",
-      "sast_rules": ["java/redos", "java/zip-bomb", "java-resource-exhaustion"],
+      "sast_rules": [
+        "java/redos",
+        "java/zip-bomb",
+        "java-resource-exhaustion"
+      ],
       "negative_space": [
         "Are input length, nesting depth and decompressed byte counts capped before processing, or can small inputs trigger unbounded work?",
         "Are regular expressions applied to lower-trust input free of catastrophic nested-quantifier backtracking?",
@@ -675,23 +793,36 @@
       "effect_calls": [
         {
           "declared_class_prefix": "java.util.regex.Pattern",
-          "methods": ["compile", "matcher"]
+          "methods": [
+            "compile",
+            "matcher"
+          ]
         },
         {
           "declared_class_prefix": "java.util.regex.Matcher",
-          "methods": ["matches", "find"]
+          "methods": [
+            "matches",
+            "find"
+          ]
         },
         {
           "declared_class_prefix": "java.util.zip.InflaterInputStream",
-          "methods": ["read"]
+          "methods": [
+            "read"
+          ]
         },
         {
           "declared_class_prefix": "java.util.zip.GZIPInputStream",
-          "methods": ["read"]
+          "methods": [
+            "read"
+          ]
         },
         {
           "declared_class_prefix": "java.io.InputStream",
-          "methods": ["readAllBytes", "transferTo"]
+          "methods": [
+            "readAllBytes",
+            "transferTo"
+          ]
         }
       ],
       "questions": [
@@ -710,29 +841,55 @@
       "unit_noun": "markup-injection",
       "effect_phrase": "emits HTML or XML markup through a servlet or JSP writer, java.io.PrintWriter, javax.xml.stream.XMLStreamWriter, jsoup or an HTML sanitizer",
       "effect_noun": "markup-output effect",
-      "cwe": ["79", "116"],
+      "cwe": [
+        "79",
+        "116"
+      ],
       "owasp": "A05",
       "oracle": "markup-structure",
       "evidence_class": "observable",
       "sanitizers": [
         {
           "declared_class_prefix": "org.owasp.encoder.Encode",
-          "methods": ["forHtml", "forHtmlContent", "forHtmlAttribute", "forXml", "forXmlContent", "forXmlAttribute"]
+          "methods": [
+            "forHtml",
+            "forHtmlContent",
+            "forHtmlAttribute",
+            "forXml",
+            "forXmlContent",
+            "forXmlAttribute"
+          ]
         },
         {
           "declared_class_prefix": "org.apache.commons.text.StringEscapeUtils",
-          "methods": ["escapeHtml4", "escapeXml10", "escapeXml11"]
+          "methods": [
+            "escapeHtml4",
+            "escapeXml10",
+            "escapeXml11"
+          ]
         },
         {
           "declared_class_prefix": "org.apache.commons.lang3.StringEscapeUtils",
-          "methods": ["escapeHtml4", "escapeXml10", "escapeXml11"]
+          "methods": [
+            "escapeHtml4",
+            "escapeXml10",
+            "escapeXml11"
+          ]
         },
         {
           "declared_class_prefix": "org.springframework.web.util.HtmlUtils",
-          "methods": ["htmlEscape"]
+          "methods": [
+            "htmlEscape"
+          ]
         }
       ],
-      "sast_rules": ["java/xss", "java/reflected-xss", "java/stored-xss", "java-xss", "raptor.java.xss"],
+      "sast_rules": [
+        "java/xss",
+        "java/reflected-xss",
+        "java/stored-xss",
+        "java-xss",
+        "raptor.java.xss"
+      ],
       "negative_space": [
         "Is lower-trust text encoded for the exact output context (element content, attribute value, raw-text element such as style or script) before it is written, or is one encoder reused for every context?",
         "Does a sanitizer or serializer re-emit the content of raw-text elements (style, script, textarea, title) without encoding, so a closing tag inside them opens new markup?",
@@ -764,35 +921,68 @@
       "effect_calls": [
         {
           "declared_class_prefix": "javax.servlet.ServletResponse",
-          "methods": ["getWriter", "getOutputStream"]
+          "methods": [
+            "getWriter",
+            "getOutputStream"
+          ]
         },
         {
           "declared_class_prefix": "jakarta.servlet.ServletResponse",
-          "methods": ["getWriter", "getOutputStream"]
+          "methods": [
+            "getWriter",
+            "getOutputStream"
+          ]
         },
         {
           "declared_class_prefix": "javax.servlet.jsp.JspWriter",
-          "methods": ["print", "println", "write"]
+          "methods": [
+            "print",
+            "println",
+            "write"
+          ]
         },
         {
           "declared_class_prefix": "java.io.PrintWriter",
-          "methods": ["print", "println", "write", "printf", "format"]
+          "methods": [
+            "print",
+            "println",
+            "write",
+            "printf",
+            "format"
+          ]
         },
         {
           "declared_class_prefix": "javax.xml.stream.XMLStreamWriter",
-          "methods": ["writeStartElement", "writeEmptyElement", "writeAttribute", "writeCData", "writeComment"]
+          "methods": [
+            "writeStartElement",
+            "writeEmptyElement",
+            "writeAttribute",
+            "writeCData",
+            "writeComment"
+          ]
         },
         {
           "declared_class_prefix": "org.jsoup.nodes.Element",
-          "methods": ["html", "append", "prepend", "before", "after", "attr"]
+          "methods": [
+            "html",
+            "append",
+            "prepend",
+            "before",
+            "after",
+            "attr"
+          ]
         },
         {
           "declared_class_prefix": "org.owasp.validator.html.AntiSamy",
-          "methods": ["scan"]
+          "methods": [
+            "scan"
+          ]
         },
         {
           "declared_class_prefix": "org.owasp.html.PolicyFactory",
-          "methods": ["sanitize"]
+          "methods": [
+            "sanitize"
+          ]
         }
       ],
       "questions": [
@@ -811,25 +1001,41 @@
       "unit_noun": "log-and-header-injection",
       "effect_phrase": "writes a log record or sets an HTTP or mail header through SLF4J, Log4j, java.util.logging, commons-logging, the servlet response, java.net or JavaMail",
       "effect_noun": "record-or-header write effect",
-      "cwe": ["117", "93", "113"],
+      "cwe": [
+        "117",
+        "93",
+        "113"
+      ],
       "owasp": "A09",
       "oracle": "line-structure",
       "evidence_class": "observable",
       "sanitizers": [
         {
           "declared_class_prefix": "org.apache.commons.text.StringEscapeUtils",
-          "methods": ["escapeJava"]
+          "methods": [
+            "escapeJava"
+          ]
         },
         {
           "declared_class_prefix": "org.apache.commons.lang3.StringEscapeUtils",
-          "methods": ["escapeJava"]
+          "methods": [
+            "escapeJava"
+          ]
         },
         {
           "declared_class_prefix": "org.owasp.encoder.Encode",
-          "methods": ["forJava"]
+          "methods": [
+            "forJava"
+          ]
         }
       ],
-      "sast_rules": ["java/log-injection", "java/http-response-splitting", "java-log-injection", "java-crlf-injection", "raptor.java.crlf-injection"],
+      "sast_rules": [
+        "java/log-injection",
+        "java/http-response-splitting",
+        "java-log-injection",
+        "java-crlf-injection",
+        "raptor.java.crlf-injection"
+      ],
       "negative_space": [
         "Are all line terminators rejected or encoded before the write, including lone CR, lone LF, NEL (U+0085) and U+2028/U+2029, or only CRLF?",
         "Is header-value validation applied on every setter, including bulk, iterable and copy-from-other-headers variants?",
@@ -854,39 +1060,88 @@
       "effect_calls": [
         {
           "declared_class_prefix": "org.slf4j.Logger",
-          "methods": ["trace", "debug", "info", "warn", "error"]
+          "methods": [
+            "trace",
+            "debug",
+            "info",
+            "warn",
+            "error"
+          ]
         },
         {
           "declared_class_prefix": "org.apache.logging.log4j.Logger",
-          "methods": ["trace", "debug", "info", "warn", "error", "fatal", "log"]
+          "methods": [
+            "trace",
+            "debug",
+            "info",
+            "warn",
+            "error",
+            "fatal",
+            "log"
+          ]
         },
         {
           "declared_class_prefix": "java.util.logging.Logger",
-          "methods": ["log", "logp", "severe", "warning", "info", "fine", "finer", "finest"]
+          "methods": [
+            "log",
+            "logp",
+            "severe",
+            "warning",
+            "info",
+            "fine",
+            "finer",
+            "finest"
+          ]
         },
         {
           "declared_class_prefix": "org.apache.commons.logging.Log",
-          "methods": ["trace", "debug", "info", "warn", "error", "fatal"]
+          "methods": [
+            "trace",
+            "debug",
+            "info",
+            "warn",
+            "error",
+            "fatal"
+          ]
         },
         {
           "declared_class_prefix": "javax.servlet.http.HttpServletResponse",
-          "methods": ["setHeader", "addHeader", "sendRedirect"]
+          "methods": [
+            "setHeader",
+            "addHeader",
+            "sendRedirect"
+          ]
         },
         {
           "declared_class_prefix": "jakarta.servlet.http.HttpServletResponse",
-          "methods": ["setHeader", "addHeader", "sendRedirect"]
+          "methods": [
+            "setHeader",
+            "addHeader",
+            "sendRedirect"
+          ]
         },
         {
           "declared_class_prefix": "java.net.URLConnection",
-          "methods": ["setRequestProperty", "addRequestProperty"]
+          "methods": [
+            "setRequestProperty",
+            "addRequestProperty"
+          ]
         },
         {
           "declared_class_prefix": "java.net.http.HttpRequest",
-          "methods": ["header", "setHeader", "headers"]
+          "methods": [
+            "header",
+            "setHeader",
+            "headers"
+          ]
         },
         {
           "declared_class_prefix": "javax.mail.internet.MimeMessage",
-          "methods": ["setSubject", "setHeader", "addHeader"]
+          "methods": [
+            "setSubject",
+            "setHeader",
+            "addHeader"
+          ]
         }
       ],
       "questions": [
@@ -905,11 +1160,20 @@
       "unit_noun": "query-injection",
       "effect_phrase": "executes or prepares a SQL, JPQL or HQL query through java.sql, JPA, Hibernate or Spring JdbcTemplate",
       "effect_noun": "query-execution effect",
-      "cwe": ["89", "943"],
+      "cwe": [
+        "89",
+        "943"
+      ],
       "owasp": "A05",
       "oracle": "query-structure",
       "evidence_class": "observable",
-      "sast_rules": ["java/sql-injection", "java/concatenated-sql-query", "java-sqli", "java-sql-injection", "raptor.java.sql-injection"],
+      "sast_rules": [
+        "java/sql-injection",
+        "java/concatenated-sql-query",
+        "java-sqli",
+        "java-sql-injection",
+        "raptor.java.sql-injection"
+      ],
       "negative_space": [
         "Are lower-trust values bound as parameters, or concatenated into the query string before prepareStatement or createQuery?",
         "Are identifiers (table, column, ORDER BY, sort direction) taken from lower-trust input quoted with the dialect's identifier quoting or checked against an allow-list?",
@@ -941,27 +1205,55 @@
       "effect_calls": [
         {
           "declared_class_prefix": "java.sql.Statement",
-          "methods": ["execute", "executeQuery", "executeUpdate", "executeLargeUpdate", "addBatch"]
+          "methods": [
+            "execute",
+            "executeQuery",
+            "executeUpdate",
+            "executeLargeUpdate",
+            "addBatch"
+          ]
         },
         {
           "declared_class_prefix": "java.sql.Connection",
-          "methods": ["prepareStatement", "prepareCall", "nativeSQL"]
+          "methods": [
+            "prepareStatement",
+            "prepareCall",
+            "nativeSQL"
+          ]
         },
         {
           "declared_class_prefix": "javax.persistence.EntityManager",
-          "methods": ["createQuery", "createNativeQuery"]
+          "methods": [
+            "createQuery",
+            "createNativeQuery"
+          ]
         },
         {
           "declared_class_prefix": "jakarta.persistence.EntityManager",
-          "methods": ["createQuery", "createNativeQuery"]
+          "methods": [
+            "createQuery",
+            "createNativeQuery"
+          ]
         },
         {
           "declared_class_prefix": "org.hibernate.Session",
-          "methods": ["createQuery", "createSQLQuery", "createNativeQuery"]
+          "methods": [
+            "createQuery",
+            "createSQLQuery",
+            "createNativeQuery"
+          ]
         },
         {
           "declared_class_prefix": "org.springframework.jdbc.core.JdbcTemplate",
-          "methods": ["query", "queryForObject", "queryForList", "queryForMap", "update", "execute", "batchUpdate"]
+          "methods": [
+            "query",
+            "queryForObject",
+            "queryForList",
+            "queryForMap",
+            "update",
+            "execute",
+            "batchUpdate"
+          ]
         }
       ],
       "questions": [
@@ -1791,6 +2083,121 @@
         "Which cipher transformation, IV/nonce source, digest algorithm and random generator produce each of those outputs, and are any of them chosen by configuration defaults?",
         "Is a generator seeded explicitly (a constant, a clock, a caller value), shared across uses, or constructed per call?",
         "Which deployment facts (provider defaults, configured algorithms, key management) remain unknown?"
+      ],
+      "status": "candidate property; applicability requires source-grounded assessment"
+    },
+    {
+      "id": "property-path-reflection",
+      "version": "property-path-reflection-1",
+      "boundary": "caller-controlled-input=>object-graph-scope",
+      "invariant": "Under the declared caller/configuration assumptions, a lower-trust property name or path (including nested, indexed and mapped expressions) resolved or bound through the bean API reaches only the ordinary data properties of the intended beans: it never resolves to a runtime-internal object such as a Class, ClassLoader, ProtectionDomain, Module, Thread or Runtime, from which an attacker could reach code loading or other runtime control.",
+      "unit_noun": "property-path resolution",
+      "effect_phrase": "resolves or binds a caller-supplied property name or path onto a bean through the bean-access API (PropertyUtils/PropertyUtilsBean getProperty, getNestedProperty, getProperty by indexed/mapped path; BeanUtils/BeanUtilsBean populate, setProperty, copyProperties)",
+      "effect_noun": "property-path resolution",
+      "cwe": [
+        "470",
+        "913",
+        "915",
+        "284"
+      ],
+      "owasp": "A01",
+      "oracle": "object-exposure",
+      "evidence_class": "observable",
+      "sanitizers": [
+        {
+          "declared_class_prefix": "org.apache.commons.beanutils.SuppressPropertiesBeanIntrospector",
+          "methods": [
+            "suppressProperties"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.apache.commons.beanutils.BeanIntrospector",
+          "methods": [
+            "introspect"
+          ]
+        }
+      ],
+      "sast_rules": [
+        "java/unsafe-reflection",
+        "java/mass-assignment",
+        "java/spring-bind-without-allowlist",
+        "java-unsafe-reflection",
+        "raptor.java.mass-assignment"
+      ],
+      "negative_space": [
+        "Does the bean API reject the special class/declaredClass properties (a SuppressPropertiesBeanIntrospector or equivalent allow-/deny-list registered, or populate limited to declared data properties), or can a path step name class, declaringClass, classLoader, protectionDomain, module or thread?",
+        "Is the set of bindable property names restricted to an explicit allow-list of the bean's own data properties, or is any caller-named path resolved against whatever getters the bean graph exposes?",
+        "When a value is bound, is it converted and assigned only to a data field, or can the path traverse getters that return framework or JVM objects (class loaders, resources, configuration holders) whose own setters then take effect?"
+      ],
+      "exemplars": [
+        {
+          "cve": "CVE-2025-48734",
+          "sink": "org.apache.commons.beanutils.PropertyUtilsBean#getProperty / getNestedProperty",
+          "mechanism": "class-metadata-exposure",
+          "note": "Before 1.11.0 PropertyUtilsBean suppressed only the \"class\" property, so a caller-supplied path such as \"declaredClass.classLoader\" on any Java enum resolved through getDeclaringClass to the enum's Class and then to its ClassLoader, giving a caller that controls the property path access to the class loader (and, through it, code loading). The fix adds SUPPRESS_DECLARING_CLASS and enables it by default."
+        },
+        {
+          "cve": "CVE-2014-0114",
+          "sink": "org.apache.commons.beanutils.BeanUtilsBean#populate (Struts 1 ActionForm)",
+          "mechanism": "classloader-manipulation",
+          "note": "Commons BeanUtils populate resolved the \"class\" property on beans, so a request parameter path such as \"class.classLoader.*\" reached the class loader of a Struts 1 ActionForm, letting a remote caller manipulate the class loader; the historical motivation for suppressing the class property."
+        }
+      ],
+      "mechanism_keys": [
+        "class-metadata-exposure",
+        "classloader-manipulation",
+        "mass-assignment",
+        "nested-path-traversal",
+        "other"
+      ],
+      "effect_calls": [
+        {
+          "declared_class_prefix": "org.apache.commons.beanutils.PropertyUtils",
+          "methods": [
+            "getProperty",
+            "getNestedProperty",
+            "getSimpleProperty",
+            "getIndexedProperty",
+            "getMappedProperty",
+            "setProperty",
+            "setNestedProperty"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.apache.commons.beanutils.PropertyUtilsBean",
+          "methods": [
+            "getProperty",
+            "getNestedProperty",
+            "getSimpleProperty",
+            "getIndexedProperty",
+            "getMappedProperty",
+            "setProperty",
+            "setNestedProperty"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.apache.commons.beanutils.BeanUtils",
+          "methods": [
+            "populate",
+            "setProperty",
+            "copyProperties",
+            "copyProperty"
+          ]
+        },
+        {
+          "declared_class_prefix": "org.apache.commons.beanutils.BeanUtilsBean",
+          "methods": [
+            "populate",
+            "setProperty",
+            "copyProperties",
+            "copyProperty"
+          ]
+        }
+      ],
+      "questions": [
+        "Which bean-access entry points take a caller-supplied property name or path (getProperty, getNestedProperty, populate, setProperty, copyProperties), and from how trusted a source does the name come?",
+        "Is a SuppressPropertiesBeanIntrospector (or an equivalent allow-/deny-list) registered so the class, declaredClass and classLoader properties are rejected, or does the default introspection expose them?",
+        "Can a resolved path step return a framework or JVM object (Class, ClassLoader, ProtectionDomain, Module, Thread) rather than one of the bean's own data values?"
       ],
       "status": "candidate property; applicability requires source-grounded assessment"
     }
