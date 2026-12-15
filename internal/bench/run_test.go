@@ -497,4 +497,27 @@ func TestDefaultExperimentSpec(t *testing.T) {
 	if _, _, err := DefaultExperimentSpec("trust-verification", "/fix.patch"); err == nil {
 		t.Fatal("a non-structural oracle has no default spec")
 	}
+	// object-exposure (O9) is non-structural but has a default spec: it plants
+	// no marker and sets expose_runtime_type so a candidate's own getter
+	// harness prints the resolved object's runtime type for the oracle.
+	o9, ctx, err := DefaultExperimentSpec("property-path-reflection", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o9.Oracle != "object-exposure" || !o9.ExposeRuntimeType || o9.HarnessFrom != "candidate" || len(o9.Cases) != 2 {
+		t.Fatalf("object-exposure default spec: %+v", o9)
+	}
+	if ctx != "a JavaBean property path" {
+		t.Fatalf("object-exposure context = %q", ctx)
+	}
+	for _, c := range o9.Cases {
+		for _, a := range c.Args {
+			if strings.Contains(a, "{{marker}}") {
+				t.Fatalf("object-exposure case %s carries a marker: %q", c.ID, a)
+			}
+		}
+	}
+	if err := o9.Validate(); err != nil {
+		t.Fatalf("object-exposure default spec invalid: %v", err)
+	}
 }

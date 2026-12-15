@@ -211,6 +211,14 @@ func Start(ctx context.Context, o Options) error {
 		}
 	}
 	if tmpl != nil {
+		if spec.ExposeRuntimeType {
+			// Render-time only: print the resolved object's runtime type for
+			// the O9 oracle. A copy, so a shared candidate template is not
+			// mutated.
+			t := *tmpl
+			t.ExposeRuntimeType = true
+			tmpl = &t
+		}
 		source, invoked, rerr := tmpl.RenderWith(v.Index, harness.ClasspathLookup(filepath.Join(o.Work, "out"), v.Run.Artifacts.Classpath))
 		if rerr != nil {
 			return fmt.Errorf("harness template: %w", rerr)

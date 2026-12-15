@@ -38,12 +38,19 @@ type Spec struct {
 	// HarnessFrom "candidate" renders the harness from the Hunt candidate's own
 	// proposal (OW-6b) instead of a file or an inline template; "intake" runs
 	// the reproducer supplied to a saved CVE intake (experiment -intake).
-	HarnessFrom string         `json:"harness_from,omitempty"`
-	HeapMB      int64          `json:"heap_mb"`
-	Limits      sandbox.Limits `json:"limits"`
-	Scaling     *ScalingRule   `json:"scaling,omitempty"`
-	Correction  *Correction    `json:"correction,omitempty"`
-	Cases       []Case         `json:"cases"`
+	HarnessFrom string `json:"harness_from,omitempty"`
+	// ExposeRuntimeType makes the rendered harness print the resolved object's
+	// runtime class name instead of its toString, so the object-exposure (O9)
+	// oracle can decide on that type. Only valid for the object-exposure
+	// oracle; it is the lever the benchmark's default object-exposure spec
+	// pulls so a Hunt candidate's own getter harness becomes evaluable without
+	// a hand-written reproducer.
+	ExposeRuntimeType bool           `json:"expose_runtime_type,omitempty"`
+	HeapMB            int64          `json:"heap_mb"`
+	Limits            sandbox.Limits `json:"limits"`
+	Scaling           *ScalingRule   `json:"scaling,omitempty"`
+	Correction        *Correction    `json:"correction,omitempty"`
+	Cases             []Case         `json:"cases"`
 }
 
 // Correction is an operator-supplied patch against the prepared source tree.
@@ -131,6 +138,9 @@ func (s Spec) Validate() error {
 	}
 	if _, err := selectOracle(s.oracleName()); err != nil {
 		return fmt.Errorf("experiment oracle: %w", err)
+	}
+	if s.ExposeRuntimeType && s.oracleName() != "object-exposure" {
+		return fmt.Errorf("expose_runtime_type is only for the object-exposure oracle, not %s", s.oracleName())
 	}
 	sources := 0
 	if s.Template != nil {
