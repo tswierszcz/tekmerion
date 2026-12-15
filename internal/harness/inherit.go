@@ -50,6 +50,11 @@ func inheritedFromClasspath(lookup ClassLookup, class, method, descriptor string
 		if c, err = lookup(c.Super); err != nil {
 			return "", "", err
 		}
+		if c == nil {
+			// The super class is off the classpath (java.*, or a jar the
+			// pin left out): the walk ends without an answer.
+			break
+		}
 		var descs []string
 		for _, m := range c.Methods {
 			if m.Name == method && m.Public && !m.Static && (descriptor == "" || m.Descriptor == descriptor) {

@@ -136,6 +136,27 @@ func TestUncertainHTTPRetryKeepsOldReservation(t *testing.T) {
 		t.Fatalf("uncertain request released or retry unreserved: %+v", snap)
 	}
 }
+
+// A request the gateway refused before generation (a spend guardrail)
+// settles at zero: it does not keep its reservation, which would drain the
+// budget on every refusal.
+func TestGatewayRefusalSettlesAtZero(t *testing.T) {
+	s, _ := setup(t, 1)
+	provider := client(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(403)
+		w.Write([]byte(`{"error":{"code":403,"message":"Budget limit exceeded"}}`))
+	})
+	if _, err := Execute(context.Background(), s, "recon", provider, nil); err == nil {
+		t.Fatal("refusal became success")
+	}
+	snap, err := s.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Budget.UnsettledRequests != 0 || snap.Budget.Outstanding != 0 || len(snap.Budget.Uncertain) != 0 || snap.Budget.Settled != 0 || snap.Budget.Available != snap.Budget.Config.Limit {
+		t.Fatalf("refusal kept a reservation or charged: %+v", snap.Budget)
+	}
+}
 func TestMissingCostAndHTTP200ErrorCannotBecomeKnownFreeSuccess(t *testing.T) {
 	for _, kind := range []string{"missing-cost", "error-200", "bad-content", "route-change"} {
 		t.Run(kind, func(t *testing.T) {

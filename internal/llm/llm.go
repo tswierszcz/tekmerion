@@ -110,7 +110,13 @@ type Result struct {
 	CompletionTokens *int64          `json:"completion_tokens"`
 	RouteMismatch    bool            `json:"route_mismatch"`
 	Retryable        bool            `json:"retryable"`
-	Diagnostic       string          `json:"diagnostic,omitempty"`
+	// Rejected marks a request the gateway refused before generation: HTTP
+	// 401, 402 or 403 with an error body and no generation identity or
+	// usage (a bad key, no credit, a spend guardrail). Nothing was
+	// generated, so nothing was charged and the reservation can settle at
+	// zero.
+	Rejected   bool   `json:"rejected_before_generation,omitempty"`
+	Diagnostic string `json:"diagnostic,omitempty"`
 }
 
 // Provider does one attempt, with no implicit network retries. The caller owns

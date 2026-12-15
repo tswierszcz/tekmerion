@@ -102,3 +102,23 @@ func TestInheritedCallAndRecorder(t *testing.T) {
 		t.Fatal("bad recorder accepted")
 	}
 }
+
+// A super class the lookup cannot read (nil, nil) ends the walk with an
+// error rather than a nil dereference.
+func TestInheritedFromClasspathUnreadSuper(t *testing.T) {
+	lookup := func(class string) (*ClassDecl, error) {
+		switch class {
+		case "a.Child":
+			return &ClassDecl{Name: "a.Child", Super: "a.Parent"}, nil
+		case "a.Parent":
+			return &ClassDecl{Name: "a.Parent", Super: "b.Missing"}, nil
+		}
+		return nil, nil
+	}
+	if _, _, err := inheritedFromClasspath(lookup, "a.Child", "run", ""); err == nil {
+		t.Fatal("want an error for a method no readable super class declares")
+	}
+	if _, _, err := inheritedFromClasspath(lookup, "a.Unknown", "run", ""); err == nil {
+		t.Fatal("want an error for an unreadable class")
+	}
+}

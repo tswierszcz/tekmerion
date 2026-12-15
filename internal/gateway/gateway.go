@@ -248,6 +248,16 @@ func ExecuteRouted(ctx context.Context, s *state.Store, taskID string, provider 
 				saveCancel()
 				return result, err
 			}
+		} else if result.Rejected && result.ID == "" && result.Cost == nil {
+			// Refused before generation (bad key, no credit, spend
+			// guardrail): no tokens, no charge. Retaining the full
+			// reservation would drain the run's budget on every refusal.
+			var zero state.Money
+			var none int64
+			if err := s.Settle(local, snapshot.Run.ID, requestID, "openrouter-rejected:"+requestID, zero, &none, evidence.SHA); err != nil {
+				saveCancel()
+				return result, err
+			}
 		} else {
 			if err := s.ObserveUncertain(local, snapshot.Run.ID, requestID, requestID+":charge", "cost or generation identity unavailable; reservation retained", evidence.SHA); err != nil {
 				saveCancel()

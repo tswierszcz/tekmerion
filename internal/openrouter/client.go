@@ -185,6 +185,11 @@ func (c *Client) Complete(ctx context.Context, input llm.Request) (*llm.Result, 
 				result.Retryable = result.Retryable || code == "429" || strings.HasPrefix(code, "5")
 			}
 		}
+		hasUsage := len(doc.Usage) > 0 && string(doc.Usage) != "null"
+		switch response.StatusCode {
+		case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden:
+			result.Rejected = hasError && doc.ID == "" && !hasUsage
+		}
 		return fail("model gateway returned an error")
 	}
 	if result.Redacted {
