@@ -81,8 +81,12 @@ type LibraryReport struct {
 // PropertyReport is one property of the full scan: units planned by Recon,
 // covered by the guided runs, hunted by the scan's waves, and candidates.
 type PropertyReport struct {
-	Property   string `json:"property"`
-	Planned    int    `json:"planned_units"`
+	Property string `json:"property"`
+	Planned  int    `json:"planned_units"`
+	// Scan plan: entries with a static path to the property's effect
+	// calls, their distinct effect sinks (zero without a plan).
+	Routed     int    `json:"plan_routed_entries,omitempty"`
+	Sinks      int    `json:"plan_sinks,omitempty"`
 	Guided     int    `json:"guided_units"`
 	Hunted     int    `json:"scan_hunted_units"`
 	Candidates int    `json:"candidates"`
@@ -266,7 +270,7 @@ func libraryResults(s *Series, out string, l *Library) (libResults, error) {
 	}
 	lt.exhausted, lt.scanWall = sr.Exhausted, sr.WallSecond
 	for _, p := range sr.Properties {
-		pr := PropertyReport{Property: p.Property, Planned: p.Planned, Guided: p.Guided, Spec: p.SpecSource}
+		pr := PropertyReport{Property: p.Property, Planned: p.Planned, Routed: p.Routed, Sinks: p.Sinks, Guided: p.Guided, Spec: p.SpecSource}
 		for _, w := range p.Waves {
 			if sr.Steps["hunt:"+w.ID] {
 				pr.Hunted += len(w.Units)
@@ -493,9 +497,9 @@ func (r *SeriesReport) WriteMarkdown(w io.Writer) error {
 		if l.ScanExhausted != "" {
 			p(" — stopped: %s", l.ScanExhausted)
 		}
-		p("\n\n| Property | planned units | guided | scan hunted | candidates | reproduced | confirmed | spec |\n|---|---|---|---|---|---|---|---|\n")
+		p("\n\n| Property | entries with effect path | effect sinks | planned units | guided | scan hunted | candidates | reproduced | confirmed | spec |\n|---|---|---|---|---|---|---|---|---|---|\n")
 		for _, s := range l.Scan {
-			p("| %s | %d | %d | %d | %d | %d | %d | %s |\n", s.Property, s.Planned, s.Guided, s.Hunted, s.Candidates, s.Reproduced, s.Confirmed, dash(s.Spec))
+			p("| %s | %d | %d | %d | %d | %d | %d | %d | %d | %s |\n", s.Property, s.Routed, s.Sinks, s.Planned, s.Guided, s.Hunted, s.Candidates, s.Reproduced, s.Confirmed, dash(s.Spec))
 		}
 		p("\n")
 	}

@@ -78,6 +78,9 @@ type Entry struct {
 	// methods. Only units carry it (the Recon model context does not); Hunt
 	// uses it to admit the cross-class methods on those paths.
 	Witness []WitnessPath `json:"witness_paths,omitempty"`
+	// Scan is the whole-library scan selection (Limits.ScanEntries > 0); nil
+	// otherwise, so a Recon without a scan plan is unchanged byte for byte.
+	Scan *ScanSelection `json:"scan,omitempty"`
 	// outside marks an entry the declared-source filter excludes.
 	outside bool
 }

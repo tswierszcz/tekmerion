@@ -41,6 +41,10 @@ func cmdRecon(ctx context.Context, args []string) error {
 	fs.IntVar(&limits.MaxEntries, "max-entries", limits.MaxEntries, "maximum entry methods in Recon context")
 	fs.IntVar(&limits.MaxPages, "max-pages", limits.MaxPages, "maximum discovery pages per operation")
 	fs.IntVar(&limits.MaxBytes, "max-context-bytes", limits.MaxBytes, "serialized source/API context cap")
+	fs.IntVar(&limits.ScanEntries, "scan-entries", 0, "whole-library scan plan: plan up to N API entries with a static path to the property's effect calls as units, beyond the Recon context (0: off)")
+	fs.IntVar(&limits.ScanPerSink, "scan-per-sink", 0, "with -scan-entries: at most N planned entries per effect sink (the method making the effect call)")
+	fs.IntVar(&limits.ScanUnrouted, "scan-exploration", 0, "with -scan-entries: also plan up to N entries without a path to the property's effect calls, in rank order")
+	scanPlan := fs.String("scan-plan", "", "with -scan-entries: write the ordered scan plan JSON to this file")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -48,7 +52,7 @@ func cmdRecon(ctx context.Context, args []string) error {
 		return fmt.Errorf("recon requires -work, -ariadne and new -state directory")
 	}
 	options := recon.Options{
-		Work: *work, State: *dir, Limits: limits, Offline: *offline, CalleeContext: *callees, HoldOutExemplars: holdOut, Property: *property,
+		Work: *work, State: *dir, Limits: limits, Offline: *offline, CalleeContext: *callees, HoldOutExemplars: holdOut, Property: *property, ScanPlan: *scanPlan,
 		Querier: &ariadne.CLI{Binary: *binary, Bundle: filepath.Join(*work, "bundle"), Evidence: ariadne.Recorder{Root: filepath.Join(*dir, "ariadne-invocations")}},
 	}
 	var err error

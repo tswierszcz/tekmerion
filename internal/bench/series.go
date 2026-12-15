@@ -66,6 +66,10 @@ type Series struct {
 	// context cap (recon -max-context-bytes), for libraries whose API is too
 	// large for the default under some property.
 	ReconMaxContextBytes int `json:"recon_max_context_bytes,omitempty"`
+	// ScanPlan chooses the full scan's units by static path to each
+	// property's effect calls (recon -scan-entries); default on with
+	// DefaultScanPlan.
+	ScanPlan *ScanPlanLimits `json:"scan_plan,omitempty"`
 	// ExternalTool names the compared tool in reports (default "external").
 	ExternalTool string    `json:"external_tool,omitempty"`
 	Libraries    []Library `json:"libraries"`
@@ -183,6 +187,13 @@ func (s *Series) load() error {
 	}
 	if s.ScanWaveUnits == 0 {
 		s.ScanWaveUnits = DefaultScanWaveUnits
+	}
+	if s.ScanPlan == nil {
+		d := DefaultScanPlan
+		s.ScanPlan = &d
+	}
+	if !s.ScanPlan.Off && (s.ScanPlan.Entries < 1 || s.ScanPlan.Entries > 4096 || s.ScanPlan.PerSink < 1 || s.ScanPlan.PerSink > 64 || s.ScanPlan.Exploration < 0 || s.ScanPlan.Exploration > 128) {
+		return fmt.Errorf("scan_plan: entries 1..4096, per_sink 1..64, exploration 0..128 (or off)")
 	}
 	if s.ScanWaveUnits < 1 || s.ScanWaveUnits > 64 {
 		return fmt.Errorf("scan_wave_units must be 1..64")
@@ -368,3 +379,19 @@ func writeJSON(path string, v any) error {
 	}
 	return os.WriteFile(path, append(b, '\n'), 0o644)
 }
+
+// ScanPlanLimits are the full scan's Recon scan-plan limits: at most Entries
+// units with a static path to the property's effect calls, PerSink per
+// effect-calling method, plus Exploration units without such a path. Off
+// keeps the Recon context's units (the pre-plan scan).
+type ScanPlanLimits struct {
+	Off         bool `json:"off,omitempty"`
+	Entries     int  `json:"entries,omitempty"`
+	PerSink     int  `json:"per_sink,omitempty"`
+	Exploration int  `json:"exploration,omitempty"`
+}
+
+// DefaultScanPlan: two entries per effect sink is one variant beside the
+// best-ranked path; four exploration units per property keep a foothold in
+// properties whose effect calls the graph never reaches.
+var DefaultScanPlan = ScanPlanLimits{Entries: 128, PerSink: 2, Exploration: 4}

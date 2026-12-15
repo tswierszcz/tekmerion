@@ -70,6 +70,9 @@ type Options struct {
 	// Property selects the catalogue property instead of the one the
 	// prepared project declares; see Manifest.PropertyOverride.
 	Property string
+	// ScanPlan, with Limits.ScanEntries > 0, is a file to write the ordered
+	// scan plan to (BuildScanPlan); empty writes none.
+	ScanPlan string
 }
 
 // Start snapshots verified preparation, bounded discovery and model input. It
@@ -137,6 +140,18 @@ func Start(ctx context.Context, options Options) error {
 	inventory, err := Build(ctx, s, v, options.Querier, options.Limits, options.CalleeContext)
 	if err != nil {
 		return err
+	}
+	if options.ScanPlan != "" {
+		if options.Limits.ScanEntries == 0 {
+			return fmt.Errorf("-scan-plan needs -scan-entries")
+		}
+		plan, err := BuildScanPlan(inventory.Context, inventory.Entries, options.Limits)
+		if err != nil {
+			return err
+		}
+		if err := WriteScanPlan(options.ScanPlan, plan); err != nil {
+			return err
+		}
 	}
 	put := func(raw []byte) (string, error) {
 		a, err := s.Put(ctx, raw, "application/json")
@@ -416,6 +431,13 @@ func project(ctx context.Context, s *state.Store, claim state.Claim, m Manifest,
 	seeds := []state.CoverageSeed{}
 	for _, entry := range inventory {
 		p, ok := proposals[entry.ID]
+		if sel := entry.Scan; sel != nil && sel.Planned && entry.Source != nil && (!ok || p.Status == "deferred") {
+			// The scan plan only adds units: an entry it plans outside the
+			// Recon context is planned without a Recon assessment. It never
+			// defers a unit Recon planned, so CVE-guided selection over the
+			// same Recon is unchanged; a scan driver hunts the plan's units.
+			p, ok = Proposal{EntryID: entry.ID, PropertyID: property.ID, Status: "planned", Reason: sel.Reason, Citations: []Citation{}}, true
+		}
 		if !ok {
 			status, reason := "deferred", entry.SelectionReason
 			if reason == "" {
