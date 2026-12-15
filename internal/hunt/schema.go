@@ -83,7 +83,19 @@ func ResponseSchema(p recon.Property, c Context) *llm.JSONSchema {
 			"existing_controls":   map[string]any{"type": "string"},
 			"counterarguments":    map[string]any{"type": "string"},
 			"harness":             map[string]any{"type": "object"},
+			"probes": map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"required":             []string{"benign", "breakout"},
+				"properties": map[string]any{
+					"benign":   map[string]any{"type": "string"},
+					"breakout": map[string]any{"type": "string"},
+				},
+			},
 		},
+	}
+	if p.Oracle == "object-exposure" {
+		candidate["required"] = append(candidate["required"].([]string), "probes")
 	}
 	doc := map[string]any{
 		"type":                 "object",

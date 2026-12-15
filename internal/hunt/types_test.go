@@ -172,9 +172,10 @@ func TestPromptListsExactResultKeys(t *testing.T) {
 	for name, want := range map[string]string{
 		"output": "top-level keys are exactly " + jsonKeys(t, Output{}) + " and nothing else",
 		"check":  "Each check has exactly " + jsonKeys(t, Check{}) + ".",
-		// harness is an optional candidate field (OW-6b) described separately,
-		// so the required-key sentence lists the keys before it.
-		"candidate": "Each candidate has exactly " + jsonKeys(t, Candidate{}) + ". All but harness are required",
+		// harness and probes are optional candidate fields (OW-6b; O9 probes)
+		// described separately, so the required-key sentence lists the keys
+		// before them.
+		"candidate": "Each candidate has exactly " + jsonKeys(t, Candidate{}) + ". All but harness and probes are required",
 		"fact":      "Each fact has exactly text, origin (user_declared or model_inferred), citations.",
 		"citation":  "Each citation has exactly excerpt, line_start and line_end:",
 	} {
@@ -182,8 +183,8 @@ func TestPromptListsExactResultKeys(t *testing.T) {
 			t.Errorf("prompt does not state the %s keys: %q", name, want)
 		}
 	}
-	if k := jsonKeys(t, Candidate{}); !strings.HasSuffix(k, ", harness") {
-		t.Errorf("optional harness field moved in Candidate: %q", k)
+	if k := jsonKeys(t, Candidate{}); !strings.HasSuffix(k, ", harness, probes") {
+		t.Errorf("optional harness/probes fields moved in Candidate: %q", k)
 	}
 	for _, want := range []string{"harness has exactly input, setup and call", "harness has exactly input, setup and call", `{"ref":"dest"}`} {
 		if !strings.Contains(promptFor(fcProperty()), want) {
@@ -347,7 +348,7 @@ func TestExemplarSectionInPrompt(t *testing.T) {
 	if exemplarSection(bare) != "" {
 		t.Error("exemplar section rendered without exemplars")
 	}
-	if PromptRevision != "hunt-16" {
+	if PromptRevision != "hunt-17" {
 		t.Errorf("prompt revision: %s", PromptRevision)
 	}
 }
@@ -448,4 +449,85 @@ func TestCandidateHarnessProposal(t *testing.T) {
 	if len(entryEnum) != 1 || entryEnum[0] != c.Entry.ID {
 		t.Fatalf("unexpected entry_id enum: %v", entryEnum)
 	}
+}
+
+// o9Context builds an object-exposure (property-path-reflection) context whose
+// candidate carries the probes that oracle requires.
+func o9Context(t *testing.T) (Context, Output) {
+	t.Helper()
+	p, err := recon.SelectProperty("property-path-reflection")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := "        return getNestedProperty(bean, name);"
+	cit := recon.Citation{Path: "src/PropertyUtilsBean.java", SHA: hash([]byte(text)), Start: 811, End: 811}
+	m := Method{ID: "getProperty", Method: sourceindex.Method{Class: "o.a.c.b.PropertyUtilsBean", Name: "getProperty", Descriptor: "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;", ClassSHA256: hash([]byte("class"))}, InstanceID: "app", Source: cit}
+	c := Context{Schema: ContextSchema, Property: "property-path-reflection", Repository: "example", Unit: state.CoverageSeed{ID: hash([]byte("u"))}, Entry: recon.Entry{ID: "entry", Source: &cit}, PromptSHA: hash([]byte(promptFor(p))), Methods: []Method{m}, Excerpts: []recon.Excerpt{{ID: "e1", Citation: cit, Text: text}}, Declarations: []string{"the property path comes from a less trusted caller"}, Gaps: []string{}}
+	c.Identity = identity(c)
+	cand := candidateFor(c, m, "one")
+	cand.MechanismKey = "class-metadata-exposure"
+	cand.Probes = &Probes{Benign: "name", Breakout: "class.classLoader"}
+	o := Output{Schema: ResultSchema, InputIdentity: c.Identity, Conclusion: "candidates", Reason: "object-exposure hypothesis", Candidates: []Candidate{cand}, Gaps: c.Gaps}
+	return c, o
+}
+
+func TestObjectExposureProbes(t *testing.T) {
+	c, good := o9Context(t)
+	if err := good.Validate(c); err != nil {
+		t.Fatalf("valid object-exposure probes rejected: %v", err)
+	}
+	// Round-trips through the wire form and the strict decoder.
+	raw, err := MarshalWire(good, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := ParseOutput(raw, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Candidates[0].Probes == nil || o.Candidates[0].Probes.Breakout != "class.classLoader" {
+		t.Fatalf("probes lost in round-trip: %+v", o.Candidates[0].Probes)
+	}
+	// Missing probes on object-exposure is rejected.
+	noProbes := cloneOutput(good)
+	noProbes.Candidates[0].Probes = nil
+	if noProbes.Validate(c) == nil {
+		t.Fatal("object-exposure candidate without probes accepted")
+	}
+	// Identical benign and breakout is rejected.
+	same := cloneOutput(good)
+	same.Candidates[0].Probes = &Probes{Benign: "class", Breakout: "class"}
+	if same.Validate(c) == nil {
+		t.Fatal("identical probes accepted")
+	}
+	// Probes on a non-object-exposure property are rejected.
+	fc := testContext()
+	withProbes := resultFor(fc)
+	withProbes.Candidates[0].Probes = &Probes{Benign: "a", Breakout: "b"}
+	if withProbes.Validate(fc) == nil {
+		t.Fatal("probes on a non-object-exposure property accepted")
+	}
+	// ResponseSchema marks probes required for object-exposure.
+	sch := ResponseSchema(c.mustProperty(t), c)
+	var doc map[string]any
+	if err := json.Unmarshal(sch.Schema, &doc); err != nil {
+		t.Fatal(err)
+	}
+	req := doc["properties"].(map[string]any)["candidates"].(map[string]any)["items"].(map[string]any)["required"].([]any)
+	found := false
+	for _, k := range req {
+		found = found || k == "probes"
+	}
+	if !found {
+		t.Fatalf("object-exposure schema does not require probes: %v", req)
+	}
+}
+
+func (c Context) mustProperty(t *testing.T) recon.Property {
+	t.Helper()
+	p, err := recon.SelectProperty(c.Property)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
