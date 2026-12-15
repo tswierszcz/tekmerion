@@ -104,6 +104,10 @@ func TestErrorsMissingCostAndMalformedOutput(t *testing.T) {
 		{"empty content and reasoning", strings.Replace(success, `"content":"{\"ok\":true}"`, `"content":null,"reasoning":" "`, 1), 200, true, false, false},
 		{"contradictory usage", strings.Replace(success, `"total_tokens":12`, `"total_tokens":999`, 1), 200, true, false, true},
 		{"fractional scientific cost", strings.Replace(success, `"cost":0`, `"cost":1e-10`, 1), 200, false, false, false},
+		{"spend guardrail", `{"error":{"code":403,"message":"Budget limit exceeded"}}`, 403, true, false, true},
+		{"no credit", `{"error":{"code":402,"message":"Insufficient credits"}}`, 402, true, false, true},
+		{"forbidden with generation", `{"id":"gen-1","error":{"code":403}}`, 403, true, false, true},
+		{"forbidden with usage", `{"error":{"code":403},"usage":{"prompt_tokens":10}}`, 403, true, false, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -119,6 +123,10 @@ func TestErrorsMissingCostAndMalformedOutput(t *testing.T) {
 			}
 			if result.Retryable != tc.retry || (result.Cost == nil) != tc.missing {
 				t.Fatalf("lost retry/cost state: %+v", result)
+			}
+			wantRejected := tc.name == "spend guardrail" || tc.name == "no credit"
+			if result.Rejected != wantRejected {
+				t.Fatalf("rejected = %v, want %v", result.Rejected, wantRejected)
 			}
 			if tc.name == "fractional scientific cost" && *result.Cost != 1 {
 				t.Fatal("charge rounded down")
