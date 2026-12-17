@@ -202,7 +202,10 @@ func verifiedDatasets(dir, analysisID string, datasets []bundleDataset) (*verifi
 		if size != dataset.Size || sha != dataset.SHA {
 			return nil, fmt.Errorf("bundle dataset %s hash/size mismatch", dataset.Path)
 		}
-		if size == 0 || !endsLF {
+		// An empty dataset holds zero records (Ariadne writes one, e.g. a
+		// gaps.jsonl for a library with no gaps, and its own reader accepts
+		// it); the record count is still checked below.
+		if size > 0 && !endsLF {
 			return nil, fmt.Errorf("bundle dataset must end in LF")
 		}
 	}
