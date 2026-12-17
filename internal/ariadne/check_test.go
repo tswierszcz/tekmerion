@@ -2,7 +2,9 @@ package ariadne
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -347,5 +349,51 @@ func TestBundleCacheStillHashesDatasets(t *testing.T) {
 	f.Close()
 	if err := checkBundleEvidence(dir, req, resp); err == nil {
 		t.Fatal("dataset changed after caching was accepted")
+	}
+}
+
+// TestBundleAcceptsEmptyDataset: a zero-byte dataset with record_count 0 (a
+// gaps.jsonl for a library without gaps) is valid; a zero-byte dataset that
+// claims records, or a non-empty one without the final LF, is not.
+func TestBundleAcceptsEmptyDataset(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(contractDir, "fixtures", "bundle")
+	raw, err := os.ReadFile(filepath.Join(source, "records.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "records.jsonl"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "gaps.jsonl"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var identity struct {
+		Datasets []bundleDataset `json:"datasets"`
+	}
+	idRaw, err := os.ReadFile(filepath.Join(source, "identity.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(idRaw, &identity); err != nil {
+		t.Fatal(err)
+	}
+	empty := bundleDataset{Path: "gaps.jsonl", SHA: "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}
+	if _, err := verifiedDatasets(dir, "empty-ok", append(identity.Datasets, empty)); err != nil {
+		t.Fatalf("empty dataset rejected: %v", err)
+	}
+	empty.Count = 1
+	if _, err := verifiedDatasets(dir, "empty-count", append(identity.Datasets, empty)); err == nil {
+		t.Fatal("empty dataset claiming a record accepted")
+	}
+	noLF := append([]byte(nil), raw[:len(raw)-1]...)
+	if err := os.WriteFile(filepath.Join(dir, "records.jsonl"), noLF, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ds := append([]bundleDataset(nil), identity.Datasets...)
+	ds[0].Size = int64(len(noLF))
+	ds[0].SHA = fmt.Sprintf("sha256:%x", sha256.Sum256(noLF))
+	if _, err := verifiedDatasets(dir, "no-lf", ds); err == nil {
+		t.Fatal("dataset without final LF accepted")
 	}
 }
