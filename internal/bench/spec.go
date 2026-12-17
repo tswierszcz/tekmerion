@@ -26,12 +26,29 @@ var defaultPayloads = map[string]defaultPayload{
 	"filter-structure": {"alice", "x)({{marker}}=*", "an LDAP filter assertion value"},
 	"xpath-structure":  {"alice", "x' or {{marker}} or 'a'='b", "a quoted XPath string literal"},
 	"redirect-target":  {"/account/settings", "//{{marker}}.example/account", "a redirect target path"},
+	// object-exposure (O9) plants no marker: the oracle decides on the
+	// runtime type the path resolves to, printed by expose_runtime_type. The
+	// candidate path "class" resolves to the bean's Class on any object (the
+	// entry point of CWE-470 reflection escalation); the benign "class.name"
+	// resolves to that class's name, an ordinary String.
+	"object-exposure": {"class.name", "class", "a JavaBean property path"},
 }
 
 // defaultLimits are the sandbox limits of the pilots' specs.
 var defaultLimits = sandbox.Limits{
 	WallSeconds: 60, CPUSeconds: 40, MemoryBytes: 1 << 30, Tasks: 64,
 	FileSizeBytes: 16 << 20, OpenFiles: 256, OutputBytes: 1 << 20,
+}
+
+// breakoutDescription describes the default candidate case. The O5 structural
+// oracles carry a per-case marker that breaks out of the sink context;
+// object-exposure plants no marker and instead resolves a property path to a
+// runtime-internal object.
+func breakoutDescription(oracle, context string) string {
+	if oracle == "object-exposure" {
+		return "A lower-trust value for " + context + " that resolves to a runtime-internal object (benchmark default payload)"
+	}
+	return "A lower-trust value that breaks out of " + context + " with the per-case marker (benchmark default payload)"
 }
 
 // DefaultExperimentSpec writes the benchmark's default experiment for a CVE
@@ -54,15 +71,16 @@ func DefaultExperimentSpec(propertyID, fixPatch string) (experiment.Spec, string
 		return experiment.Spec{}, "", fmt.Errorf("property %s (oracle %s) has no default experiment: supply a hand-written spec", propertyID, p.Oracle)
 	}
 	s := experiment.Spec{
-		Schema:      experiment.SpecSchema,
-		Property:    p.Version,
-		Oracle:      p.Oracle,
-		HarnessFrom: "candidate",
-		HeapMB:      256,
-		Limits:      defaultLimits,
+		Schema:            experiment.SpecSchema,
+		Property:          p.Version,
+		Oracle:            p.Oracle,
+		HarnessFrom:       "candidate",
+		ExposeRuntimeType: p.Oracle == "object-exposure",
+		HeapMB:            256,
+		Limits:            defaultLimits,
 		Cases: []experiment.Case{
 			{ID: "benign", Role: "normal", Description: "An ordinary value", Args: []string{d.normal}},
-			{ID: "breakout", Role: "candidate", Description: "A lower-trust value that breaks out of " + d.context + " with the per-case marker (benchmark default payload)", Args: []string{d.candidate}},
+			{ID: "breakout", Role: "candidate", Description: breakoutDescription(p.Oracle, d.context), Args: []string{d.candidate}},
 		},
 	}
 	if fixPatch != "" {

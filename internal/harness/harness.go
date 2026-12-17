@@ -29,6 +29,19 @@ type Template struct {
 	// peak_rss is a committed-memory figure that does not track per-call
 	// allocation.
 	MeasureAllocation bool `json:"measure_allocation,omitempty"`
+	// ExposeRuntimeType makes a print_result harness print the resolved
+	// object's runtime class name (_res.getClass().getName()) instead of its
+	// toString. The O9 object-exposure oracle decides on that runtime type:
+	// a property path that resolves to a Class, ClassLoader or other runtime
+	// internal has escaped the bean's data properties. It is a render-time
+	// flag the experiment sets for the object-exposure default spec, not part
+	// of a Hunt candidate's proposal. It applies only to a plain terminal
+	// call (no then-chain) whose declared return type is a reference type
+	// other than java.lang.Class; for anything else (a then-chain, a
+	// primitive, or a method that returns Class by design such as
+	// getPropertyType) the harness prints normally, so a legitimately
+	// returned Class is not mistaken for a breakout.
+	ExposeRuntimeType bool `json:"-"`
 }
 
 // Setup constructs (or names, when Static is true) the target object and

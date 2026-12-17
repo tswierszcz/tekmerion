@@ -28,20 +28,21 @@ func TestSpecValidation(t *testing.T) {
 			s.Cases = s.Cases[:1]
 			s.Cases = append(s.Cases, Case{ID: "n2", Role: "normal", Description: "x"})
 		},
-		"duplicate case":      func(s *Spec) { s.Cases[1].ID = s.Cases[0].ID },
-		"unknown role":        func(s *Spec) { s.Cases[0].Role = "exploit" },
-		"bad harness":         func(s *Spec) { s.HarnessName = "../x.java" },
-		"heap too big":        func(s *Spec) { s.HeapMB = 4096 },
-		"zero limit":          func(s *Spec) { s.Limits.Tasks = 0 },
-		"NUL argument":        func(s *Spec) { s.Cases[0].Args = []string{"a\x00b"} },
-		"property":            func(s *Spec) { s.Property = "rce" },
-		"no correction":       func(s *Spec) { s.Correction = nil },
-		"bad variant":         func(s *Spec) { s.Cases[2].Variant = "patched" },
-		"corrected candidate": func(s *Spec) { s.Cases[1].Variant = Corrected },
-		"oracle mismatch":     func(s *Spec) { s.Oracle = "canary-disclosure" },
-		"oracle unknown":      func(s *Spec) { s.Oracle = "no-such-oracle" },
-		"two harness sources": func(s *Spec) { s.HarnessFrom = "candidate" }, // already has harness file
-		"bad harness_from":    func(s *Spec) { s.HarnessName = ""; s.Harness = ""; s.HarnessFrom = "elsewhere" },
+		"duplicate case":         func(s *Spec) { s.Cases[1].ID = s.Cases[0].ID },
+		"unknown role":           func(s *Spec) { s.Cases[0].Role = "exploit" },
+		"bad harness":            func(s *Spec) { s.HarnessName = "../x.java" },
+		"heap too big":           func(s *Spec) { s.HeapMB = 4096 },
+		"zero limit":             func(s *Spec) { s.Limits.Tasks = 0 },
+		"NUL argument":           func(s *Spec) { s.Cases[0].Args = []string{"a\x00b"} },
+		"property":               func(s *Spec) { s.Property = "rce" },
+		"no correction":          func(s *Spec) { s.Correction = nil },
+		"bad variant":            func(s *Spec) { s.Cases[2].Variant = "patched" },
+		"corrected candidate":    func(s *Spec) { s.Cases[1].Variant = Corrected },
+		"oracle mismatch":        func(s *Spec) { s.Oracle = "canary-disclosure" },
+		"oracle unknown":         func(s *Spec) { s.Oracle = "no-such-oracle" },
+		"two harness sources":    func(s *Spec) { s.HarnessFrom = "candidate" }, // already has harness file
+		"bad harness_from":       func(s *Spec) { s.HarnessName = ""; s.Harness = ""; s.HarnessFrom = "elsewhere" },
+		"expose on wrong oracle": func(s *Spec) { s.ExposeRuntimeType = true }, // fixture oracle is filesystem-escape
 	} {
 		s := good
 		s.Cases = append([]Case{}, good.Cases...)

@@ -139,8 +139,15 @@ func (t Template) RenderWith(index *sourceindex.Index, lookup ClassLookup) (sour
 			w("            System.out.println(\"tekmerion-metric allocated_bytes \" + (allocatedBytes() - _a0));\n")
 		}
 		w("            if (_res != null) {\n")
-		w("                if (_res instanceof byte[]) System.out.println(new String((byte[]) _res, java.nio.charset.StandardCharsets.UTF_8));\n")
-		w("                else System.out.println(String.valueOf(_res));\n")
+		if exposeRuntimeType(t, descriptor) {
+			// Object-exposure: print the resolved object's runtime type, not
+			// its toString (a Class's toString names the class it describes,
+			// which would hide that the result is itself a Class).
+			w("                System.out.println(_res.getClass().getName());\n")
+		} else {
+			w("                if (_res instanceof byte[]) System.out.println(new String((byte[]) _res, java.nio.charset.StandardCharsets.UTF_8));\n")
+			w("                else System.out.println(String.valueOf(_res));\n")
+		}
 		w("            }\n")
 	} else {
 		w("            %s;\n", expr)
@@ -160,6 +167,27 @@ func (t Template) RenderWith(index *sourceindex.Index, lookup ClassLookup) (sour
 	}
 	w("}\n")
 	return b.String(), invoked, nil
+}
+
+// exposeRuntimeType reports whether the print_result block should print the
+// result's runtime class name rather than its toString. It holds only for a
+// plain terminal call (no then-chain) whose declared return type is a
+// reference type other than java.lang.Class: a then-chain's final type is not
+// this descriptor's return, a primitive cannot be a runtime internal, and a
+// method declaring a Class return (getPropertyType) returns one by design, so
+// exposing it would mistake a legitimate Class for a reflection breakout.
+func exposeRuntimeType(t Template, descriptor string) bool {
+	if !t.ExposeRuntimeType || len(t.Call.Then) > 0 {
+		return false
+	}
+	ret := descriptor
+	if i := strings.LastIndexByte(ret, ')'); i >= 0 {
+		ret = ret[i+1:]
+	}
+	if ret == "" || (ret[0] != 'L' && ret[0] != '[') {
+		return false // void or primitive
+	}
+	return ret != "Ljava/lang/Class;"
 }
 
 // renderChain renders receiver.method(args) followed by each then-step called

@@ -311,3 +311,63 @@ func TestRenderScaledIntValue(t *testing.T) {
 		t.Fatal("scaled_int base 0 should be rejected")
 	}
 }
+
+// TestRenderExposeRuntimeType covers the object-exposure (O9) render mode:
+// a plain object-returning getter prints the result's runtime class name; a
+// then-chain, a Class return (getPropertyType) and a primitive return fall
+// back to the ordinary print, so a legitimately returned Class is not read as
+// a breakout.
+func TestRenderExposeRuntimeType(t *testing.T) {
+	index := idx(
+		[3]string{"a.Bean", "getProperty", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;"},
+		[3]string{"a.Bean", "getPropertyType", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Class;"},
+		[3]string{"a.Bean", "isReadable", "(Ljava/lang/Object;Ljava/lang/String;)Z"},
+	)
+	base := func(method string, then []Step) Template {
+		return Template{Input: "string", ExposeRuntimeType: true, Setup: Setup{Class: "a.Bean"},
+			Call: Call{Method: method, Args: []Value{{New: &New{Class: "java.lang.Object"}}, {Arg: ival(0)}}, Then: then, PrintResult: true}}
+	}
+	exposed := "System.out.println(_res.getClass().getName());"
+
+	src, _, err := base("getProperty", nil).Render(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(src, exposed) {
+		t.Errorf("object getter did not expose runtime type:\n%s", src)
+	}
+	// A method whose declared return is Class returns one by design.
+	src, _, err = base("getPropertyType", nil).Render(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(src, exposed) {
+		t.Error("Class-returning method must not expose runtime type")
+	}
+	// A primitive return cannot be a runtime internal.
+	src, _, err = base("isReadable", nil).Render(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(src, exposed) {
+		t.Error("primitive return must not expose runtime type")
+	}
+	// A then-chain's final type is not this descriptor's return.
+	src, _, err = base("getProperty", []Step{{Method: "toString"}}).Render(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(src, exposed) {
+		t.Error("a then-chain must not expose runtime type")
+	}
+	// Without the flag the ordinary print stays.
+	plain := base("getProperty", nil)
+	plain.ExposeRuntimeType = false
+	src, _, err = plain.Render(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(src, exposed) || !strings.Contains(src, "String.valueOf(_res)") {
+		t.Errorf("flag off should keep the ordinary print:\n%s", src)
+	}
+}
