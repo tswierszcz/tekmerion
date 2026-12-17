@@ -186,17 +186,22 @@ func Start(ctx context.Context, o Options) error {
 		return fmt.Errorf("prepared target differs from the Hunt run's preparation")
 	}
 	tmpl := spec.Template
+	var probes *hunt.Probes
 	if spec.HarnessFrom == "candidate" {
 		if len(m.OccurrenceSHAs) == 0 {
 			return fmt.Errorf("harness_from candidate: the candidate has no recorded occurrence")
 		}
 		// A candidate found from several units has one occurrence per unit,
 		// and Hunt may propose the harness in only some of them: take the
-		// first occurrence (in recorded order) that has one.
+		// first occurrence (in recorded order) that has one. The same
+		// candidate's probes (object-exposure) ride along.
 		for _, sha := range m.OccurrenceSHAs {
 			var occ hunt.Occurrence
 			if err := decode(ctx, parent, sha, &occ); err != nil {
 				return fmt.Errorf("harness_from candidate: %w", err)
+			}
+			if probes == nil && occ.Hypothesis.Probes != nil {
+				probes = occ.Hypothesis.Probes
 			}
 			if occ.Hypothesis.Harness != nil {
 				tmpl = occ.Hypothesis.Harness
@@ -209,6 +214,14 @@ func Start(ctx context.Context, o Options) error {
 		if err := spec.checkMarkerPlacement(tmpl); err != nil {
 			return fmt.Errorf("harness_from candidate: %w", err)
 		}
+	}
+	// Object-exposure's default spec supplies property-agnostic placeholder
+	// paths; the candidate's own probes name the paths that resolve on its
+	// bean. Substitute them by case id so the benign path drives the normal
+	// (and corrected-benign control) case and the breakout path the candidate
+	// (and corrected-breakout) case.
+	if spec.ExposeRuntimeType && probes != nil {
+		spec.Cases = applyProbes(spec.Cases, probes)
 	}
 	if tmpl != nil {
 		if spec.ExposeRuntimeType {
@@ -734,6 +747,24 @@ type Assessment struct {
 // PendingVerificationGap is true of an experiment run and false inside the
 // validation run that performs that verification, which drops it.
 const PendingVerificationGap = "independent verification (RH-T5) has not run; defect remains candidate"
+
+// applyProbes rewrites the default object-exposure cases' arguments with a
+// candidate's own probe paths, keyed by case id: a "benign" case takes the
+// benign path, a "breakout" case the breakout path (so benign/corrected-benign
+// and breakout/corrected-breakout line up). Returns a copy; cases whose id
+// mentions neither are left unchanged.
+func applyProbes(cases []Case, p *hunt.Probes) []Case {
+	out := append([]Case(nil), cases...)
+	for i := range out {
+		switch {
+		case strings.Contains(out[i].ID, "benign"):
+			out[i].Args = []string{p.Benign}
+		case strings.Contains(out[i].ID, "breakout"):
+			out[i].Args = []string{p.Breakout}
+		}
+	}
+	return out
+}
 
 // assess derives the reproduction axis with fixed rules: every candidate case
 // must violate the property while every normal and control case holds it. For
