@@ -322,7 +322,7 @@ func TestRunnerPaidAndResume(t *testing.T) {
 	}
 	var md bytes.Buffer
 	must(t, rep.WriteMarkdown(&md))
-	for _, want := range []string{"| ldap | CVE-2099-0001 | ldap-filter-injection | proven | yes | yes | 1.01 | — | default |", "(held-out exemplar)", "experiment refused",
+	for _, want := range []string{"| ldap | CVE-2099-0001 | ldap-filter-injection | proven | yes | yes | yes | yes | 1.01 | — | — | default |", "(held-out exemplar)", "experiment refused",
 		"| ldap | 7 | 6 | 5 | 1 | 4.72 / 20.00 | not yet |", "| ldap-filter-injection | 0 | 0 | 5 | 1 | 4 | 2 | 2 | 1 | default |", "src/main/java/p/Other.java:1-1 — confirmed"} {
 		if !strings.Contains(md.String(), want) {
 			t.Errorf("markdown lacks %q:\n%s", want, md.String())

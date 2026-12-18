@@ -484,7 +484,13 @@ func cmdBenchScore(args []string) error {
 		}
 		results, skipped = append(results, rs...), sk
 	}
-	score, err := bench.ScoreCVE(*cve, patch, ix, results)
+	var callers bench.Callers
+	if *work != "" {
+		if callers, err = bench.LoadCallers(*work); err != nil {
+			return err
+		}
+	}
+	score, err := bench.ScoreCVE(*cve, patch, ix, callers, results)
 	if err != nil {
 		return err
 	}
@@ -503,13 +509,18 @@ func cmdBenchScore(args []string) error {
 	for _, m := range score.FixMethods {
 		fmt.Printf("  fix-method %s#%s %s:%d-%d\n", m.Class, m.Name, m.Path, m.Start, m.End)
 	}
+	for _, m := range score.FixCallers {
+		fmt.Printf("  fix-caller %s#%s %s:%d-%d -> %s\n", m.Class, m.Name, m.Path, m.Start, m.End, m.Callee)
+	}
 	for _, t := range score.Tools {
-		fmt.Printf("tool %-12s results=%d located=%d proven=%d extra=%d\n", t.Tool, t.Results, t.Located, t.Proven, t.Extra)
+		fmt.Printf("tool %-12s results=%d located=%d proven=%d near=%d near_proven=%d extra=%d\n", t.Tool, t.Results, t.Located, t.Proven, t.Near, t.NearProven, t.Extra)
 	}
 	for _, r := range score.Results {
 		verdict := "extra"
 		if r.Located {
 			verdict = "located(" + r.Basis + ")"
+		} else if r.Near {
+			verdict = "near(" + r.Basis + ")"
 		}
 		fmt.Printf("  %-12s %-16.16s %-22s %s:%d-%d %s %s\n", r.Tool, r.ID, verdict, r.Path, r.Start, r.End, r.Label, r.Method)
 	}
