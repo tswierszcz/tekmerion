@@ -86,6 +86,11 @@ Per tool, per CVE (then aggregated per library and overall):
 
 - **located**: a result whose location lies in the fix diff (same file, a
   method or line range the fix touches).
+- **located ±1** (reported beside located, never replacing it): located, or
+  inside a direct caller of a fix method — one hop up the prepared Ariadne
+  call graph (static initializers not expanded). It credits the call site
+  whose argument reaches a fixed callee (fix in `getOrderClause`, candidate
+  in `createCountQuery`). A result counted here is not an extra.
 - **proven**: T — the located candidate is `confirmed` (experiment
   reproduced, independent validation, fresh replay). M — the located result
   is reproduced through adjudication (§4.2), when run; otherwise "located

@@ -47,6 +47,7 @@ type CVEReport struct {
 	Property    string       `json:"property"`
 	HeldOut     bool         `json:"held_out_exemplar,omitempty"`
 	FixMethods  []string     `json:"fix_methods"`
+	FixCallers  []string     `json:"fix_callers"`
 	Stage       string       `json:"tekmerion_stage"`
 	T           ToolSummary  `json:"tekmerion"`
 	External    *ToolSummary `json:"external,omitempty"`
@@ -100,9 +101,12 @@ type Totals struct {
 	CVEs            int            `json:"cves"`
 	TLocated        int            `json:"tekmerion_located"`
 	TProven         int            `json:"tekmerion_proven"`
+	TNear           int            `json:"tekmerion_near"`
+	TNearProven     int            `json:"tekmerion_near_proven"`
 	TExtra          int            `json:"tekmerion_extra"`
 	TExtraConfirmed int            `json:"tekmerion_extra_confirmed"`
 	ExternalLocated int            `json:"external_located"`
+	ExternalNear    int            `json:"external_near"`
 	ExternalExtra   int            `json:"external_extra"`
 	ExternalCVEs    int            `json:"external_scored_cves"`
 	Stages          map[string]int `json:"tekmerion_stages"`
@@ -121,6 +125,7 @@ func BuildReport(s *Series, out string) (*SeriesReport, error) {
 	}
 	rep.Totals.Stages = map[string]int{}
 	var totalCost state.Money
+	graphs := map[string]Callers{}
 	for i := range s.Libraries {
 		l := &s.Libraries[i]
 		lr := LibraryReport{Library: l.ID, TBudgetUSD: s.Budget(l).String(), Scan: []PropertyReport{}, TExtras: []Scored{}}
@@ -154,16 +159,16 @@ func BuildReport(s *Series, out string) (*SeriesReport, error) {
 			if o.Skip {
 				continue
 			}
-			row, err := cveReport(s, out, l, c.ID, o, lt, ext)
+			row, err := cveReport(s, out, l, c.ID, o, lt, ext, graphs)
 			if err != nil {
 				return nil, fmt.Errorf("%s/%s: %w", l.ID, c.ID, err)
 			}
 			if row.Score != nil {
 				for _, r := range row.Score.Results {
 					switch {
-					case r.Tool == s.Tool() && r.Located:
+					case r.Tool == s.Tool() && r.Near:
 						locatedExt[r.ID] = true
-					case r.Tool == "tekmerion" && r.Located:
+					case r.Tool == "tekmerion" && r.Near:
 						locatedT[r.ID] = true
 					}
 				}
@@ -174,9 +179,12 @@ func BuildReport(s *Series, out string) (*SeriesReport, error) {
 			t.Stages[row.Stage]++
 			t.TLocated += min(row.T.Located, 1)
 			t.TProven += min(row.T.Proven, 1)
+			t.TNear += min(row.T.Near, 1)
+			t.TNearProven += min(row.T.NearProven, 1)
 			if row.External != nil {
 				t.ExternalCVEs++
 				t.ExternalLocated += min(row.External.Located, 1)
+				t.ExternalNear += min(row.External.Near, 1)
 			}
 			t.WallSeconds += row.WallSeconds
 		}
@@ -304,8 +312,8 @@ func libraryResults(s *Series, out string, l *Library) (libResults, error) {
 	return lt, nil
 }
 
-func cveReport(s *Series, out string, l *Library, id string, o OrganiserCVE, lt libResults, ext []Result) (CVEReport, error) {
-	row := CVEReport{Library: l.ID, CVE: id, Property: o.Property, Stage: StageNotRun, T: ToolSummary{Tool: "tekmerion"}, CostUSD: "0", Notes: []string{}, FixMethods: []string{}}
+func cveReport(s *Series, out string, l *Library, id string, o OrganiserCVE, lt libResults, ext []Result, graphs map[string]Callers) (CVEReport, error) {
+	row := CVEReport{Library: l.ID, CVE: id, Property: o.Property, Stage: StageNotRun, T: ToolSummary{Tool: "tekmerion"}, CostUSD: "0", Notes: []string{}, FixMethods: []string{}, FixCallers: []string{}}
 	row.HeldOut = len(HoldOuts(o.Property, id)) > 0
 	if o.Note != "" {
 		row.Notes = append(row.Notes, o.Note)
@@ -330,14 +338,28 @@ func cveReport(s *Series, out string, l *Library, id string, o OrganiserCVE, lt 
 	if ix, err = sourceindex.Load(filepath.Join(work, "source-index.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return row, err
 	}
+	g, cached := graphs[work]
+	if !cached {
+		if g, err = LoadCallers(work); err != nil {
+			return row, err
+		}
+		graphs[work] = g
+	}
 	results := append(append([]Result(nil), lt.results...), ext...)
-	score, err := ScoreCVE(id, patch, ix, results)
+	score, err := ScoreCVE(id, patch, ix, g, results)
 	if err != nil {
 		return row, err
 	}
 	row.Score = &score
 	for _, m := range score.FixMethods {
 		row.FixMethods = append(row.FixMethods, m.Class+"#"+m.Name)
+	}
+	shown := map[string]bool{}
+	for _, m := range score.FixCallers {
+		if c := m.Class + "#" + m.Name + " → " + m.Callee; !shown[c] {
+			shown[c] = true
+			row.FixCallers = append(row.FixCallers, c)
+		}
 	}
 	for _, t := range score.Tools {
 		switch t.Tool {
@@ -447,24 +469,24 @@ func (r *SeriesReport) WriteMarkdown(w io.Writer) error {
 	ext := r.Tool
 	p := func(format string, a ...any) { fmt.Fprintf(w, format, a...) }
 	p("# Benchmark — Tekmerion vs %s\n\n", ext)
-	p("Mode: %s. Both tools search each whole library; the CVE list is a hint and the known ground truth. A result is *located* when it points at a line the organiser's fix changes or into a method that contains one; *proven* when located and labelled `confirmed` (reproduced by an oracle and independently validated). Stage: where Tekmerion proved the CVE or lost it. *Extra*: results that locate no listed CVE — the rest of the search, to adjudicate.\n\n", r.Mode)
+	p("Mode: %s. Both tools search each whole library; the CVE list is a hint and the known ground truth. A result is *located* when it points at a line the organiser's fix changes or into a method that contains one; *proven* when located and labelled `confirmed` (reproduced by an oracle and independently validated). The *±1* columns also count a result in a direct caller of a fix method (one hop up the call graph: the call site whose argument reaches the fixed callee). Stage: where Tekmerion proved the CVE or lost it. *Extra*: results that locate no listed CVE, not even ±1 — the rest of the search, to adjudicate.\n\n", r.Mode)
 	p("## Listed CVEs\n\n")
-	p("| Library | CVE | Property | T stage | T located | T proven | T guided cost (USD) | %s located | Spec |\n", ext)
-	p("|---|---|---|---|---|---|---|---|---|\n")
+	p("| Library | CVE | Property | T stage | T located | T proven | T located ±1 | T proven ±1 | T guided cost (USD) | %s located | %s located ±1 | Spec |\n", ext, ext)
+	p("|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, c := range r.CVEs {
-		e := "—"
+		e, en := "—", "—"
 		if c.External != nil {
-			e = yesNo(c.External.Located > 0)
+			e, en = yesNo(c.External.Located > 0), yesNo(c.External.Near > 0)
 		}
 		prop := c.Property
 		if c.HeldOut {
 			prop += " (held-out exemplar)"
 		}
-		p("| %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", c.Library, c.CVE, prop, c.Stage,
-			yesNo(c.T.Located > 0), yesNo(c.T.Proven > 0), usd(c.CostUSD), e, dash(c.Spec))
+		p("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", c.Library, c.CVE, prop, c.Stage,
+			yesNo(c.T.Located > 0), yesNo(c.T.Proven > 0), yesNo(c.T.Near > 0), yesNo(c.T.NearProven > 0), usd(c.CostUSD), e, en, dash(c.Spec))
 	}
 	t := r.Totals
-	p("| **total** | %d | | | %d | %d | | %d / %d | |\n\n", t.CVEs, t.TLocated, t.TProven, t.ExternalLocated, t.ExternalCVEs)
+	p("| **total** | %d | | | %d | %d | %d | %d | | %d / %d | %d / %d | |\n\n", t.CVEs, t.TLocated, t.TProven, t.TNear, t.TNearProven, t.ExternalLocated, t.ExternalCVEs, t.ExternalNear, t.ExternalCVEs)
 	stages := make([]string, 0, len(t.Stages))
 	for s := range t.Stages {
 		stages = append(stages, s)
@@ -522,6 +544,9 @@ func (r *SeriesReport) WriteMarkdown(w io.Writer) error {
 			continue
 		}
 		p("- **%s %s** — fix methods: %s", c.Library, c.CVE, dash(strings.Join(c.FixMethods, ", ")))
+		if len(c.FixCallers) > 0 {
+			p("; one-hop callers: %s", strings.Join(c.FixCallers, ", "))
+		}
 		for _, n := range c.Notes {
 			p("; %s", n)
 		}
