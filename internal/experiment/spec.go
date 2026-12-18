@@ -45,7 +45,16 @@ type Spec struct {
 	// oracle; it is the lever the benchmark's default object-exposure spec
 	// pulls so a Hunt candidate's own getter harness becomes evaluable without
 	// a hand-written reproducer.
-	ExposeRuntimeType bool           `json:"expose_runtime_type,omitempty"`
+	ExposeRuntimeType bool `json:"expose_runtime_type,omitempty"`
+	// SurfaceDisclosure forces the rendered harness to print the call's return
+	// value and to extract text from it (a DOM node's text content, a drained
+	// InputStream/Reader, raw bytes as UTF-8), so a canary read into the
+	// returned object reaches stdout for the canary-disclosure (O2) oracle
+	// even when the Hunt candidate's own harness forgot to print its result.
+	// Only valid for the canary-disclosure oracle; it is the lever the
+	// benchmark's default confinement spec pulls so a candidate's harness
+	// becomes evaluable without a hand-written reproducer.
+	SurfaceDisclosure bool           `json:"surface_disclosure,omitempty"`
 	HeapMB            int64          `json:"heap_mb"`
 	Limits            sandbox.Limits `json:"limits"`
 	Scaling           *ScalingRule   `json:"scaling,omitempty"`
@@ -141,6 +150,9 @@ func (s Spec) Validate() error {
 	}
 	if s.ExposeRuntimeType && s.oracleName() != "object-exposure" {
 		return fmt.Errorf("expose_runtime_type is only for the object-exposure oracle, not %s", s.oracleName())
+	}
+	if s.SurfaceDisclosure && s.oracleName() != "canary-disclosure" {
+		return fmt.Errorf("surface_disclosure is only for the canary-disclosure oracle, not %s", s.oracleName())
 	}
 	sources := 0
 	if s.Template != nil {

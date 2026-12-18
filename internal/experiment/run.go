@@ -224,12 +224,13 @@ func Start(ctx context.Context, o Options) error {
 		spec.Cases = applyProbes(spec.Cases, probes)
 	}
 	if tmpl != nil {
-		if spec.ExposeRuntimeType {
+		if spec.ExposeRuntimeType || spec.SurfaceDisclosure {
 			// Render-time only: print the resolved object's runtime type for
-			// the O9 oracle. A copy, so a shared candidate template is not
-			// mutated.
+			// the O9 oracle, or surface the result's text for the O2 canary
+			// oracle. A copy, so a shared candidate template is not mutated.
 			t := *tmpl
-			t.ExposeRuntimeType = true
+			t.ExposeRuntimeType = spec.ExposeRuntimeType
+			t.SurfaceDisclosure = spec.SurfaceDisclosure
 			tmpl = &t
 		}
 		source, invoked, rerr := tmpl.RenderWith(v.Index, harness.ClasspathLookup(filepath.Join(o.Work, "out"), v.Run.Artifacts.Classpath))

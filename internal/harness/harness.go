@@ -42,6 +42,14 @@ type Template struct {
 	// getPropertyType) the harness prints normally, so a legitimately
 	// returned Class is not mistaken for a breakout.
 	ExposeRuntimeType bool `json:"-"`
+	// SurfaceDisclosure forces the print_result path (even when the template
+	// did not set it) and, for a reference-typed terminal call, prints text
+	// extracted from the result — a DOM node's text content, a drained
+	// InputStream/Reader, raw bytes as UTF-8 — so a canary read into the
+	// returned object reaches stdout for the canary-disclosure oracle. A
+	// render-time flag the experiment sets from the spec, like
+	// ExposeRuntimeType; not part of a Hunt candidate's proposal.
+	SurfaceDisclosure bool `json:"-"`
 }
 
 // Setup constructs (or names, when Static is true) the target object and

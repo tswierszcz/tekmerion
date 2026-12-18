@@ -528,7 +528,7 @@ func TestDefaultExperimentSpec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if frc.Oracle != "canary-disclosure" || frc.ExposeRuntimeType || frc.HarnessFrom != "candidate" || len(frc.Cases) != 4 {
+	if frc.Oracle != "canary-disclosure" || frc.ExposeRuntimeType || !frc.SurfaceDisclosure || frc.HarnessFrom != "candidate" || len(frc.Cases) != 4 {
 		t.Fatalf("file-read-confinement default spec: %+v", frc)
 	}
 	if ctx != "a path read under a base directory" {
@@ -557,7 +557,7 @@ func TestDefaultExperimentSpec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if xxe.Oracle != "canary-disclosure" || xxe.HarnessFrom != "candidate" || len(xxe.Cases) != 4 {
+	if xxe.Oracle != "canary-disclosure" || !xxe.SurfaceDisclosure || xxe.HarnessFrom != "candidate" || len(xxe.Cases) != 4 {
 		t.Fatalf("xml-external-entity default spec: %+v", xxe)
 	}
 	if xctx != "an XML document parsed with external entities enabled" {
@@ -582,7 +582,7 @@ func TestDefaultExperimentSpec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cmd.Oracle != "filesystem-escape" || cmd.HarnessFrom != "candidate" || len(cmd.Cases) != 4 {
+	if cmd.Oracle != "filesystem-escape" || cmd.SurfaceDisclosure || cmd.HarnessFrom != "candidate" || len(cmd.Cases) != 4 {
 		t.Fatalf("command-execution default spec: %+v", cmd)
 	}
 	if cctx != "a value interpolated into a shell command line" {
