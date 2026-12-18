@@ -371,3 +371,51 @@ func TestRenderExposeRuntimeType(t *testing.T) {
 		t.Errorf("flag off should keep the ordinary print:\n%s", src)
 	}
 }
+
+// TestRenderSurfaceDisclosure covers the canary-disclosure (O2) render mode:
+// a reference-returning call prints text extracted from the result (a DOM
+// document's element text, a drained stream) even without print_result, so a
+// canary read into the result surfaces; a then-chain or a void/primitive
+// return falls back to the ordinary behaviour.
+func TestRenderSurfaceDisclosure(t *testing.T) {
+	index := idx(
+		[3]string{"a.P", "parse", "(Ljava/io/InputStream;)Lorg/w3c/dom/Document;"},
+		[3]string{"a.P", "run", "(Ljava/lang/String;)V"},
+	)
+	doc := "_res instanceof org.w3c.dom.Document"
+	node := "_res instanceof org.w3c.dom.Node"
+
+	// Reference return, no print_result set: surfacing forces the print path
+	// and the DOM extraction.
+	tmpl := Template{Input: "raw-bytes", SurfaceDisclosure: true, Setup: Setup{Class: "a.P", Static: true},
+		Call: Call{Method: "parse", Args: []Value{{Ref: "input"}}}}
+	src, _, err := tmpl.Render(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(src, "Object _res =") || !strings.Contains(src, doc) || !strings.Contains(src, node) {
+		t.Errorf("surface-disclosure did not emit result extraction:\n%s", src)
+	}
+
+	// A void return cannot carry a canary: no print path.
+	tmpl2 := Template{Input: "string", SurfaceDisclosure: true, Setup: Setup{Class: "a.P", Static: true},
+		Call: Call{Method: "run", Args: []Value{{Arg: ival(0)}}}}
+	src, _, err = tmpl2.Render(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(src, "Object _res =") {
+		t.Errorf("void return must not be surfaced:\n%s", src)
+	}
+
+	// Flag off: ordinary behaviour (no extraction).
+	off := tmpl
+	off.SurfaceDisclosure = false
+	src, _, err = off.Render(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(src, doc) {
+		t.Errorf("flag off should not emit DOM extraction:\n%s", src)
+	}
+}

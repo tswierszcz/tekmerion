@@ -127,6 +127,7 @@ func DefaultExperimentSpec(propertyID, fixPatch string) (experiment.Spec, string
 		Oracle:            p.Oracle,
 		HarnessFrom:       "candidate",
 		ExposeRuntimeType: p.Oracle == "object-exposure",
+		SurfaceDisclosure: p.Oracle == "canary-disclosure",
 		HeapMB:            256,
 		Limits:            defaultLimits,
 		Cases: []experiment.Case{

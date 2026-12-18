@@ -133,18 +133,33 @@ func (t Template) RenderWith(index *sourceindex.Index, lookup ClassLookup) (sour
 	if t.MeasureAllocation {
 		w("            long _a0 = allocatedBytes();\n")
 	}
-	if t.Call.PrintResult {
+	surface := surfaceDisclosure(t, descriptor)
+	if t.Call.PrintResult || surface {
 		w("            Object _res = %s;\n", expr)
 		if t.MeasureAllocation {
 			w("            System.out.println(\"tekmerion-metric allocated_bytes \" + (allocatedBytes() - _a0));\n")
 		}
 		w("            if (_res != null) {\n")
-		if exposeRuntimeType(t, descriptor) {
+		switch {
+		case exposeRuntimeType(t, descriptor):
 			// Object-exposure: print the resolved object's runtime type, not
 			// its toString (a Class's toString names the class it describes,
 			// which would hide that the result is itself a Class).
 			w("                System.out.println(_res.getClass().getName());\n")
-		} else {
+		case surface:
+			// Canary-disclosure: extract text from the result so a canary read
+			// into it reaches stdout — a DOM node's text content, a drained
+			// InputStream/Reader, raw bytes as UTF-8, else toString.
+			w("                if (_res instanceof byte[]) System.out.println(new String((byte[]) _res, java.nio.charset.StandardCharsets.UTF_8));\n")
+			// A Document node's own getTextContent is null per the DOM spec;
+			// take its document element's text so entity-expanded content
+			// (the XXE canary) surfaces.
+			w("                else if (_res instanceof org.w3c.dom.Document) { org.w3c.dom.Element _el = ((org.w3c.dom.Document) _res).getDocumentElement(); if (_el != null) System.out.println(_el.getTextContent()); }\n")
+			w("                else if (_res instanceof org.w3c.dom.Node) System.out.println(((org.w3c.dom.Node) _res).getTextContent());\n")
+			w("                else if (_res instanceof java.io.InputStream) { java.io.ByteArrayOutputStream _b = new java.io.ByteArrayOutputStream(); byte[] _buf = new byte[4096]; int _n; java.io.InputStream _is = (java.io.InputStream) _res; while ((_n = _is.read(_buf)) != -1) _b.write(_buf, 0, _n); System.out.println(new String(_b.toByteArray(), java.nio.charset.StandardCharsets.UTF_8)); }\n")
+			w("                else if (_res instanceof java.io.Reader) { java.io.Reader _rd = (java.io.Reader) _res; StringBuilder _sb = new StringBuilder(); char[] _cb = new char[4096]; int _n; while ((_n = _rd.read(_cb)) != -1) _sb.append(_cb, 0, _n); System.out.println(_sb.toString()); }\n")
+			w("                else System.out.println(String.valueOf(_res));\n")
+		default:
 			w("                if (_res instanceof byte[]) System.out.println(new String((byte[]) _res, java.nio.charset.StandardCharsets.UTF_8));\n")
 			w("                else System.out.println(String.valueOf(_res));\n")
 		}
@@ -188,6 +203,24 @@ func exposeRuntimeType(t Template, descriptor string) bool {
 		return false // void or primitive
 	}
 	return ret != "Ljava/lang/Class;"
+}
+
+// surfaceDisclosure reports whether the print block should extract text from
+// the result for the canary oracle. Like exposeRuntimeType it needs a plain
+// terminal call (no then-chain) returning a reference type: a then-chain's
+// final type is this template's own extraction (already printed by
+// print_result if the author wanted it), and a primitive or void return
+// cannot carry a canary. A canary read into that reference object is surfaced
+// as text regardless of whether the candidate's harness set print_result.
+func surfaceDisclosure(t Template, descriptor string) bool {
+	if !t.SurfaceDisclosure || len(t.Call.Then) > 0 {
+		return false
+	}
+	ret := descriptor
+	if i := strings.LastIndexByte(ret, ')'); i >= 0 {
+		ret = ret[i+1:]
+	}
+	return ret != "" && (ret[0] == 'L' || ret[0] == '[')
 }
 
 // renderChain renders receiver.method(args) followed by each then-step called
