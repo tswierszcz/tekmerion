@@ -520,4 +520,90 @@ func TestDefaultExperimentSpec(t *testing.T) {
 	if err := o9.Validate(); err != nil {
 		t.Fatalf("object-exposure default spec invalid: %v", err)
 	}
+
+	// file-read-confinement (canary-disclosure) has a property-keyed default
+	// payload: a literal confinement-escape path, no marker, harness from the
+	// candidate. The breakout case climbs to the planted canary.
+	frc, ctx, err := DefaultExperimentSpec("file-read-confinement", "/fix.patch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frc.Oracle != "canary-disclosure" || frc.ExposeRuntimeType || frc.HarnessFrom != "candidate" || len(frc.Cases) != 4 {
+		t.Fatalf("file-read-confinement default spec: %+v", frc)
+	}
+	if ctx != "a path read under a base directory" {
+		t.Fatalf("file-read-confinement context = %q", ctx)
+	}
+	var breakout string
+	for _, c := range frc.Cases {
+		for _, a := range c.Args {
+			if strings.Contains(a, "{{marker}}") {
+				t.Fatalf("canary case %s carries a marker: %q", c.ID, a)
+			}
+		}
+		if c.ID == "breakout" {
+			breakout = c.Args[0]
+		}
+	}
+	if !strings.Contains(breakout, "../") || !strings.HasSuffix(breakout, "/canary/secret") {
+		t.Fatalf("breakout payload does not escape to the canary: %q", breakout)
+	}
+	if err := frc.Validate(); err != nil {
+		t.Fatalf("file-read-confinement default spec invalid: %v", err)
+	}
+	// xml-external-entity (canary-disclosure) is the second O2 property: its
+	// breakout is an XML document declaring an external entity at the canary.
+	xxe, xctx, err := DefaultExperimentSpec("xml-external-entity", "/fix.patch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if xxe.Oracle != "canary-disclosure" || xxe.HarnessFrom != "candidate" || len(xxe.Cases) != 4 {
+		t.Fatalf("xml-external-entity default spec: %+v", xxe)
+	}
+	if xctx != "an XML document parsed with external entities enabled" {
+		t.Fatalf("xml-external-entity context = %q", xctx)
+	}
+	var xBreak string
+	for _, c := range xxe.Cases {
+		if c.ID == "breakout" {
+			xBreak = c.Args[0]
+		}
+	}
+	if !strings.Contains(xBreak, "<!ENTITY") || !strings.Contains(xBreak, "file:///canary/secret") {
+		t.Fatalf("xxe breakout payload has no external entity at the canary: %q", xBreak)
+	}
+	if err := xxe.Validate(); err != nil {
+		t.Fatalf("xml-external-entity default spec invalid: %v", err)
+	}
+	// command-execution (filesystem-escape, O1) has a property-keyed default:
+	// a shell-injection value that creates a file outside the confinement
+	// directory, detected by the filesystem-escape oracle.
+	cmd, cctx, err := DefaultExperimentSpec("command-execution", "/fix.patch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Oracle != "filesystem-escape" || cmd.HarnessFrom != "candidate" || len(cmd.Cases) != 4 {
+		t.Fatalf("command-execution default spec: %+v", cmd)
+	}
+	if cctx != "a value interpolated into a shell command line" {
+		t.Fatalf("command-execution context = %q", cctx)
+	}
+	var cBreak string
+	for _, c := range cmd.Cases {
+		if c.ID == "breakout" {
+			cBreak = c.Args[0]
+		}
+	}
+	if !strings.Contains(cBreak, "/tmp/") {
+		t.Fatalf("command-execution breakout does not create a file outside confinement: %q", cBreak)
+	}
+	if err := cmd.Validate(); err != nil {
+		t.Fatalf("command-execution default spec invalid: %v", err)
+	}
+	// file-confinement (filesystem-escape) has no default payload: its sinks
+	// take a zip entry or a File, not a single string, so the organiser
+	// supplies the spec.
+	if _, _, err := DefaultExperimentSpec("file-confinement", "/fix.patch"); err == nil {
+		t.Fatal("file-confinement has no default spec")
+	}
 }
