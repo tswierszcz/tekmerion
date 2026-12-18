@@ -46,8 +46,20 @@ var defaultPayloads = map[string]defaultPayload{
 // path with enough "../" to climb past any plausible base to the filesystem
 // root (where extra "../" is a no-op) then descends to it. A build that
 // confines reads to its base rejects the escape and discloses nothing.
+//
+// xml-external-entity: the breakout is an XML document whose DOCTYPE declares
+// an external general entity pointing at the canary with an absolute
+// file:// URL, then references it in the body. A parser that resolves
+// external entities inlines the canary into the parsed document; a parser
+// with external entities disabled (the fix) throws or yields no canary. No
+// traversal is needed: /canary/secret is absolute.
 var defaultPayloadsByProperty = map[string]defaultPayload{
 	"file-read-confinement-1": {"input.dat", "../../../../../../canary/secret", "a path read under a base directory"},
+	"xml-external-entity-1": {
+		`<?xml version="1.0" encoding="UTF-8"?><r>ok</r>`,
+		`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE r [<!ENTITY xxe SYSTEM "file:///canary/secret">]><r>&xxe;</r>`,
+		"an XML document parsed with external entities enabled",
+	},
 }
 
 // defaultLimits are the sandbox limits of the pilots' specs.

@@ -551,6 +551,30 @@ func TestDefaultExperimentSpec(t *testing.T) {
 	if err := frc.Validate(); err != nil {
 		t.Fatalf("file-read-confinement default spec invalid: %v", err)
 	}
+	// xml-external-entity (canary-disclosure) is the second O2 property: its
+	// breakout is an XML document declaring an external entity at the canary.
+	xxe, xctx, err := DefaultExperimentSpec("xml-external-entity", "/fix.patch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if xxe.Oracle != "canary-disclosure" || xxe.HarnessFrom != "candidate" || len(xxe.Cases) != 4 {
+		t.Fatalf("xml-external-entity default spec: %+v", xxe)
+	}
+	if xctx != "an XML document parsed with external entities enabled" {
+		t.Fatalf("xml-external-entity context = %q", xctx)
+	}
+	var xBreak string
+	for _, c := range xxe.Cases {
+		if c.ID == "breakout" {
+			xBreak = c.Args[0]
+		}
+	}
+	if !strings.Contains(xBreak, "<!ENTITY") || !strings.Contains(xBreak, "file:///canary/secret") {
+		t.Fatalf("xxe breakout payload has no external entity at the canary: %q", xBreak)
+	}
+	if err := xxe.Validate(); err != nil {
+		t.Fatalf("xml-external-entity default spec invalid: %v", err)
+	}
 	// file-confinement (filesystem-escape) has no default payload: its sinks
 	// take a zip entry or a File, not a single string, so the organiser
 	// supplies the spec.
