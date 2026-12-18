@@ -575,6 +575,31 @@ func TestDefaultExperimentSpec(t *testing.T) {
 	if err := xxe.Validate(); err != nil {
 		t.Fatalf("xml-external-entity default spec invalid: %v", err)
 	}
+	// command-execution (filesystem-escape, O1) has a property-keyed default:
+	// a shell-injection value that creates a file outside the confinement
+	// directory, detected by the filesystem-escape oracle.
+	cmd, cctx, err := DefaultExperimentSpec("command-execution", "/fix.patch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Oracle != "filesystem-escape" || cmd.HarnessFrom != "candidate" || len(cmd.Cases) != 4 {
+		t.Fatalf("command-execution default spec: %+v", cmd)
+	}
+	if cctx != "a value interpolated into a shell command line" {
+		t.Fatalf("command-execution context = %q", cctx)
+	}
+	var cBreak string
+	for _, c := range cmd.Cases {
+		if c.ID == "breakout" {
+			cBreak = c.Args[0]
+		}
+	}
+	if !strings.Contains(cBreak, "/tmp/") {
+		t.Fatalf("command-execution breakout does not create a file outside confinement: %q", cBreak)
+	}
+	if err := cmd.Validate(); err != nil {
+		t.Fatalf("command-execution default spec invalid: %v", err)
+	}
 	// file-confinement (filesystem-escape) has no default payload: its sinks
 	// take a zip entry or a File, not a single string, so the organiser
 	// supplies the spec.

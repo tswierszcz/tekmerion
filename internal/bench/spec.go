@@ -60,6 +60,17 @@ var defaultPayloadsByProperty = map[string]defaultPayload{
 		`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE r [<!ENTITY xxe SYSTEM "file:///canary/secret">]><r>&xxe;</r>`,
 		"an XML document parsed with external entities enabled",
 	},
+	// command-execution (filesystem-escape, O1): the breakout is a value that
+	// breaks out of single-quote argument quoting and runs a command creating
+	// a file in /tmp, which the oracle counts as an entry outside the
+	// confinement directory. The quoting is the common Java pattern (shells
+	// and argument builders that single-quote each argument, e.g. plexus
+	// Commandline); a double-quoted or unquoted sink needs a hand spec.
+	"command-execution-1": {
+		"hello",
+		`''; echo tekmerion > /tmp/tekmerion-cmdi-escape; echo ''`,
+		"a value interpolated into a shell command line",
+	},
 }
 
 // defaultLimits are the sandbox limits of the pilots' specs.
