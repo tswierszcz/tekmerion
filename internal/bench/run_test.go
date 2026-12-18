@@ -520,4 +520,41 @@ func TestDefaultExperimentSpec(t *testing.T) {
 	if err := o9.Validate(); err != nil {
 		t.Fatalf("object-exposure default spec invalid: %v", err)
 	}
+
+	// file-read-confinement (canary-disclosure) has a property-keyed default
+	// payload: a literal confinement-escape path, no marker, harness from the
+	// candidate. The breakout case climbs to the planted canary.
+	frc, ctx, err := DefaultExperimentSpec("file-read-confinement", "/fix.patch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frc.Oracle != "canary-disclosure" || frc.ExposeRuntimeType || frc.HarnessFrom != "candidate" || len(frc.Cases) != 4 {
+		t.Fatalf("file-read-confinement default spec: %+v", frc)
+	}
+	if ctx != "a path read under a base directory" {
+		t.Fatalf("file-read-confinement context = %q", ctx)
+	}
+	var breakout string
+	for _, c := range frc.Cases {
+		for _, a := range c.Args {
+			if strings.Contains(a, "{{marker}}") {
+				t.Fatalf("canary case %s carries a marker: %q", c.ID, a)
+			}
+		}
+		if c.ID == "breakout" {
+			breakout = c.Args[0]
+		}
+	}
+	if !strings.Contains(breakout, "../") || !strings.HasSuffix(breakout, "/canary/secret") {
+		t.Fatalf("breakout payload does not escape to the canary: %q", breakout)
+	}
+	if err := frc.Validate(); err != nil {
+		t.Fatalf("file-read-confinement default spec invalid: %v", err)
+	}
+	// file-confinement (filesystem-escape) has no default payload: its sinks
+	// take a zip entry or a File, not a single string, so the organiser
+	// supplies the spec.
+	if _, _, err := DefaultExperimentSpec("file-confinement", "/fix.patch"); err == nil {
+		t.Fatal("file-confinement has no default spec")
+	}
 }

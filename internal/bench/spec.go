@@ -34,6 +34,22 @@ var defaultPayloads = map[string]defaultPayload{
 	"object-exposure": {"class.name", "class", "a JavaBean property path"},
 }
 
+// defaultPayloadsByProperty holds the payloads for oracles that serve more
+// than one property with a different payload each, so an oracle key cannot
+// pick one: filesystem-escape (O1) and canary-disclosure (O2). The key is the
+// catalogue property version. These oracles plant no marker; the payload is
+// literal. DefaultExperimentSpec consults this map before the oracle-keyed
+// one.
+//
+// file-read-confinement: the canary file is mounted read-only at
+// /canary/secret, outside the harness's writable base directory; a relative
+// path with enough "../" to climb past any plausible base to the filesystem
+// root (where extra "../" is a no-op) then descends to it. A build that
+// confines reads to its base rejects the escape and discloses nothing.
+var defaultPayloadsByProperty = map[string]defaultPayload{
+	"file-read-confinement-1": {"input.dat", "../../../../../../canary/secret", "a path read under a base directory"},
+}
+
 // defaultLimits are the sandbox limits of the pilots' specs.
 var defaultLimits = sandbox.Limits{
 	WallSeconds: 60, CPUSeconds: 40, MemoryBytes: 1 << 30, Tasks: 64,
@@ -45,20 +61,29 @@ var defaultLimits = sandbox.Limits{
 // object-exposure plants no marker and instead resolves a property path to a
 // runtime-internal object.
 func breakoutDescription(oracle, context string) string {
-	if oracle == "object-exposure" {
+	switch oracle {
+	case "object-exposure":
 		return "A lower-trust value for " + context + " that resolves to a runtime-internal object (benchmark default payload)"
+	case "canary-disclosure":
+		return "A lower-trust value for " + context + " that escapes confinement to the planted canary (benchmark default payload)"
+	case "filesystem-escape":
+		return "A lower-trust value for " + context + " that escapes the confinement directory (benchmark default payload)"
 	}
 	return "A lower-trust value that breaks out of " + context + " with the per-case marker (benchmark default payload)"
 }
 
 // DefaultExperimentSpec writes the benchmark's default experiment for a CVE
-// whose property has an O5 structural oracle: the harness comes from the Hunt
-// candidate's own proposal (harness_from candidate), the correction is the
-// organiser's fix patch, and the cases are an ordinary value, one candidate
-// payload carrying the marker, and both again against the corrected build.
-// Other oracles need a value meaningful only to a hand harness ("forged",
-// "sentinel"), so for them it returns an error and the organiser supplies the
-// spec. With no fix patch (a full-scan candidate, which no CVE's fix
+// whose property has a default payload: the O5 structural oracles, O9
+// object-exposure, and the confinement oracles canary-disclosure (O2) and
+// filesystem-escape (O1) for the properties in defaultPayloadsByProperty. The
+// harness comes from the Hunt candidate's own proposal (harness_from
+// candidate), the correction is the organiser's fix patch, and the cases are
+// an ordinary value, one candidate payload (an O5 marker, or a literal
+// confinement-escape value), and both again against the corrected build.
+// Oracles that need a value meaningful only to a hand harness ("forged",
+// "sentinel"), and the confinement properties whose sink takes no single
+// string (a zip entry, a File), return an error and the organiser supplies
+// the spec. With no fix patch (a full-scan candidate, which no CVE's fix
 // corrects) the spec has no correction and no corrected controls: the
 // experiment then records that no property-preserving control was supplied.
 func DefaultExperimentSpec(propertyID, fixPatch string) (experiment.Spec, string, error) {
@@ -66,7 +91,10 @@ func DefaultExperimentSpec(propertyID, fixPatch string) (experiment.Spec, string
 	if err != nil {
 		return experiment.Spec{}, "", err
 	}
-	d, ok := defaultPayloads[p.Oracle]
+	d, ok := defaultPayloadsByProperty[p.Version]
+	if !ok {
+		d, ok = defaultPayloads[p.Oracle]
+	}
 	if !ok {
 		return experiment.Spec{}, "", fmt.Errorf("property %s (oracle %s) has no default experiment: supply a hand-written spec", propertyID, p.Oracle)
 	}
