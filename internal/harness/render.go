@@ -126,7 +126,7 @@ func (t Template) RenderWith(index *sourceindex.Index, lookup ClassLookup) (sour
 			w("            %s;\n", expr)
 		}
 	}
-	expr, err := t.renderChain(receiver, t.Call.Method, t.Call.Args, t.Call.Then)
+	expr, err := t.renderCallExpr(receiver, descriptor)
 	if err != nil {
 		return "", "", err
 	}
@@ -221,6 +221,142 @@ func surfaceDisclosure(t Template, descriptor string) bool {
 		ret = ret[i+1:]
 	}
 	return ret != "" && (ret[0] == 'L' || ret[0] == '[')
+}
+
+// renderCallExpr renders the method under test like renderChain, but coerces
+// each direct argument to the method's declared parameter type. The templates
+// carry inputs as String (a[N]) or as the materialised dest/input File, so a
+// sink whose parameter is a Path, File, URL, char[] or primitive would not
+// compile when handed a raw String; the conversion is added only where the
+// source Java type is not already assignable to the parameter, so a call that
+// compiled before is rendered unchanged. then-steps keep the plain rendering:
+// their methods' descriptors are not resolved here.
+func (t Template) renderCallExpr(receiver, descriptor string) (string, error) {
+	params := paramDescriptors(descriptor)
+	out := make([]string, 0, len(t.Call.Args))
+	for i, v := range t.Call.Args {
+		s, err := t.renderValue(v)
+		if err != nil {
+			return "", err
+		}
+		if i < len(params) {
+			s = coerceArg(s, t.argJavaType(v), params[i])
+		}
+		out = append(out, s)
+	}
+	expr := receiver + "." + t.Call.Method + "(" + strings.Join(out, ", ") + ")"
+	for _, st := range t.Call.Then {
+		sa, err := t.renderArgs(st.Args)
+		if err != nil {
+			return "", err
+		}
+		expr += "." + st.Method + "(" + sa + ")"
+	}
+	return expr, nil
+}
+
+// argJavaType is the coarse Java type of the expression renderValue emits for a
+// value token, enough to decide whether a parameter-type coercion is needed.
+func (t Template) argJavaType(v Value) string {
+	switch {
+	case v.Ref == "dest":
+		return "java.io.File"
+	case v.Ref == "input":
+		switch t.Input {
+		case "raw-file", "archive-file":
+			return "java.io.File"
+		case "raw-bytes", "archive-bytes", "base64-bytes", "sentinel-bytes":
+			return "java.io.InputStream"
+		}
+		return "other"
+	case v.Ref == "nonce", v.Ref == "endpoint":
+		return "String"
+	case v.Arg != nil, v.String != nil:
+		return "String"
+	case v.Int != nil, v.ScaledInt != nil:
+		return "int"
+	case v.Bool != nil:
+		return "boolean"
+	}
+	return "other"
+}
+
+// coerceArg wraps expr, whose Java type is srcType, so it fits a parameter of
+// JVM descriptor target. It acts only on the two source types the templates
+// produce where a mismatch is possible — a String (a[N] / literal / nonce) and
+// the materialised File (dest / input) — and only for target types with a
+// canonical conversion; otherwise expr is returned unchanged. Conversions that
+// name a checked exception (new URL, new File are unchecked) are safe because
+// the rendered body runs inside catch (Throwable).
+func coerceArg(expr, srcType, target string) string {
+	switch srcType {
+	case "String":
+		switch target {
+		case "Ljava/nio/file/Path;":
+			return "java.nio.file.Paths.get(" + expr + ")"
+		case "Ljava/io/File;":
+			return "new java.io.File(" + expr + ")"
+		case "Ljava/net/URI;":
+			return "java.net.URI.create(" + expr + ")"
+		case "Ljava/net/URL;":
+			return "new java.net.URL(" + expr + ")"
+		case "[C":
+			return expr + ".toCharArray()"
+		case "[B":
+			return expr + ".getBytes(java.nio.charset.StandardCharsets.UTF_8)"
+		case "I":
+			return "Integer.parseInt(" + expr + ")"
+		case "J":
+			return "Long.parseLong(" + expr + ")"
+		case "Z":
+			return "Boolean.parseBoolean(" + expr + ")"
+		case "D":
+			return "Double.parseDouble(" + expr + ")"
+		case "F":
+			return "Float.parseFloat(" + expr + ")"
+		}
+	case "java.io.File":
+		switch target {
+		case "Ljava/nio/file/Path;":
+			return expr + ".toPath()"
+		case "Ljava/lang/String;":
+			return expr + ".getPath()"
+		}
+	}
+	return expr
+}
+
+// paramDescriptors splits a JVM method descriptor into its parameter type
+// descriptors, e.g. "(Ljava/nio/file/Path;I)V" -> ["Ljava/nio/file/Path;", "I"].
+func paramDescriptors(descriptor string) []string {
+	i := strings.IndexByte(descriptor, '(')
+	j := strings.IndexByte(descriptor, ')')
+	if i < 0 || j < 0 || j < i {
+		return nil
+	}
+	s := descriptor[i+1 : j]
+	var out []string
+	for k := 0; k < len(s); {
+		start := k
+		for k < len(s) && s[k] == '[' {
+			k++
+		}
+		if k >= len(s) {
+			break
+		}
+		if s[k] == 'L' {
+			e := strings.IndexByte(s[k:], ';')
+			if e < 0 {
+				k = len(s)
+			} else {
+				k += e + 1
+			}
+		} else {
+			k++
+		}
+		out = append(out, s[start:k])
+	}
+	return out
 }
 
 // renderChain renders receiver.method(args) followed by each then-step called
