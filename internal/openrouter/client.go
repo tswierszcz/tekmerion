@@ -228,6 +228,12 @@ func (c *Client) Complete(ctx context.Context, input llm.Request) (*llm.Result, 
 	result.Content = *choice.Message.Content
 	result.FinishReason = choice.FinishReason
 	if choice.FinishReason != "stop" {
+		// A non-"stop" finish (length-truncated output, a content filter, a
+		// transient cutoff) left no clean full answer: a truncated completion
+		// also fails the JSON-object check below. Like the reasoning-channel
+		// case above, a fresh attempt within the task's bound can succeed, so
+		// this is retryable rather than a terminal failure.
+		result.Retryable = true
 		return fail("model completion did not finish normally")
 	}
 	if input.JSONOutput {
