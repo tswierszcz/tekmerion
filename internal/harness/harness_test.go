@@ -419,3 +419,63 @@ func TestRenderSurfaceDisclosure(t *testing.T) {
 		t.Errorf("flag off should not emit DOM extraction:\n%s", src)
 	}
 }
+
+// TestRenderCoerceArgTypes checks that a String-valued argument (a[N]) and the
+// materialised dest File are converted to the method's declared parameter type,
+// so a sink taking a Path, File, int or char[] compiles instead of failing with
+// an incompatible-types harness_error. A String parameter is left untouched.
+func TestRenderCoerceArgTypes(t *testing.T) {
+	index := idx(
+		[3]string{"a.W", "zipFolder", "(Ljava/nio/file/Path;)Ljava/nio/file/Path;"},
+		[3]string{"a.W", "readFile", "(Ljava/io/File;)V"},
+		[3]string{"a.W", "atPort", "(I)V"},
+		[3]string{"a.W", "withPassword", "([C)V"},
+		[3]string{"a.W", "log", "(Ljava/lang/String;)V"},
+		[3]string{"a.W", "fromDest", "(Ljava/nio/file/Path;)V"},
+	)
+	cases := []struct {
+		name, method string
+		args         []Value
+		want         string
+		absent       string
+	}{
+		{"string_to_path", "zipFolder", []Value{{Arg: ival(0)}}, "a.W.zipFolder(java.nio.file.Paths.get(a[1]))", ""},
+		{"string_to_file", "readFile", []Value{{Arg: ival(0)}}, "a.W.readFile(new java.io.File(a[1]))", ""},
+		{"string_to_int", "atPort", []Value{{Arg: ival(0)}}, "a.W.atPort(Integer.parseInt(a[1]))", ""},
+		{"string_to_chars", "withPassword", []Value{{Arg: ival(0)}}, "a.W.withPassword(a[1].toCharArray())", ""},
+		{"string_to_string_unchanged", "log", []Value{{Arg: ival(0)}}, "a.W.log(a[1])", "Paths.get"},
+		{"dest_file_to_path", "fromDest", []Value{{Ref: "dest"}}, "a.W.fromDest(dest.toPath())", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tmpl := Template{Input: "string", Setup: Setup{Class: "a.W", Static: true},
+				Call: Call{Method: c.method, Args: c.args}}
+			src, _, err := tmpl.Render(index)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(src, c.want) {
+				t.Errorf("want %q in:\n%s", c.want, src)
+			}
+			if c.absent != "" && strings.Contains(src, c.absent) {
+				t.Errorf("did not expect %q in:\n%s", c.absent, src)
+			}
+		})
+	}
+}
+
+func TestParamDescriptors(t *testing.T) {
+	got := paramDescriptors("(Ljava/nio/file/Path;I[CLjava/lang/String;)V")
+	want := []string{"Ljava/nio/file/Path;", "I", "[C", "Ljava/lang/String;"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("param %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+	if p := paramDescriptors("()V"); len(p) != 0 {
+		t.Errorf("no-arg descriptor should have no params, got %v", p)
+	}
+}
