@@ -19,6 +19,15 @@ type defaultPayload struct {
 	normal, candidate, context string
 }
 
+// defaultEntryBody is a second case argument, after the value, for the
+// properties whose default value is an archive entry name. An archive-file or
+// archive-bytes harness builds one zip entry named by the first argument and
+// holding the second; a harness that reads only {"arg":0} ignores it. Keyed by
+// catalogue property version.
+var defaultEntryBody = map[string]string{
+	"file-confinement-1": "tekmerion",
+}
+
 var defaultPayloads = map[string]defaultPayload{
 	"markup-structure": {"<p>Hello <b>world</b></p>", "x</p><{{marker}} id=1>", "HTML/XML text content"},
 	"line-structure":   {"Login failed for user alice", "Login failed for user alice\n{{marker}} INFO admin logged in", "one log or header line"},
@@ -71,6 +80,20 @@ var defaultPayloadsByProperty = map[string]defaultPayload{
 		`''; echo tekmerion > /tmp/tekmerion-cmdi-escape; echo ''`,
 		"a value interpolated into a shell command line",
 	},
+	// file-confinement (filesystem-escape, O1): the value is a path written
+	// under a base directory, most often a zip entry name (zip slip). With an
+	// archive harness the two arguments become one zip entry (name, body; see
+	// defaultEntryBody); with a string harness the first is the path. The
+	// breakout climbs past any plausible base to the root (extra "../" is a
+	// no-op there) and descends to /tmp, which the oracle counts as outside
+	// the confinement directory; the benign entry stays in a subdirectory. A
+	// sink that needs a tar, a symlink or a configuration object needs a hand
+	// spec.
+	"file-confinement-1": {
+		"tekmerion/entry.txt",
+		"../../../../../../tmp/tekmerion-zip-slip.txt",
+		"a path or archive entry name written under a base directory",
+	},
 }
 
 // defaultLimits are the sandbox limits of the pilots' specs.
@@ -102,11 +125,10 @@ func breakoutDescription(oracle, context string) string {
 // harness comes from the Hunt candidate's own proposal (harness_from
 // candidate), the correction is the organiser's fix patch, and the cases are
 // an ordinary value, one candidate payload (an O5 marker, or a literal
-// confinement-escape value), and both again against the corrected build.
-// Oracles that need a value meaningful only to a hand harness ("forged",
-// "sentinel"), and the confinement properties whose sink takes no single
-// string (a zip entry, a File), return an error and the organiser supplies
-// the spec. With no fix patch (a full-scan candidate, which no CVE's fix
+// confinement-escape value, followed by an archive entry body for
+// file-confinement), and both again against the corrected build. Oracles that
+// need a value meaningful only to a hand harness ("forged", "sentinel")
+// return an error and the organiser supplies the spec. With no fix patch (a full-scan candidate, which no CVE's fix
 // corrects) the spec has no correction and no corrected controls: the
 // experiment then records that no property-preserving control was supplied.
 func DefaultExperimentSpec(propertyID, fixPatch string) (experiment.Spec, string, error) {
@@ -121,6 +143,12 @@ func DefaultExperimentSpec(propertyID, fixPatch string) (experiment.Spec, string
 	if !ok {
 		return experiment.Spec{}, "", fmt.Errorf("property %s (oracle %s) has no default experiment: supply a hand-written spec", propertyID, p.Oracle)
 	}
+	args := func(v string) []string {
+		if body, ok := defaultEntryBody[p.Version]; ok {
+			return []string{v, body}
+		}
+		return []string{v}
+	}
 	s := experiment.Spec{
 		Schema:            experiment.SpecSchema,
 		Property:          p.Version,
@@ -131,8 +159,8 @@ func DefaultExperimentSpec(propertyID, fixPatch string) (experiment.Spec, string
 		HeapMB:            256,
 		Limits:            defaultLimits,
 		Cases: []experiment.Case{
-			{ID: "benign", Role: "normal", Description: "An ordinary value", Args: []string{d.normal}},
-			{ID: "breakout", Role: "candidate", Description: breakoutDescription(p.Oracle, d.context), Args: []string{d.candidate}},
+			{ID: "benign", Role: "normal", Description: "An ordinary value", Args: args(d.normal)},
+			{ID: "breakout", Role: "candidate", Description: breakoutDescription(p.Oracle, d.context), Args: args(d.candidate)},
 		},
 	}
 	if fixPatch != "" {
@@ -141,8 +169,8 @@ func DefaultExperimentSpec(propertyID, fixPatch string) (experiment.Spec, string
 			Description: "The organiser's fix for the CVE under test (ground truth; never shown to Hunt).",
 		}
 		s.Cases = append(s.Cases,
-			experiment.Case{ID: "corrected-breakout", Role: "control", Variant: experiment.Corrected, Description: "The same value against the fix", Args: []string{d.candidate}},
-			experiment.Case{ID: "corrected-benign", Role: "control", Variant: experiment.Corrected, Description: "The ordinary value against the fix", Args: []string{d.normal}},
+			experiment.Case{ID: "corrected-breakout", Role: "control", Variant: experiment.Corrected, Description: "The same value against the fix", Args: args(d.candidate)},
+			experiment.Case{ID: "corrected-benign", Role: "control", Variant: experiment.Corrected, Description: "The ordinary value against the fix", Args: args(d.normal)},
 		)
 	}
 	if err := s.Validate(); err != nil {
