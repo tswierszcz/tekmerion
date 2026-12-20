@@ -165,7 +165,7 @@ func BuildContext(ctx context.Context, dir string) (Context, *state.Snapshot, er
 	if err != nil {
 		return c, nil, err
 	}
-	c.Experiment = ExperimentEvidence{Reproduction: r.Outcome, Reason: r.Reason, Property: spec.Property, Oracle: spec.Oracle, Scaling: a.Scaling, HarnessName: m.HarnessName, Harness: string(harness), Cases: []CaseEvidence{}}
+	c.Experiment = ExperimentEvidence{Reproduction: r.Outcome, Reason: r.Reason, Property: spec.Property, Oracle: spec.Oracle, Scaling: a.Scaling, HarnessName: m.HarnessName, Harness: string(harness), GeneratedInvoked: m.GeneratedInvoked, Cases: []CaseEvidence{}}
 	if m.PatchSHA != "" {
 		patch, err := s.Get(ctx, m.PatchSHA)
 		if err != nil {
