@@ -46,12 +46,16 @@ type OracleInput struct {
 // OracleInput.Secrets). The filesystem-escape oracle contributes nothing, so
 // its runs are unchanged.
 type OraclePlan struct {
-	Mounts      []sandbox.Mount
-	Classpath   []string
-	Args        []string
-	Secrets     []string
-	Prelude     string
-	LoopbackLog string
+	Mounts    []sandbox.Mount
+	Classpath []string
+	// ClasspathFirst entries go ahead of the target's own classpath, so a
+	// class or service they carry wins over one of the same name in the
+	// target (the line-structure log-capture binding).
+	ClasspathFirst []string
+	Args           []string
+	Secrets        []string
+	Prelude        string
+	LoopbackLog    string
 	// Marker is the O5 structural-parse marker of this case, empty for other
 	// oracles. The run substitutes it for MarkerPlaceholder in the case
 	// arguments, so a spec writes a payload around a marker it cannot know.
@@ -362,23 +366,31 @@ func (evaluationSentinelOracle) Prepare(_ Case, dir string) (OraclePlan, error) 
 
 // compileSentinel compiles EvaluationSentinel.java into clsDir so compiled
 // target JARs on the system classpath (such as ObjectInputStream.resolveClass)
-// can load tekmerion.sentinel.EvaluationSentinel. It tries javac first, then
-// `java -m jdk.compiler/com.sun.tools.javac.Main` for Debian/modular JDKs that
-// ship jdk.compiler without a javac wrapper on PATH.
+// can load tekmerion.sentinel.EvaluationSentinel.
 func compileSentinel(srcPath, clsDir string) error {
-	var cmd *exec.Cmd
-	if javac, err := exec.LookPath("javac"); err == nil {
-		cmd = exec.Command(javac, "-d", clsDir, srcPath)
-	} else if java, err := exec.LookPath("java"); err == nil {
-		cmd = exec.Command(java, "-m", "jdk.compiler/com.sun.tools.javac.Main", "-d", clsDir, srcPath)
-	} else {
-		return fmt.Errorf("no javac or java available")
-	}
 	if err := os.MkdirAll(clsDir, 0o700); err != nil {
 		return err
 	}
+	if err := runJavac("-d", clsDir, srcPath); err != nil {
+		return fmt.Errorf("compile evaluation sentinel: %w", err)
+	}
+	return nil
+}
+
+// runJavac runs the host Java compiler with args. It tries javac first, then
+// `java -m jdk.compiler/com.sun.tools.javac.Main` for Debian/modular JDKs that
+// ship jdk.compiler without a javac wrapper on PATH.
+func runJavac(args ...string) error {
+	var cmd *exec.Cmd
+	if javac, err := exec.LookPath("javac"); err == nil {
+		cmd = exec.Command(javac, args...)
+	} else if java, err := exec.LookPath("java"); err == nil {
+		cmd = exec.Command(java, append([]string{"-m", "jdk.compiler/com.sun.tools.javac.Main"}, args...)...)
+	} else {
+		return fmt.Errorf("no javac or java available")
+	}
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("compile evaluation sentinel: %w: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

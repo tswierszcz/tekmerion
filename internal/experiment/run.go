@@ -595,7 +595,7 @@ func runCase(ctx context.Context, s *state.Store, dir string, m Manifest, spec S
 	if err != nil {
 		return o, err
 	}
-	cp = append(cp, plan.Classpath...)
+	cp = append(append(append([]string{}, plan.ClasspathFirst...), cp...), plan.Classpath...)
 	caseScale := c.Scale
 	if caseScale <= 0 {
 		caseScale = 1
