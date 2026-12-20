@@ -54,12 +54,18 @@ type Spec struct {
 	// Only valid for the canary-disclosure oracle; it is the lever the
 	// benchmark's default confinement spec pulls so a candidate's harness
 	// becomes evaluable without a hand-written reproducer.
-	SurfaceDisclosure bool           `json:"surface_disclosure,omitempty"`
-	HeapMB            int64          `json:"heap_mb"`
-	Limits            sandbox.Limits `json:"limits"`
-	Scaling           *ScalingRule   `json:"scaling,omitempty"`
-	Correction        *Correction    `json:"correction,omitempty"`
-	Cases             []Case         `json:"cases"`
+	SurfaceDisclosure bool `json:"surface_disclosure,omitempty"`
+	// MarkupContext says where a markup-structure (O5a) target's output is
+	// meant to go. Empty reads it as an HTML document; "script-element" reads
+	// it embedded in an HTML <script> element, for targets whose contract is
+	// script-safe output (a JSON sanitizer, a JS encoder): see o5_script.go.
+	// Only valid for the markup-structure oracle.
+	MarkupContext string         `json:"markup_context,omitempty"`
+	HeapMB        int64          `json:"heap_mb"`
+	Limits        sandbox.Limits `json:"limits"`
+	Scaling       *ScalingRule   `json:"scaling,omitempty"`
+	Correction    *Correction    `json:"correction,omitempty"`
+	Cases         []Case         `json:"cases"`
 }
 
 // Correction is an operator-supplied patch against the prepared source tree.
@@ -124,6 +130,23 @@ func ParseSpec(raw []byte) (Spec, error) {
 // oracle when set, otherwise the catalogue oracle of the spec's property. A
 // spec that omits the field keeps the property's default, so existing specs are
 // unchanged. Validate guarantees the name resolves to an implemented oracle.
+// MarkupContextScriptElement is the markup_context of output embedded in an
+// HTML <script> element.
+const MarkupContextScriptElement = "script-element"
+
+// selectOracle returns the oracle the spec evaluates with: its named oracle,
+// read in the spec's markup context.
+func (s Spec) selectOracle() (Oracle, error) {
+	o, err := selectOracle(s.oracleName())
+	if err != nil {
+		return nil, err
+	}
+	if s.MarkupContext == MarkupContextScriptElement && s.oracleName() == markupStructureOracle.name {
+		return scriptElementOracle, nil
+	}
+	return o, nil
+}
+
 func (s Spec) oracleName() string {
 	if s.Oracle != "" {
 		return s.Oracle
@@ -153,6 +176,13 @@ func (s Spec) Validate() error {
 	}
 	if s.SurfaceDisclosure && s.oracleName() != "canary-disclosure" {
 		return fmt.Errorf("surface_disclosure is only for the canary-disclosure oracle, not %s", s.oracleName())
+	}
+	switch {
+	case s.MarkupContext == "":
+	case s.MarkupContext != MarkupContextScriptElement:
+		return fmt.Errorf("markup_context must be empty or %q", MarkupContextScriptElement)
+	case s.oracleName() != markupStructureOracle.name:
+		return fmt.Errorf("markup_context is only for the markup-structure oracle, not %s", s.oracleName())
 	}
 	sources := 0
 	if s.Template != nil {
