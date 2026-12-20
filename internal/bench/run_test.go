@@ -600,10 +600,33 @@ func TestDefaultExperimentSpec(t *testing.T) {
 	if err := cmd.Validate(); err != nil {
 		t.Fatalf("command-execution default spec invalid: %v", err)
 	}
-	// file-confinement (filesystem-escape) has no default payload: its sinks
-	// take a zip entry or a File, not a single string, so the organiser
-	// supplies the spec.
-	if _, _, err := DefaultExperimentSpec("file-confinement", "/fix.patch"); err == nil {
-		t.Fatal("file-confinement has no default spec")
+	// file-confinement (filesystem-escape, O1): a zip-slip entry name plus
+	// an entry body, so an archive harness builds one entry (name, body) and
+	// a string harness reads the path as arg 0.
+	fc, fctx, err := DefaultExperimentSpec("file-confinement", "/fix.patch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fc.Oracle != "filesystem-escape" || fc.SurfaceDisclosure || fc.HarnessFrom != "candidate" || len(fc.Cases) != 4 {
+		t.Fatalf("file-confinement default spec: %+v", fc)
+	}
+	if fctx != "a path or archive entry name written under a base directory" {
+		t.Fatalf("file-confinement context = %q", fctx)
+	}
+	for _, c := range fc.Cases {
+		if len(c.Args) != 2 || c.Args[1] == "" {
+			t.Fatalf("file-confinement case %s must carry (entry name, entry body), got %q", c.ID, c.Args)
+		}
+		escapes := strings.HasPrefix(c.Args[0], "../") && strings.Contains(c.Args[0], "/tmp/")
+		if want := c.ID == "breakout" || c.ID == "corrected-breakout"; escapes != want {
+			t.Fatalf("file-confinement case %s escape=%v, want %v: %q", c.ID, escapes, want, c.Args[0])
+		}
+	}
+	if err := fc.Validate(); err != nil {
+		t.Fatalf("file-confinement default spec invalid: %v", err)
+	}
+	// Single-value defaults keep one argument.
+	if len(cmd.Cases[0].Args) != 1 {
+		t.Fatalf("command-execution cases must keep one argument, got %q", cmd.Cases[0].Args)
 	}
 }
