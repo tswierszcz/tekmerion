@@ -21,6 +21,10 @@ import (
 // redirect target. M as data (escaped, quoted, inside a literal, comment,
 // assertion value, or the path or query of a same-origin redirect) holds.
 //
+// For line-structure the worker also runs with an SLF4J capture binding first
+// on its classpath (logcapture.go), so a record the target writes through its
+// own logger is part of that stdout.
+//
 // The harness must place M only where it can become structure through the
 // target's own failure to encode it: never at the start of a line it prints
 // itself, never as markup or a SQL token of its own.
@@ -56,6 +60,9 @@ type structuralOracle struct {
 	// ambiguous opens the not-evaluated reason when the parser reports a
 	// reading that depends on something the capture does not show.
 	ambiguous string
+	// captureLogs installs the SLF4J capture binding (logcapture.go), so
+	// records the target logs through its own logger reach stdout.
+	captureLogs bool
 }
 
 var (
@@ -66,10 +73,11 @@ var (
 		violated: "the per-case marker became an HTML element or attribute in the captured output, so the target emitted caller input as markup without encoding it",
 	}
 	lineStructureOracle = structuralOracle{
-		name:     "line-structure",
-		parse:    lineStructure,
-		held:     "the per-case marker never began a new line in the captured output",
-		violated: "the per-case marker began a new line in the captured output, so a line break in caller input forged a new log record or header",
+		name:        "line-structure",
+		parse:       lineStructure,
+		held:        "the per-case marker never began a new line in the captured output",
+		violated:    "the per-case marker began a new line in the captured output, so a line break in caller input forged a new log record or header",
+		captureLogs: true,
 	}
 	queryStructureOracle = structuralOracle{
 		name:      "query-structure",
@@ -101,12 +109,16 @@ var (
 
 func (o structuralOracle) Name() string { return o.name }
 
-func (o structuralOracle) Prepare(_ Case, _ string) (OraclePlan, error) {
+func (o structuralOracle) Prepare(_ Case, dir string) (OraclePlan, error) {
 	m, err := newMarker()
 	if err != nil {
 		return OraclePlan{}, err
 	}
-	return OraclePlan{Args: []string{m}, Secrets: []string{m}, Marker: m}, nil
+	plan := OraclePlan{Args: []string{m}, Secrets: []string{m}, Marker: m}
+	if o.captureLogs {
+		plan = withLogCapture(plan, dir)
+	}
+	return plan, nil
 }
 
 func (o structuralOracle) Evaluate(obs OracleInput) Verdict {
