@@ -22,6 +22,7 @@ func cmdBenchRun(ctx context.Context, args []string) error {
 	seriesPath := fs.String("series", "", "tekmerion-bench-series-1 file")
 	out := fs.String("out", "", "output directory (created; reused to resume)")
 	offline := fs.Bool("offline", false, "no model calls: prepare, Recon per property, intake and an offline Hunt plan per CVE, and the full-scan plan")
+	workers := fs.Int("workers", 1, "concurrent libraries to run in parallel (1..8)")
 	var only multiFlag
 	fs.Var(&only, "only", "library id (guided runs and full scan) or library/CVE (that guided run only) to run (repeatable; default all)")
 	if err := fs.Parse(args); err != nil {
@@ -29,6 +30,9 @@ func cmdBenchRun(ctx context.Context, args []string) error {
 	}
 	if *seriesPath == "" || *out == "" || fs.NArg() != 0 {
 		return fmt.Errorf("bench-run requires -series FILE -out DIR")
+	}
+	if *workers < 1 || *workers > bench.MaxWorkers {
+		return fmt.Errorf("bench-run -workers must be in 1..%d", bench.MaxWorkers)
 	}
 	s, err := bench.LoadSeries(*seriesPath)
 	if err != nil {
@@ -42,7 +46,7 @@ func cmdBenchRun(ctx context.Context, args []string) error {
 	if *offline {
 		mode = bench.ModeOffline
 	}
-	r := &bench.Runner{Series: s, Out: *out, Mode: mode, Exec: bench.BinaryExecutor{Bin: bin}, Log: os.Stderr, Only: only}
+	r := &bench.Runner{Series: s, Out: *out, Mode: mode, Exec: bench.BinaryExecutor{Bin: bin}, Log: os.Stderr, Only: only, Workers: *workers}
 	return r.RunAll(ctx)
 }
 

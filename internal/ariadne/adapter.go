@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"time"
 )
 
@@ -179,6 +180,7 @@ type CLI struct {
 	Evidence Recorder // where raw requests and responses are kept
 	Env      []string // process environment; nil inherits the adapter's
 
+	shaMu     sync.Mutex
 	binarySHA string
 }
 
@@ -192,10 +194,17 @@ func (c *CLI) Query(ctx context.Context, request []byte) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.binarySHA == "" {
-		if c.binarySHA, err = fileSHA256(c.Binary); err != nil {
-			return nil, fmt.Errorf("ariadne binary: %w", err)
+	c.shaMu.Lock()
+	binSHA := c.binarySHA
+	if binSHA == "" {
+		binSHA, err = fileSHA256(c.Binary)
+		if err == nil {
+			c.binarySHA = binSHA
 		}
+	}
+	c.shaMu.Unlock()
+	if err != nil {
+		return nil, fmt.Errorf("ariadne binary: %w", err)
 	}
 	dir, err := c.Evidence.next(head.RequestID)
 	if err != nil {
@@ -207,7 +216,7 @@ func (c *CLI) Query(ctx context.Context, request []byte) (*Result, error) {
 	}
 	argv := []string{c.Binary, "research", "query", "-bundle", c.Bundle, "-request", reqPath, "-out", respPath}
 	res := &Result{Provenance: ProvenanceAnalysis, Request: head, RawRequest: request, Dir: dir, bundleDir: c.Bundle}
-	a := Attempt{Argv: argv, BinarySHA256: c.binarySHA}
+	a := Attempt{Argv: argv, BinarySHA256: binSHA}
 	started := time.Now()
 	var stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)

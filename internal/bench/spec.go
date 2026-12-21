@@ -94,6 +94,24 @@ var defaultPayloadsByProperty = map[string]defaultPayload{
 		"../../../../../../tmp/tekmerion-zip-slip.txt",
 		"a path or archive entry name written under a base directory",
 	},
+	// outbound-request (loopback-listener, O3): the benign case supplies an
+	// ordinary non-loopback URL (no connection reaches 127.0.0.1); the breakout
+	// case passes {{endpoint}}, which the experiment substitutes with the
+	// isolated per-case loopback listener URL.
+	"outbound-request-1": {
+		"https://example.invalid/ok",
+		experiment.EndpointPlaceholder,
+		"a URL or endpoint fetched by an outbound client",
+	},
+	// unsafe-deserialization (evaluation-sentinel, O4): leverages the
+	// sentinel-bytes harness input mode, which serializes a plain String when
+	// arg 0 is "benign" and tekmerion.sentinel.EvaluationSentinel(nonce) when
+	// arg 0 is "sentinel".
+	"unsafe-deserialization-1": {
+		"benign",
+		"sentinel",
+		"a Java serialized object stream",
+	},
 }
 
 // defaultLimits are the sandbox limits of the pilots' specs.
@@ -114,27 +132,47 @@ func breakoutDescription(oracle, context string) string {
 		return "A lower-trust value for " + context + " that escapes confinement to the planted canary (benchmark default payload)"
 	case "filesystem-escape":
 		return "A lower-trust value for " + context + " that escapes the confinement directory (benchmark default payload)"
+	case "loopback-listener":
+		return "A lower-trust URL for " + context + " that targets the isolated loopback listener (benchmark default payload)"
+	case "evaluation-sentinel":
+		return "A lower-trust serialized sentinel object for " + context + " that triggers EvaluationSentinel on deserialization (benchmark default payload)"
 	}
 	return "A lower-trust value that breaks out of " + context + " with the per-case marker (benchmark default payload)"
 }
 
 // DefaultExperimentSpec writes the benchmark's default experiment for a CVE
-// whose property has a default payload: the O5 structural oracles, O9
-// object-exposure, and the confinement oracles canary-disclosure (O2) and
-// filesystem-escape (O1) for the properties in defaultPayloadsByProperty. The
-// harness comes from the Hunt candidate's own proposal (harness_from
-// candidate), the correction is the organiser's fix patch, and the cases are
-// an ordinary value, one candidate payload (an O5 marker, or a literal
-// confinement-escape value, followed by an archive entry body for
-// file-confinement), and both again against the corrected build. Oracles that
-// need a value meaningful only to a hand harness ("forged", "sentinel")
-// return an error and the organiser supplies the spec. With no fix patch (a full-scan candidate, which no CVE's fix
-// corrects) the spec has no correction and no corrected controls: the
-// experiment then records that no property-preserving control was supplied.
+// whose property has a default payload:
+//   - O1 filesystem-escape (`file-confinement`, `command-execution`)
+//   - O2 canary-disclosure (`file-read-confinement`, `xml-external-entity`)
+//   - O3 loopback-listener (`outbound-request`)
+//   - O4 evaluation-sentinel (`unsafe-deserialization`)
+//   - O5 structural-parse (`markup-injection`, `log-and-header-injection`,
+//     `query-injection`, `ldap-filter-injection`, `xpath-injection`,
+//     `open-redirect`)
+//   - O7 bounded-measurement (`resource-exhaustion`, requiring a candidate
+//     harness with scaled_int or measure_allocation)
+//   - O9 object-exposure (`property-path-reflection`)
+//
+// Four catalogue properties intentionally remain organiser/hand-spec only to
+// avoid brittle default payloads that create noisy false negatives:
+//   - `expression-injection` (target-specific EL/OGNL/SpEL syntax)
+//   - `trust-verification` (O6 TLS / JWT forgery setup)
+//   - `credential-check` (O6 forged credential setup)
+//   - `crypto-misuse` (O8 algorithm/mode-specific crypto harness)
+//
+// The harness comes from the Hunt candidate's own proposal (harness_from
+// candidate), the correction is the organiser's fix patch, and the cases run
+// against both the original and (when fixPatch is given) corrected build.
+// With no fix patch (a full-scan candidate, which no CVE's fix corrects) the
+// spec has no correction and no corrected controls: the experiment then
+// records that no property-preserving control was supplied.
 func DefaultExperimentSpec(propertyID, fixPatch string) (experiment.Spec, string, error) {
 	p, err := recon.SelectProperty(propertyID)
 	if err != nil {
 		return experiment.Spec{}, "", err
+	}
+	if p.Version == "resource-exhaustion-1" {
+		return defaultResourceExhaustionSpec(p, fixPatch)
 	}
 	d, ok := defaultPayloadsByProperty[p.Version]
 	if !ok {
@@ -177,4 +215,37 @@ func DefaultExperimentSpec(propertyID, fixPatch string) (experiment.Spec, string
 		return experiment.Spec{}, "", fmt.Errorf("default spec for %s: %w", propertyID, err)
 	}
 	return s, d.context, nil
+}
+
+func defaultResourceExhaustionSpec(p recon.Property, fixPatch string) (experiment.Spec, string, error) {
+	const ctx = "a value-scaled workload using scaled_int or measure_allocation"
+	s := experiment.Spec{
+		Schema:      experiment.SpecSchema,
+		Property:    p.Version,
+		Oracle:      p.Oracle,
+		HarnessFrom: "candidate",
+		HeapMB:      256,
+		Limits:      defaultLimits,
+		Cases: []experiment.Case{
+			{ID: "benign", Role: "normal", Scale: 1, Description: "A small baseline workload (scale 1)", Args: []string{"1"}},
+			{ID: "scale-1", Role: "candidate", Scale: 1, Description: "Scaled workload at factor 1 (benchmark default payload)", Args: []string{"1"}},
+			{ID: "scale-2", Role: "candidate", Scale: 2, Description: "Scaled workload at factor 2 (benchmark default payload)", Args: []string{"2"}},
+			{ID: "scale-4", Role: "candidate", Scale: 4, Description: "Scaled workload at factor 4 (benchmark default payload)", Args: []string{"4"}},
+		},
+	}
+	if fixPatch != "" {
+		s.Correction = &experiment.Correction{
+			Patch:       fixPatch,
+			Description: "The organiser's fix for the CVE under test (ground truth; never shown to Hunt).",
+		}
+		s.Cases = append(s.Cases,
+			experiment.Case{ID: "corrected-scale-1", Role: "control", Variant: experiment.Corrected, Scale: 1, Description: "Scaled workload at factor 1 against the fix", Args: []string{"1"}},
+			experiment.Case{ID: "corrected-scale-2", Role: "control", Variant: experiment.Corrected, Scale: 2, Description: "Scaled workload at factor 2 against the fix", Args: []string{"2"}},
+			experiment.Case{ID: "corrected-scale-4", Role: "control", Variant: experiment.Corrected, Scale: 4, Description: "Scaled workload at factor 4 against the fix", Args: []string{"4"}},
+		)
+	}
+	if err := s.Validate(); err != nil {
+		return experiment.Spec{}, "", fmt.Errorf("default spec for %s: %w", p.ID, err)
+	}
+	return s, ctx, nil
 }

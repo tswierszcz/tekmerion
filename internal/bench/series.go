@@ -16,6 +16,10 @@ import (
 const (
 	SeriesSchema  = "tekmerion-bench-series-1"
 	PackageSchema = "tekmerion-bench-package-1"
+
+	ReconCalleesOff    = "off"
+	ReconCalleesGuided = "guided"
+	ReconCalleesAll    = "all"
 )
 
 // Package is the frozen per-library package both tools receive: library,
@@ -62,10 +66,17 @@ type Series struct {
 	// ScanWaveUnits is the number of Recon units per full-scan Hunt wave
 	// (default 16, at most 64).
 	ScanWaveUnits int `json:"scan_wave_units,omitempty"`
+	// HuntWorkers is the optional per-Hunt wave worker concurrency passed as
+	// `hunt -workers N` (0 or 1: sequential; max 8).
+	HuntWorkers int `json:"hunt_workers,omitempty"`
 	// ReconMaxContextBytes, when set, raises every bench Recon's source/API
 	// context cap (recon -max-context-bytes), for libraries whose API is too
 	// large for the default under some property.
 	ReconMaxContextBytes int `json:"recon_max_context_bytes,omitempty"`
+	// ReconCallees enables Ariadne cross-class callee closure (`recon -callees`):
+	// "off" (default), "guided" (only properties of the library's listed CVEs),
+	// or "all" (every Recon property).
+	ReconCallees string `json:"recon_callees,omitempty"`
 	// ScanPlan chooses the full scan's units by static path to each
 	// property's effect calls (recon -scan-entries); default on with
 	// DefaultScanPlan.
@@ -91,6 +102,9 @@ type Library struct {
 	// HuntModel overrides the series' Hunt model for this library (a model
 	// that does not refuse the library's vulnerability class).
 	HuntModel string `json:"hunt_model,omitempty"`
+	// ReconCallees overrides the series' recon_callees mode ("off", "guided", "all")
+	// for this library.
+	ReconCallees string `json:"recon_callees,omitempty"`
 	// BudgetUSD overrides the series' library budget for this library.
 	BudgetUSD string `json:"budget_usd,omitempty"`
 	// ScanProperties limits the full scan to these catalogue properties
@@ -198,6 +212,15 @@ func (s *Series) load() error {
 	if s.ScanWaveUnits < 1 || s.ScanWaveUnits > 64 {
 		return fmt.Errorf("scan_wave_units must be 1..64")
 	}
+	if s.HuntWorkers < 0 || s.HuntWorkers > MaxWorkers {
+		return fmt.Errorf("hunt_workers must be 1..%d", MaxWorkers)
+	}
+	if s.ReconCallees == "" {
+		s.ReconCallees = ReconCalleesOff
+	}
+	if !validReconCallees(s.ReconCallees) {
+		return fmt.Errorf("recon_callees %q must be off, guided or all", s.ReconCallees)
+	}
 	if len(s.Libraries) == 0 {
 		return fmt.Errorf("no libraries")
 	}
@@ -212,6 +235,9 @@ func (s *Series) load() error {
 			if m, err := state.ParseMoney(l.BudgetUSD); err != nil || m <= 0 {
 				return fmt.Errorf("library %s: budget_usd %q must be a positive amount", l.ID, l.BudgetUSD)
 			}
+		}
+		if l.ReconCallees != "" && !validReconCallees(l.ReconCallees) {
+			return fmt.Errorf("library %s: recon_callees %q must be off, guided or all", l.ID, l.ReconCallees)
 		}
 		for _, p := range l.ScanProperties {
 			if _, err := recon.SelectProperty(p); err != nil || p == "" {
@@ -296,6 +322,79 @@ func (s *Series) HuntModelOf(l *Library) string {
 		return s.Path(l.HuntModel)
 	}
 	return s.Path(s.HuntModel)
+}
+
+// HuntModelOverridden reports whether the library overrides the series' default
+// Hunt model config path.
+func (s *Series) HuntModelOverridden(l *Library) bool {
+	return l.HuntModel != "" && s.Path(l.HuntModel) != s.Path(s.HuntModel)
+}
+
+// DefaultHuntModelLabel returns a human-readable identifier for the series'
+// default Hunt model (model/provider from the JSON config when readable, else
+// the config filename).
+func (s *Series) DefaultHuntModelLabel() string {
+	return huntModelLabel(s.Path(s.HuntModel))
+}
+
+// HuntModelLabelOf returns a human-readable identifier for the library's
+// effective Hunt model.
+func (s *Series) HuntModelLabelOf(l *Library) string {
+	return huntModelLabel(s.HuntModelOf(l))
+}
+
+func huntModelLabel(path string) string {
+	if path == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(path)
+	if err == nil {
+		var cfg struct {
+			Model    string `json:"model"`
+			Provider string `json:"provider"`
+		}
+		if json.Unmarshal(raw, &cfg) == nil && cfg.Model != "" {
+			if cfg.Provider != "" {
+				return cfg.Model + " (" + cfg.Provider + ")"
+			}
+			return cfg.Model
+		}
+	}
+	return filepath.Base(path)
+}
+
+func validReconCallees(v string) bool {
+	return v == ReconCalleesOff || v == ReconCalleesGuided || v == ReconCalleesAll
+}
+
+// ReconCalleesOf returns the effective recon_callees mode for a library.
+func (s *Series) ReconCalleesOf(l *Library) string {
+	if l != nil && l.ReconCallees != "" {
+		return l.ReconCallees
+	}
+	if s.ReconCallees != "" {
+		return s.ReconCallees
+	}
+	return ReconCalleesOff
+}
+
+// UseReconCallees reports whether `recon -callees` should be passed for this
+// library and property.
+func (s *Series) UseReconCallees(l *Library, property string) bool {
+	switch s.ReconCalleesOf(l) {
+	case ReconCalleesAll:
+		return true
+	case ReconCalleesGuided:
+		for _, c := range l.pkg.CVEs {
+			o := l.CVEs[c.ID]
+			if !o.Skip && o.Property == property {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
 }
 
 // LibraryHoldOuts returns, for a property, every CVE of the library (not

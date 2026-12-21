@@ -177,6 +177,12 @@ func TestPipelineFlagValidationAndHelpers(t *testing.T) {
 	if err := cmdHunt(ctx, []string{"-recon", "r", "-work", "w", "-ariadne", "a", "-state", "s", "-sast", "x", "-semgrep-rules", "y"}); err == nil {
 		t.Fatal("hunt with both -sast and -semgrep-rules accepted")
 	}
+	if err := cmdHunt(ctx, []string{"-recon", "r", "-work", "w", "-ariadne", "a", "-state", "s", "-offline", "-workers", "9"}); err == nil {
+		t.Fatal("hunt with -workers 9 accepted")
+	}
+	if err := cmdBenchRun(ctx, []string{"-series", "s.json", "-out", "o", "-workers", "9"}); err == nil {
+		t.Fatal("bench-run with -workers 9 accepted")
+	}
 	if err := cmdValidate(ctx, []string{}); err == nil {
 		t.Fatal("validate without -experiment accepted")
 	}

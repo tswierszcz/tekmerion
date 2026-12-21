@@ -89,6 +89,7 @@ func cmdHunt(ctx context.Context, args []string) error {
 	prices := fs.String("prices", "", "normalized model pricing snapshot")
 	budget := fs.String("budget", "", "explicit budget for this derived Hunt run")
 	maxUnits := fs.Int("max-units", 8, "maximum planned units in this wave (1..64)")
+	workers := fs.Int("workers", 1, "concurrent Hunt units in this wave (1..8)")
 	sarif := fs.String("sast", "", "SARIF 2.1.0 file; plans the units whose source a mapped sink hits (shape A)")
 	semgrepRules := fs.String("semgrep-rules", "", "local Semgrep rule file/dir; scans prepared src/ offline and feeds the SAST selector (mutually exclusive with -sast)")
 	semgrepBin := fs.String("semgrep-bin", "", "explicit Semgrep binary path for -semgrep-rules")
@@ -104,6 +105,9 @@ func cmdHunt(ctx context.Context, args []string) error {
 	}
 	if *parent == "" || *work == "" || *binary == "" || *dir == "" || fs.NArg() != 0 {
 		return fmt.Errorf("hunt requires -recon, -work, -ariadne and new -state")
+	}
+	if *workers < 1 || *workers > hunt.MaxWorkers {
+		return fmt.Errorf("hunt -workers must be in 1..%d", hunt.MaxWorkers)
 	}
 	if *sarif != "" && *semgrepRules != "" {
 		return fmt.Errorf("hunt accepts at most one of -sast and -semgrep-rules")
@@ -168,7 +172,7 @@ func cmdHunt(ctx context.Context, args []string) error {
 	if err := hunt.Start(ctx, o); err != nil {
 		return err
 	}
-	if err := hunt.Resume(ctx, *dir, provider, nil); err != nil {
+	if err := hunt.ResumeWorkers(ctx, *dir, provider, nil, *workers); err != nil {
 		return err
 	}
 	return cmdAudit(ctx, "status", []string{"-state", *dir})

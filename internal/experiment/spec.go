@@ -264,21 +264,36 @@ func (s Spec) Validate() error {
 	return nil
 }
 
-// checkMarkerPlacement enforces where the O5 marker placeholder may appear.
-// Only an O5 oracle plants a marker, so the placeholder in any other spec
-// would reach the target verbatim and is refused. A generated harness (an
-// inline template, or the Hunt candidate's, checked once the run has it)
-// cannot build a payload in code, so under O5 every candidate case must carry
-// the placeholder unless the template passes the marker itself
-// ({"ref":"nonce"}, for example as an element or column name). A checked-in
-// harness or intake reproducer receives the marker as its last argument and
-// may build its own payload, so it is not constrained.
+// CheckTemplate validates that a generated harness template is compatible with
+// the spec's oracle, placeholders, and case arguments.
+func (s Spec) CheckTemplate(tmpl *harness.Template) error {
+	return s.checkMarkerPlacement(tmpl)
+}
+
+// checkMarkerPlacement enforces where placeholders may appear and that a
+// generated harness template is compatible with the spec's oracle and cases.
+// Only an O5 oracle plants a marker, and only loopback-listener plants an
+// endpoint, so those placeholders in any other spec would reach the target
+// verbatim and are refused. A generated harness (an inline template, or the
+// Hunt candidate's, checked once the run has it) cannot build a payload in
+// code, so under O5 every candidate case must carry the placeholder unless the
+// template passes the marker itself ({"ref":"nonce"}); under O3 a generated
+// harness must either declare {"ref":"endpoint"} or read a case argument
+// carrying {{endpoint}}; under unsafe-deserialization-1 a candidate harness
+// must use input "sentinel-bytes" (or {"ref":"nonce"}); and under O7
+// bounded-measurement a candidate harness must use scaled_int or
+// measure_allocation. A checked-in harness or intake reproducer receives the
+// oracle trailing argument directly and is not constrained.
 func (s Spec) checkMarkerPlacement(tmpl *harness.Template) error {
-	structural := isStructuralOracle(s.oracleName())
+	oracle := s.oracleName()
+	structural := isStructuralOracle(oracle)
 	for _, c := range s.Cases {
 		for _, a := range c.Args {
 			if !structural && strings.Contains(a, MarkerPlaceholder) {
 				return fmt.Errorf("case %s: %s is only substituted for the O5 structural-parse oracles", c.ID, MarkerPlaceholder)
+			}
+			if oracle != "loopback-listener" && strings.Contains(a, EndpointPlaceholder) {
+				return fmt.Errorf("case %s: %s is only substituted for the O3 loopback-listener oracle", c.ID, EndpointPlaceholder)
 			}
 		}
 	}
@@ -295,6 +310,33 @@ func (s Spec) checkMarkerPlacement(tmpl *harness.Template) error {
 			}
 		}
 	}
+	if tmpl != nil && oracle == "loopback-listener" && !tmpl.RefersTo("endpoint") {
+		read := tmpl.ArgIndices()
+		readsArg0 := tmpl.Input == "raw-file" || tmpl.Input == "raw-bytes"
+		for _, c := range s.Cases {
+			if c.Role != "candidate" {
+				continue
+			}
+			if !slices.ContainsFunc(c.Args, func(a string) bool { return strings.Contains(a, EndpointPlaceholder) }) {
+				continue
+			}
+			reached := slices.ContainsFunc(read, func(i int) bool { return strings.Contains(c.Args[i], EndpointPlaceholder) }) ||
+				(readsArg0 && len(c.Args) > 0 && strings.Contains(c.Args[0], EndpointPlaceholder))
+			if !reached {
+				return fmt.Errorf("case %s: under loopback-listener the harness neither declares {\"ref\":\"endpoint\"} nor reads a case argument carrying %s, so the loopback endpoint never reaches the target", c.ID, EndpointPlaceholder)
+			}
+		}
+	}
+	if tmpl != nil && s.HarnessFrom == "candidate" && s.Property == "unsafe-deserialization-1" && oracle == "evaluation-sentinel" {
+		if tmpl.Input != "sentinel-bytes" && !tmpl.RefersTo("nonce") {
+			return fmt.Errorf("under unsafe-deserialization-1 a candidate harness must use input \"sentinel-bytes\" (or {\"ref\":\"nonce\"}) so EvaluationSentinel reaches the target; got input %q", tmpl.Input)
+		}
+	}
+	if tmpl != nil && s.HarnessFrom == "candidate" && oracle == "bounded-measurement" {
+		if !tmpl.UsesScaledInt() && !tmpl.MeasureAllocation {
+			return fmt.Errorf("under bounded-measurement a candidate harness must use scaled_int or measure_allocation to drive scaled cases")
+		}
+	}
 	if !structural || tmpl == nil || tmpl.RefersTo("nonce") {
 		return nil
 	}
@@ -304,10 +346,10 @@ func (s Spec) checkMarkerPlacement(tmpl *harness.Template) error {
 			continue
 		}
 		if !slices.ContainsFunc(c.Args, func(a string) bool { return strings.Contains(a, MarkerPlaceholder) }) {
-			return fmt.Errorf("case %s: under %s a generated harness needs %s in a candidate case argument (or {\"ref\":\"nonce\"} in the template), or the marker never reaches the target", c.ID, s.oracleName(), MarkerPlaceholder)
+			return fmt.Errorf("case %s: under %s a generated harness needs %s in a candidate case argument (or {\"ref\":\"nonce\"} in the template), or the marker never reaches the target", c.ID, oracle, MarkerPlaceholder)
 		}
 		if !slices.ContainsFunc(read, func(i int) bool { return strings.Contains(c.Args[i], MarkerPlaceholder) }) {
-			return fmt.Errorf("case %s: under %s the harness reads no case argument that carries %s, so the marker never reaches the target", c.ID, s.oracleName(), MarkerPlaceholder)
+			return fmt.Errorf("case %s: under %s the harness reads no case argument that carries %s, so the marker never reaches the target", c.ID, oracle, MarkerPlaceholder)
 		}
 	}
 	return nil

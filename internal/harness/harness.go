@@ -238,6 +238,37 @@ func (t Template) RefersTo(ref string) bool {
 	return false
 }
 
+// UsesScaledInt reports whether any value token of the template, at any depth,
+// uses scaled_int to scale its workload with -Dtekmerion.scale.
+func (t Template) UsesScaledInt() bool {
+	var vals func([]Value) bool
+	vals = func(vs []Value) bool {
+		for _, v := range vs {
+			if v.ScaledInt != nil || (v.New != nil && vals(v.New.Args)) {
+				return true
+			}
+		}
+		return false
+	}
+	steps := func(st []Step) bool {
+		for _, s := range st {
+			if vals(s.Args) {
+				return true
+			}
+		}
+		return false
+	}
+	if vals(t.Setup.Args) || vals(t.Call.Args) || steps(t.Call.Then) {
+		return true
+	}
+	for _, c := range t.Setup.Calls {
+		if vals(c.Args) || steps(c.Then) {
+			return true
+		}
+	}
+	return false
+}
+
 // ArgIndices lists, sorted and de-duplicated, every case-argument index the
 // template reads ({"arg":N} at any depth).
 func (t Template) ArgIndices() []int {

@@ -9,8 +9,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/tswierszcz/tekmerion/internal/experiment"
+	"github.com/tswierszcz/tekmerion/internal/harness"
 	"github.com/tswierszcz/tekmerion/internal/sourceindex"
 )
 
@@ -19,10 +24,15 @@ import (
 // propose candA and candB; each full-scan wave proposes one new candidate
 // in another file (an extra).
 type fakeExec struct {
+	mu    sync.Mutex
 	t     *testing.T
 	calls []string
 	// huntFails makes every Hunt task fail (a refusing gateway).
 	huntFails bool
+	// huntFailsLog optionally triggers a refusing gateway for matching log paths.
+	huntFailsLog func(log string) bool
+	// onRun optionally hooks Run before modifying fakeExec state (without holding mu).
+	onRun func(ctx context.Context, log string, args []string) error
 	// refuse lists candidate ids whose experiment is refused.
 	refuse map[string]bool
 	// validateFails makes validation fail until cleared.
@@ -47,9 +57,19 @@ func flagVal(args []string, name string) string {
 	return ""
 }
 
-func (f *fakeExec) Run(_ context.Context, log string, args ...string) error {
+func (f *fakeExec) Run(ctx context.Context, log string, args ...string) error {
+	if f.onRun != nil {
+		if err := f.onRun(ctx, log, args); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.calls = append(f.calls, args[0])
-	f.args[args[0]] = args
+	f.args[args[0]] = append([]string(nil), args...)
 	_ = os.WriteFile(log, []byte(strings.Join(args, " ")+"\n"), 0o644)
 	switch args[0] {
 	case "recon", "hunt", "experiment", "validate":
@@ -73,7 +93,7 @@ func (f *fakeExec) Run(_ context.Context, log string, args ...string) error {
 			cov = append(cov, `{"id":"ux","status":"blocked"}`)
 			f.reports[dir] = `{"coverage":[` + strings.Join(cov, ",") + `]}`
 		case "hunt":
-			f.reports[dir] = f.huntReport(dir, args)
+			f.reports[dir] = f.huntReport(dir, log, args)
 		case "experiment":
 			id := flagVal(args, "-candidate")
 			f.reports[dir] = fmt.Sprintf(`{"reproductions":[{"candidate_id":%q,"outcome":"reproduced","reason":"every candidate case violated"}]}`, id)
@@ -117,12 +137,15 @@ func (f *fakeExec) Run(_ context.Context, log string, args ...string) error {
 		b, _ := json.Marshal(map[string]any{"findings": findings})
 		return os.WriteFile(filepath.Join(dir, "report.json"), b, 0o644)
 	default:
-		f.t.Fatalf("unexpected command %v", args)
+		f.t.Errorf("unexpected command %v", args)
+		return fmt.Errorf("unexpected command %v", args)
 	}
 	return nil
 }
 
 func (f *fakeExec) Output(_ context.Context, args ...string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	r, ok := f.reports[flagVal(args, "-state")]
 	if !ok {
 		return nil, fmt.Errorf("no report for %v", args)
@@ -133,8 +156,8 @@ func (f *fakeExec) Output(_ context.Context, args ...string) ([]byte, error) {
 const candA = "sha256:aaaaaaaa11111111"
 const candB = "sha256:bbbbbbbb22222222"
 
-func (f *fakeExec) huntReport(dir string, args []string) string {
-	if f.huntFails {
+func (f *fakeExec) huntReport(dir, log string, args []string) string {
+	if f.huntFails || (f.huntFailsLog != nil && f.huntFailsLog(log)) {
 		return `{"candidates":null,"tasks":[{"id":"hunt-001","status":"failed"},{"id":"hunt-002","status":"failed"}],"coverage":[]}`
 	}
 	unit := func(m, st string) string {
@@ -628,5 +651,379 @@ func TestDefaultExperimentSpec(t *testing.T) {
 	// Single-value defaults keep one argument.
 	if len(cmd.Cases[0].Args) != 1 {
 		t.Fatalf("command-execution cases must keep one argument, got %q", cmd.Cases[0].Args)
+	}
+
+	// Non-defaulted properties remain explicitly hand-spec only.
+	for _, prop := range []string{"expression-injection", "trust-verification", "credential-check", "crypto-misuse"} {
+		if _, _, err := DefaultExperimentSpec(prop, "/fix.patch"); err == nil {
+			t.Errorf("%s should remain hand-spec only (no default spec)", prop)
+		}
+	}
+
+	// outbound-request (loopback-listener, O3): benign non-loopback URL vs {{endpoint}}.
+	o3, o3ctx, err := DefaultExperimentSpec("outbound-request", "/fix.patch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o3.Oracle != "loopback-listener" || o3.HarnessFrom != "candidate" || len(o3.Cases) != 4 {
+		t.Fatalf("outbound-request default spec: %+v", o3)
+	}
+	if o3ctx == "" || o3.Cases[0].Args[0] != "https://example.invalid/ok" || o3.Cases[1].Args[0] != experiment.EndpointPlaceholder {
+		t.Fatalf("outbound-request args: %+v (ctx=%q)", o3.Cases, o3ctx)
+	}
+	if err := o3.Validate(); err != nil {
+		t.Fatalf("outbound-request default spec invalid: %v", err)
+	}
+	zero := 0
+	lit := "http://constant.invalid"
+	if err := o3.CheckTemplate(&harness.Template{Input: "string", Setup: harness.Setup{Class: "p.C", Static: true}, Call: harness.Call{Method: "fetch", Args: []harness.Value{{Arg: &zero}}}}); err != nil {
+		t.Fatalf("O3 template reading arg 0 rejected: %v", err)
+	}
+	if err := o3.CheckTemplate(&harness.Template{Input: "string", Setup: harness.Setup{Class: "p.C", Static: true}, Call: harness.Call{Method: "fetch", Args: []harness.Value{{Ref: "endpoint"}}}}); err != nil {
+		t.Fatalf("O3 template using ref endpoint rejected: %v", err)
+	}
+	if err := o3.CheckTemplate(&harness.Template{Input: "string", Setup: harness.Setup{Class: "p.C", Static: true}, Call: harness.Call{Method: "fetch", Args: []harness.Value{{String: &lit}}}}); err == nil {
+		t.Fatal("O3 template ignoring endpoint and arg 0 accepted")
+	}
+
+	// unsafe-deserialization (evaluation-sentinel, O4): "benign" vs "sentinel" via sentinel-bytes.
+	o4, o4ctx, err := DefaultExperimentSpec("unsafe-deserialization", "/fix.patch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o4.Oracle != "evaluation-sentinel" || o4.HarnessFrom != "candidate" || len(o4.Cases) != 4 {
+		t.Fatalf("unsafe-deserialization default spec: %+v", o4)
+	}
+	if o4ctx == "" || o4.Cases[0].Args[0] != "benign" || o4.Cases[1].Args[0] != "sentinel" {
+		t.Fatalf("unsafe-deserialization args: %+v (ctx=%q)", o4.Cases, o4ctx)
+	}
+	if err := o4.Validate(); err != nil {
+		t.Fatalf("unsafe-deserialization default spec invalid: %v", err)
+	}
+	if err := o4.CheckTemplate(&harness.Template{Input: "sentinel-bytes", Setup: harness.Setup{Class: "p.C", Static: true}, Call: harness.Call{Method: "read", Args: []harness.Value{{Ref: "input"}}}}); err != nil {
+		t.Fatalf("O4 sentinel-bytes template rejected: %v", err)
+	}
+	if err := o4.CheckTemplate(&harness.Template{Input: "raw-bytes", Setup: harness.Setup{Class: "p.C", Static: true}, Call: harness.Call{Method: "read", Args: []harness.Value{{Ref: "input"}}}}); err == nil {
+		t.Fatal("O4 non-sentinel-bytes template accepted for unsafe-deserialization")
+	}
+
+	// resource-exhaustion (bounded-measurement, O7): scaled cases (1, 2, 4) requiring scaled_int or measure_allocation.
+	o7, o7ctx, err := DefaultExperimentSpec("resource-exhaustion", "/fix.patch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o7.Oracle != "bounded-measurement" || o7.HarnessFrom != "candidate" || len(o7.Cases) != 7 || o7ctx == "" {
+		t.Fatalf("resource-exhaustion default spec: %+v (ctx=%q)", o7, o7ctx)
+	}
+	if err := o7.Validate(); err != nil {
+		t.Fatalf("resource-exhaustion default spec invalid: %v", err)
+	}
+	o7scan, _, err := DefaultExperimentSpec("resource-exhaustion", "")
+	if err != nil || o7scan.Correction != nil || len(o7scan.Cases) != 4 {
+		t.Fatalf("resource-exhaustion scan spec: %+v %v", o7scan, err)
+	}
+	base := int64(100)
+	if err := o7.CheckTemplate(&harness.Template{Input: "string", Setup: harness.Setup{Class: "p.C", Static: true}, Call: harness.Call{Method: "run", Args: []harness.Value{{ScaledInt: &base}}}}); err != nil {
+		t.Fatalf("O7 scaled_int template rejected: %v", err)
+	}
+	if err := o7.CheckTemplate(&harness.Template{Input: "string", MeasureAllocation: true, Setup: harness.Setup{Class: "p.C", Static: true}, Call: harness.Call{Method: "run", Args: []harness.Value{{Arg: &zero}}}}); err != nil {
+		t.Fatalf("O7 measure_allocation template rejected: %v", err)
+	}
+	if err := o7.CheckTemplate(&harness.Template{Input: "string", Setup: harness.Setup{Class: "p.C", Static: true}, Call: harness.Call{Method: "run", Args: []harness.Value{{Arg: &zero}}}}); err == nil {
+		t.Fatal("O7 non-scaling candidate template accepted without refusal")
+	}
+}
+
+func multiLibFixture(t *testing.T, count int) (*Series, string) {
+	t.Helper()
+	d := t.TempDir()
+	work := filepath.Join(d, "prepared")
+	must(t, os.MkdirAll(work, 0o755))
+	ix := &sourceindex.Index{SchemaVersion: sourceindex.Schema, Entries: index().Entries}
+	must(t, ix.Save(filepath.Join(work, "source-index.json")))
+	must(t, os.WriteFile(filepath.Join(d, "budget.json"), []byte(`{"schema_version": "tekmerion-budget-1", "currency": "USD", "limit_usd": "1.00",
+    "validation_reserve_usd": "0", "reporting_reserve_usd": "0", "max_requests": 4, "max_tokens": 400000, "wall_time_seconds": 600}`), 0o644))
+	var libs []string
+	for i := 1; i <= count; i++ {
+		id := fmt.Sprintf("lib%d", i)
+		cve := fmt.Sprintf("CVE-2099-%04d", i)
+		must(t, os.MkdirAll(filepath.Join(d, id, "advisories"), 0o755))
+		must(t, os.WriteFile(filepath.Join(d, id, "advisories", cve+".txt"), []byte("LdapBackend builds a filter from the principal name."), 0o644))
+		must(t, os.WriteFile(filepath.Join(d, id, cve+".patch"), []byte(patch), 0o644))
+		must(t, os.WriteFile(filepath.Join(d, id, "package.json"), []byte(fmt.Sprintf(`{
+  "library": "Example %s", "coordinates": "org.example:%s:1.0",
+  "repository": "https://example.org/%s", "commit": "0123456789abcdef0123456789abcdef01234567",
+  "cves": [{"id": %q, "advisory": "advisories/%s.txt"}]}`, id, id, id, cve, cve)), 0o644))
+		libs = append(libs, fmt.Sprintf(`{"id": %q, "package": "%s/package.json", "prepared_work": "prepared",
+    "scan_properties": ["ldap-filter-injection"],
+    "cves": {%q: {"property": "ldap-filter-injection", "fix_patch": "%s/%s.patch"}}}`, id, id, cve, id, cve))
+	}
+	must(t, os.WriteFile(filepath.Join(d, "series.json"), []byte(fmt.Sprintf(`{
+  "schema_version": "tekmerion-bench-series-1",
+  "ariadne": "/bin/ariadne", "hunt_model": "hunt.json", "validate_model": "val.json",
+  "prices": "pricing.json", "validate_budget": "budget.json", "external_tool": "mythos",
+  "scan_wave_units": 2, "hunt_workers": 4,
+  "confirmation_budget": {"schema_version": "tekmerion-budget-1", "currency": "USD", "limit_usd": "3.00",
+    "validation_reserve_usd": "0", "reporting_reserve_usd": "0", "max_requests": 20, "max_tokens": 2000000, "wall_time_seconds": 2400},
+  "libraries": [%s]}`, strings.Join(libs, ","))), 0o644))
+	s, err := LoadSeries(filepath.Join(d, "series.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, filepath.Join(d, "out")
+}
+
+func TestRunnerConcurrentWorkersAndResume(t *testing.T) {
+	s, out := multiLibFixture(t, 4)
+	f := newFake(t)
+	f.validateFails = true
+	var inFlight, maxInFlight atomic.Int32
+	gate := make(chan struct{})
+	var arrived atomic.Int32
+	f.onRun = func(ctx context.Context, _ string, args []string) error {
+		if args[0] != "recon" {
+			return nil
+		}
+		cur := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		if arrived.Add(1) == 4 {
+			close(gate)
+		}
+		select {
+		case <-gate:
+			return nil
+		case <-time.After(2 * time.Second):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	var logBuf bytes.Buffer
+	r := &Runner{Series: s, Out: out, Mode: ModePaid, Exec: f, Log: &logBuf, Workers: 4}
+	err := r.RunAll(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "unfinished") {
+		t.Fatalf("expected unfinished error on failed validations, got %v", err)
+	}
+	if maxInFlight.Load() < 2 {
+		t.Fatalf("expected concurrent execution across libraries, max in-flight = %d", maxInFlight.Load())
+	}
+	// hunt_workers: 4 must be forwarded as -workers 4 to hunt.
+	if got := flagVal(f.args["hunt"], "-workers"); got != "4" {
+		t.Fatalf("hunt -workers = %q, want 4 (args: %v)", got, f.args["hunt"])
+	}
+	// Every log line carries its library prefix.
+	for _, line := range strings.Split(strings.TrimSpace(logBuf.String()), "\n") {
+		if !strings.HasPrefix(line, "lib") {
+			t.Errorf("log line missing library prefix: %q", line)
+		}
+	}
+	// Resume with Workers: 4 completes cleanly with only validations and exports.
+	f.onRun = nil
+	f.validateFails = false
+	f.calls = nil
+	if err := r.RunAll(context.Background()); err != nil {
+		t.Fatalf("resume failed: %v", err)
+	}
+	if count(f.calls, "hunt") != 0 || count(f.calls, "recon") != 0 {
+		t.Fatalf("resume reran completed steps: %v", f.calls)
+	}
+	// Idempotent rerun does nothing.
+	f.calls = nil
+	if err := r.RunAll(context.Background()); err != nil || len(f.calls) != 0 {
+		t.Fatalf("finished series reran %v (%v)", f.calls, err)
+	}
+}
+
+func TestRunnerConcurrentErrHuntRefusedCancelsSiblings(t *testing.T) {
+	s, out := multiLibFixture(t, 4)
+	f := newFake(t)
+	f.huntFailsLog = func(log string) bool {
+		return strings.Contains(log, string(filepath.Separator)+"lib1"+string(filepath.Separator))
+	}
+	var cancelled atomic.Int32
+	siblingInHunt := make(chan struct{})
+	var once sync.Once
+	f.onRun = func(ctx context.Context, log string, args []string) error {
+		if args[0] != "hunt" {
+			return nil
+		}
+		if strings.Contains(log, string(filepath.Separator)+"lib1"+string(filepath.Separator)) {
+			select {
+			case <-siblingInHunt:
+			case <-time.After(2 * time.Second):
+			}
+			return nil
+		}
+		once.Do(func() { close(siblingInHunt) })
+		select {
+		case <-ctx.Done():
+			cancelled.Add(1)
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+			return nil
+		}
+	}
+	r := &Runner{Series: s, Out: out, Mode: ModePaid, Exec: f, Workers: 4}
+	err := r.RunAll(context.Background())
+	if !errors.Is(err, ErrHuntRefused) {
+		t.Fatalf("want ErrHuntRefused, got %v", err)
+	}
+	if cancelled.Load() == 0 {
+		t.Fatal("expected sibling library contexts to be cancelled on ErrHuntRefused")
+	}
+}
+
+func TestRunnerWorkersValidation(t *testing.T) {
+	s, out := fixture(t)
+	for _, w := range []int{-1, MaxWorkers + 1} {
+		r := &Runner{Series: s, Out: out, Mode: ModeOffline, Exec: newFake(t), Workers: w}
+		if err := r.RunAll(context.Background()); err == nil {
+			t.Errorf("Workers=%d accepted", w)
+		}
+	}
+}
+
+func TestReconCalleesModes(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		seriesMode  string
+		libMode     string
+		wantLDAP    bool
+		wantMarkup  bool
+		wantLibMode string
+	}{
+		{"default off", "", "", false, false, ReconCalleesOff},
+		{"explicit off", ReconCalleesOff, "", false, false, ReconCalleesOff},
+		{"guided", ReconCalleesGuided, "", true, false, ReconCalleesGuided},
+		{"all", ReconCalleesAll, "", true, true, ReconCalleesAll},
+		{"library override", ReconCalleesOff, ReconCalleesGuided, true, false, ReconCalleesGuided},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, out := fixture(t)
+			s.ReconCallees = tc.seriesMode
+			s.Libraries[0].ReconCallees = tc.libMode
+			f := newFake(t)
+			reconArgs := map[string][]string{}
+			var mu sync.Mutex
+			f.onRun = func(_ context.Context, _ string, args []string) error {
+				if args[0] == "recon" {
+					mu.Lock()
+					reconArgs[flagVal(args, "-property")] = append([]string(nil), args...)
+					mu.Unlock()
+				}
+				return nil
+			}
+			r := &Runner{Series: s, Out: out, Mode: ModeOffline, Exec: f}
+			if err := r.RunAll(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if got := contains(reconArgs["ldap-filter-injection"], "-callees"); got != tc.wantLDAP {
+				t.Errorf("ldap -callees = %v, want %v (args=%v)", got, tc.wantLDAP, reconArgs["ldap-filter-injection"])
+			}
+			if got := contains(reconArgs["markup-injection"], "-callees"); got != tc.wantMarkup {
+				t.Errorf("markup -callees = %v, want %v (args=%v)", got, tc.wantMarkup, reconArgs["markup-injection"])
+			}
+			var lr LibraryRun
+			if _, err := loadRecord(filepath.Join(out, "ldap", "library.json"), &lr); err != nil {
+				t.Fatal(err)
+			}
+			if lr.ReconCallees != tc.wantLibMode {
+				t.Errorf("library.json recon_callees = %q, want %q", lr.ReconCallees, tc.wantLibMode)
+			}
+		})
+	}
+
+	// Invalid recon_callees values must be rejected by LoadSeries.
+	s, _ := fixture(t)
+	dir := filepath.Dir(s.Path("series.json"))
+	raw, _ := os.ReadFile(s.Path("series.json"))
+	bad := strings.Replace(string(raw), `"scan_wave_units": 2,`, `"scan_wave_units": 2, "recon_callees": "bogus",`, 1)
+	p := filepath.Join(dir, "bad-callees.json")
+	must(t, os.WriteFile(p, []byte(bad), 0o644))
+	if _, err := LoadSeries(p); err == nil || !strings.Contains(err.Error(), "recon_callees") {
+		t.Fatalf("invalid recon_callees accepted: %v", err)
+	}
+}
+
+func TestReportHuntModelAndReconCalleesProvenance(t *testing.T) {
+	s, out := multiLibFixture(t, 2)
+	dir := filepath.Dir(s.Path("series.json"))
+	must(t, os.WriteFile(filepath.Join(dir, "hunt.json"), []byte(`{"model":"anthropic/claude-sonnet-4.6","provider":"anthropic"}`), 0o644))
+	must(t, os.WriteFile(filepath.Join(dir, "glm.json"), []byte(`{"model":"z-ai/glm-5","provider":"z-ai"}`), 0o644))
+	s.Libraries[1].HuntModel = "glm.json"
+	s.Libraries[1].ReconCallees = ReconCalleesGuided
+
+	f := newFake(t)
+	r := &Runner{Series: s, Out: out, Mode: ModePaid, Exec: f}
+	if err := r.RunAll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Check persisted run records carry effective hunt_model.
+	var cveRec CVERun
+	must(t, func() error {
+		_, err := loadRecord(filepath.Join(out, "lib2", "CVE-2099-0002", "run.json"), &cveRec)
+		return err
+	}())
+	if cveRec.HuntModel != "z-ai/glm-5 (z-ai)" {
+		t.Fatalf("CVERun.HuntModel = %q, want z-ai/glm-5 (z-ai)", cveRec.HuntModel)
+	}
+	var scanRec ScanRun
+	must(t, func() error {
+		_, err := loadRecord(filepath.Join(out, "lib2", "scan", "scan.json"), &scanRec)
+		return err
+	}())
+	if scanRec.HuntModel != "z-ai/glm-5 (z-ai)" {
+		t.Fatalf("ScanRun.HuntModel = %q, want z-ai/glm-5 (z-ai)", scanRec.HuntModel)
+	}
+
+	rep, err := BuildReport(s, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.HuntModel != "anthropic/claude-sonnet-4.6 (anthropic)" || rep.ReconCallees != ReconCalleesOff {
+		t.Fatalf("series report provenance: model=%q callees=%q", rep.HuntModel, rep.ReconCallees)
+	}
+	if rep.Libraries[0].HuntModel != "anthropic/claude-sonnet-4.6 (anthropic)" || rep.Libraries[0].HuntModelOverride || rep.Libraries[0].ReconCallees != ReconCalleesOff {
+		t.Fatalf("lib1 provenance: %+v", rep.Libraries[0])
+	}
+	if rep.Libraries[1].HuntModel != "z-ai/glm-5 (z-ai)" || !rep.Libraries[1].HuntModelOverride || rep.Libraries[1].ReconCallees != ReconCalleesGuided {
+		t.Fatalf("lib2 provenance: %+v", rep.Libraries[1])
+	}
+	if rep.CVEs[0].HuntModelOverride || !rep.CVEs[1].HuntModelOverride || rep.CVEs[1].HuntModel != "z-ai/glm-5 (z-ai)" {
+		t.Fatalf("CVE provenance: %+v / %+v", rep.CVEs[0], rep.CVEs[1])
+	}
+
+	// JSON round-trip check.
+	j, err := json.Marshal(rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(j), `"hunt_model_override":true`) || !strings.Contains(string(j), `"recon_callees":"guided"`) {
+		t.Fatalf("JSON missing provenance fields: %s", j)
+	}
+
+	// Markdown golden checks: default header, lib1 unflagged, lib2 flagged as override + guided.
+	var md bytes.Buffer
+	must(t, rep.WriteMarkdown(&md))
+	got := md.String()
+	for _, want := range []string{
+		"default Hunt model: anthropic/claude-sonnet-4.6 (anthropic); recon_callees: off.",
+		"| anthropic/claude-sonnet-4.6 (anthropic) | off |",
+		"| z-ai/glm-5 (z-ai) (override) | guided |",
+		"| z-ai/glm-5 (z-ai) (override) |",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("markdown lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "anthropic/claude-sonnet-4.6 (anthropic) (override)") {
+		t.Errorf("default model falsely flagged as override:\n%s", got)
 	}
 }
