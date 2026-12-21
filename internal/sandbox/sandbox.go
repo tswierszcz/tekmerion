@@ -92,12 +92,23 @@ const oomPrelude = `echo 500 > /proc/self/oom_score_adj && exec "$@"`
 
 var tools = []string{"systemd-run", "systemctl", "prlimit", "bwrap"}
 
-// Available reports a missing decisive tool.
+// Available reports a missing decisive tool or an unreachable systemd user
+// manager.
 func Available() error {
 	for _, t := range tools {
 		if _, err := exec.LookPath(t); err != nil {
 			return fmt.Errorf("sandbox tool %s unavailable: %w", t, err)
 		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "systemd-run", "--user", "--scope", "--quiet", "--collect", "true").CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg != "" {
+			return fmt.Errorf("systemd user manager unavailable: %w (%s)", err, msg)
+		}
+		return fmt.Errorf("systemd user manager unavailable: %w", err)
 	}
 	return nil
 }

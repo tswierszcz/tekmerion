@@ -1,5 +1,28 @@
 # Tekmerion Solution Audit
 
+## Audit Update (2026-12-20)
+
+Reviewed on `main` at commit `2f3253f` (PR #132; ~32.4k LOC production Go + ~17.0k LOC tests across `cmd/` and `internal/`). Module dependencies remain minimal (`github.com/mattn/go-sqlite3` only).
+
+### 1. Closure of 2026-12-03 Audit Items
+
+All P0–P3 gaps from the 2026-12-03 audit have been closed:
+
+- **Harness & Oracles (O1–O9):** `internal/harness` now supports static method calls, typed parameter coercion (`#129`), `surface-disclosure` render mode for O2 (`#128`), SLF4J capture binding for O5b (`#131`), `sentinel-bytes` for O4, `{{marker}}` placeholders for O5, and `expose_runtime_type` / benign+breakout probes for O9 (`#122`, `#124`). All nine host-evaluated oracle families (O1–O9) are implemented and tested.
+- **OWASP Waves 1–5 Coverage:** `internal/recon/catalogue.json` (`properties-11`) covers 18 observable JVM properties with negative controls (`testdata/controls/`) and 53 labelled corpus entries (`testdata/corpus/`). Held-out pre-fix / post-fix pilots confirmed across Waves 1–5.
+- **Reliability, Intake, CLI & Benchmark Infrastructure:** Provider-side `json_schema`, non-`stop` completion retry (`#130`), negation-aware disqualifiers (`tekmerion-decision-rules-5`), CVE/JAR intake (`confirm_cve` / `confirm_and_find_variants`), `OW-3` Ariadne sanitizer vertex cut, `OW-10` scorecard routing + optional second verifier, split CLI (`cmd/tekmerion/{main,pipeline,ledger,tools,bench}.go`), and full benchmark orchestration (`internal/bench`, `bench-run`, `bench-report`, `bench-score`, `bench-spec`, including `located ±1` scoring `#126`) are in place.
+
+### 2. Remaining Pre-Benchmark Focus (`docs/PRE_BENCHMARK_PLAN.md`)
+
+Rather than adding further platform breadth, work is gated on running the 20-library benchmark against Mythos (`docs/BENCHMARK_PLAN.md`). Four focused pre-benchmark increments are tracked in `docs/PRE_BENCHMARK_PLAN.md`:
+
+1. **PB-4 (Hygiene & Test Reliability):** Harden `sandbox.Available()` to probe systemd user-manager reachability so headless environments skip cleanly rather than failing, remove stale git worktrees, ignore `/bin/` and `/.cache/`, and synchronize documentation.
+2. **PB-1 (Controlled Concurrency):** Add bounded `-workers` parallelism to `bench-run` (library-level) and `hunt` (wave-level) to bring the 20-library series wall time down from an estimated 20–40 hours.
+3. **PB-2 (Benchmark Observability & `-callees` Parity):** Record and report effective per-library `hunt_model` overrides in `SeriesReport` JSON/Markdown, and expose an explicit `recon_callees` (`off` | `guided` | `all`) setting in `tekmerion-bench-series-1`.
+4. **PB-3 (`DefaultExperimentSpec` Automation):** Add default experiment specs for `outbound-request` (O3), `unsafe-deserialization` (O4), and `resource-exhaustion` (O7) where harness/oracle primitives already exist, while explicitly documenting hand-spec properties.
+
+---
+
 ## Audit Update (2026-12-03)
 
 Reviewed on `main` at commit `5f6fba8` (PR #70, ~19.3k LOC production Go + ~9.0k LOC tests across `cmd/` and `internal/`). All unit tests (`go test ./...`) and `go vet ./...` pass; module dependencies remain minimal (`github.com/mattn/go-sqlite3` only).
