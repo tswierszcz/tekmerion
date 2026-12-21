@@ -223,5 +223,9 @@ func optionalOpenRouter(needed bool, timeoutSeconds int) (llm.Provider, error) {
 	if !needed {
 		return nil, nil
 	}
-	return openrouter.New(openrouter.Config{APIKey: os.Getenv("OPENROUTER_API_KEY"), Timeout: time.Duration(timeoutSeconds) * time.Second})
+	return openrouter.New(openrouter.Config{
+		Endpoint: os.Getenv("OPENROUTER_ENDPOINT"),
+		APIKey:   os.Getenv("OPENROUTER_API_KEY"),
+		Timeout:  time.Duration(timeoutSeconds) * time.Second,
+	})
 }

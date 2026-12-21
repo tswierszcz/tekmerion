@@ -220,7 +220,11 @@ func cmdInfer(ctx context.Context, args []string) error {
 	if _, err := gateway.Parse(taskRaw); err != nil {
 		return err
 	}
-	client, err := openrouter.New(openrouter.Config{APIKey: os.Getenv("OPENROUTER_API_KEY"), Timeout: time.Duration(*timeout) * time.Second})
+	client, err := openrouter.New(openrouter.Config{
+		Endpoint: os.Getenv("OPENROUTER_ENDPOINT"),
+		APIKey:   os.Getenv("OPENROUTER_API_KEY"),
+		Timeout:  time.Duration(*timeout) * time.Second,
+	})
 	if err != nil {
 		return err
 	}
