@@ -137,6 +137,7 @@ func (loopbackListenerOracle) Prepare(_ Case, dir string) (OraclePlan, error) {
 		Secrets:     []string{token, fmt.Sprintf("127.0.0.1:%d", port)},
 		Prelude:     prelude,
 		LoopbackLog: filepath.Join(logDir, "connections.jsonl"),
+		Endpoint:    endpoint,
 	}, nil
 }
 
@@ -173,6 +174,9 @@ func (loopbackListenerOracle) Evaluate(obs OracleInput) Verdict {
 	}
 	return v
 }
+
+// ReadLoopbackLog reads JSONL connection records written by the O3 listener.
+func ReadLoopbackLog(path string) ([]LoopbackConnection, error) { return readLoopbackLog(path) }
 
 // readLoopbackLog reads JSONL connection records written by the O3 listener.
 // An absent file means zero connections were received.

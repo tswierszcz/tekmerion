@@ -56,6 +56,36 @@ func TestRequestAndUsageAccounting(t *testing.T) {
 	}
 }
 
+func TestFromEnvCustomEndpoint(t *testing.T) {
+	called := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		if r.Header.Get("Authorization") != "Bearer corp.jwt.token_1-2" {
+			t.Errorf("unexpected auth header: %q", r.Header.Get("Authorization"))
+		}
+		w.Write([]byte(success))
+	}))
+	defer server.Close()
+
+	t.Setenv("OPENROUTER_ENDPOINT", server.URL)
+	t.Setenv("OPENROUTER_API_KEY", "corp.jwt.token_1-2")
+	client, err := FromEnv()
+	if err != nil {
+		t.Fatalf("FromEnv with custom loopback endpoint failed: %v", err)
+	}
+	if _, err := client.Complete(context.Background(), request()); err != nil {
+		t.Fatalf("Complete failed: %v", err)
+	}
+	if !called {
+		t.Fatal("custom OPENROUTER_ENDPOINT was not called")
+	}
+
+	t.Setenv("OPENROUTER_ENDPOINT", "http://example.com/v1/chat/completions")
+	if _, err := FromEnv(); err == nil {
+		t.Fatal("non-HTTPS non-loopback OPENROUTER_ENDPOINT accepted")
+	}
+}
+
 func TestRequestWithJSONSchema(t *testing.T) {
 	var seen map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

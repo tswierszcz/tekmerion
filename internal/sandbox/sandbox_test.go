@@ -3,7 +3,6 @@ package sandbox
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,9 +17,30 @@ func needSandbox(t *testing.T) {
 	if err := Available(); err != nil {
 		t.Skip(err)
 	}
-	// A scope needs a reachable user manager; skip rather than fail on CI hosts without one.
-	if err := runQuiet("systemd-run", "--user", "--scope", "--quiet", "--collect", "true"); err != nil {
-		t.Skip("systemd user scope unavailable: ", err)
+}
+
+func TestAvailableAndProbeWithoutUserManager(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	t.Setenv("XDG_RUNTIME_DIR", missing)
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+filepath.Join(missing, "bus"))
+
+	err := Available()
+	if err == nil {
+		t.Fatal("Available() succeeded without a reachable systemd user manager")
+	}
+	if !strings.Contains(err.Error(), "systemd user manager unavailable") && !strings.Contains(err.Error(), "sandbox tool") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	c, err := Probe(context.Background(), limits(), filepath.Join(t.TempDir(), "probe"))
+	if err != nil {
+		t.Fatalf("Probe returned hard error: %v", err)
+	}
+	if c.OK {
+		t.Fatal("Probe reported OK when user manager was unavailable")
+	}
+	if c.Error == "" {
+		t.Fatal("Probe did not record capability error")
 	}
 }
 
@@ -104,5 +124,3 @@ func TestRunWriteBoundaryTimeoutAndOutputCap(t *testing.T) {
 		t.Fatalf("output cap not applied: %d %t", len(r.Stdout), r.StdoutTruncated)
 	}
 }
-
-func runQuiet(name string, args ...string) error { return exec.Command(name, args...).Run() }

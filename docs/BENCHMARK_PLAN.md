@@ -205,25 +205,34 @@ Steps 2–6 run from one organiser file, `tekmerion-bench-series-1`
 - One offline `recon -property P` per property per library (new flag: one
   prepared build serves every property; recorded in the Recon manifest),
   ablating every CVE of the library that is an exemplar of P.
-- `tekmerion bench-run -series S -out DIR [-offline] [-only LIB[/CVE]]`:
+- `tekmerion bench-run -series S -out DIR [-offline] [-workers N] [-only LIB[/CVE]]`:
   per library `prepare` (unless given) and one offline Recon per property —
   the library's CVEs that are catalogue exemplars of it are held out
-  (`recon -hold-out-exemplar`, §3); per CVE intake (advisory only) →
-  Hunt → experiment every candidate → validate the reproduced ones →
-  export; then the full scan in waves (`DIR/<lib>/scan/`, record
-  `scan.json`). `-only LIB/CVE` runs that guided run alone, no scan. Each step is a child `tekmerion` process with its own log under
-  `DIR/<lib>/<cve>/`; `run.json` records finished steps, so a rerun
-  continues (an unfinished step is redone from an empty directory, export is
-  redone when a validation finished later). A CVE whose Hunt tasks all
-  failed (refusing gateway, exhausted guardrail) stops the series.
+  (`recon -hold-out-exemplar`, §3); optional `recon_callees` (`off` | `guided` |
+  `all`, default `off`, overridable per library) enables `recon -callees`;
+  optional `-workers N` (`1..8`) runs independent libraries in parallel and
+  `hunt_workers` (`1..8`) forwards `-workers N` to `tekmerion hunt`; per CVE
+  intake (advisory only) → Hunt → experiment every candidate → validate the
+  reproduced ones → export; then the full scan in waves (`DIR/<lib>/scan/`,
+  record `scan.json`). `-only LIB/CVE` runs that guided run alone, no scan. Each
+  step is a child `tekmerion` process with its own log under
+  `DIR/<lib>/<cve>/`; `run.json` records finished steps, so a rerun continues
+  (an unfinished step is redone from an empty directory, export is redone when
+  a validation finished later). A CVE whose Hunt tasks all failed (refusing
+  gateway, exhausted guardrail) cancels in-flight workers and stops the series.
   `-offline` (separate `-out`) is the free check of step 2: builds, Recon per
   property, intake, an offline Hunt plan and the scan plan (units per
   property — at roughly $0.14 per unit with Sonnet, the cost estimate).
 - Experiment spec: the organiser's, else the property's default
   (`harness_from: candidate`, the fix as correction, one ordinary value and
-  one marker payload for the most common sink context, both again against
-  the fix). Defaults exist for the O5 oracles (markup, line, query, filter,
-  XPath, redirect); other properties need a hand-written spec, else their
+  one candidate payload, both again against the fix). Defaults exist for O1
+  (`file-confinement`, `command-execution`), O2 (`file-read-confinement`,
+  `xml-external-entity`), O3 (`outbound-request`, via `{{endpoint}}`), O4
+  (`unsafe-deserialization`, via `sentinel-bytes`), O5 (markup, line, query,
+  filter, XPath, redirect), O7 (`resource-exhaustion`, requiring `scaled_int`
+  or `measure_allocation`), and O9 (`property-path-reflection`). The remaining
+  four properties (`expression-injection`, `trust-verification`,
+  `credential-check`, `crypto-misuse`) need a hand-written spec, else their
   candidates are not experimented. `tekmerion bench-spec -property P -fix
   PATCH` prints the default to start from.
 - `tekmerion bench-report -series S -out DIR [-format markdown|json]`

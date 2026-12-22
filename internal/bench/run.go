@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tswierszcz/tekmerion/internal/intake"
@@ -89,8 +90,10 @@ var ErrHuntRefused = errors.New("every Hunt request failed")
 
 // LibraryRun is the resumable record of one library's shared steps.
 type LibraryRun struct {
-	Library string `json:"library"`
-	Work    string `json:"work"`
+	Library      string `json:"library"`
+	Work         string `json:"work"`
+	HuntModel    string `json:"hunt_model,omitempty"`
+	ReconCallees string `json:"recon_callees,omitempty"`
 	// Recons maps a catalogue property to its offline Recon state: one per
 	// property, shared by the CVE-guided Hunts and the full scan.
 	Recons map[string]string `json:"recons"`
@@ -105,6 +108,7 @@ type CVERun struct {
 	Library    string          `json:"library"`
 	CVE        string          `json:"cve"`
 	Property   string          `json:"property"`
+	HuntModel  string          `json:"hunt_model,omitempty"`
 	HoldOuts   []string        `json:"held_out_exemplars,omitempty"`
 	Recon      string          `json:"recon,omitempty"`
 	Work       string          `json:"work,omitempty"`
@@ -144,6 +148,10 @@ const CVERunSchema = "tekmerion-bench-cve-run-1"
 // it the library's paid work stops and the report says so.
 var MinStepUSD = state.Dollar / 4
 
+// MaxWorkers is the upper bound for concurrent library workers in bench-run
+// and concurrent unit workers in hunt.
+const MaxWorkers = 8
+
 // Runner drives a series. Per library: prepare (unless given) and one
 // offline Recon per catalogue property; then each CVE's guided run (intake
 // → Hunt shown the advisory → experiment every candidate → validate the
@@ -161,12 +169,18 @@ type Runner struct {
 	// Only limits the run to these libraries or library/CVE pairs. A
 	// library/CVE pair runs that CVE's guided run only, no full scan.
 	Only []string
-	Now  func() time.Time
+	// Workers bounds concurrent library runs (0 or 1: sequential; max MaxWorkers).
+	Workers int
+	Now     func() time.Time
+
+	logMu sync.Mutex
 }
 
 func (r *Runner) logf(format string, a ...any) {
 	if r.Log != nil {
+		r.logMu.Lock()
 		fmt.Fprintf(r.Log, format+"\n", a...)
+		r.logMu.Unlock()
 	}
 }
 
@@ -200,10 +214,17 @@ func (r *Runner) scanSelected(l *Library) bool {
 }
 
 // RunAll runs every selected library. A step that fails is recorded and the
-// series goes on; ErrHuntRefused stops it.
+// series goes on; ErrHuntRefused cancels the shared context and stops it.
 func (r *Runner) RunAll(ctx context.Context) error {
 	if r.Mode != ModeOffline && r.Mode != ModePaid {
 		return fmt.Errorf("mode %q must be offline or paid", r.Mode)
+	}
+	workers := r.Workers
+	if workers == 0 {
+		workers = 1
+	}
+	if workers < 1 || workers > MaxWorkers {
+		return fmt.Errorf("workers %d must be in 1..%d", workers, MaxWorkers)
 	}
 	if r.Now == nil {
 		r.Now = time.Now
@@ -221,7 +242,13 @@ func (r *Runner) RunAll(ctx context.Context) error {
 	if err := r.checkMode(); err != nil {
 		return err
 	}
-	var failed []string
+	type libWork struct {
+		idx  int
+		lib  *Library
+		todo []PackageCVE
+		scan bool
+	}
+	var work []libWork
 	for i := range r.Series.Libraries {
 		l := &r.Series.Libraries[i]
 		var todo []PackageCVE
@@ -234,30 +261,97 @@ func (r *Runner) RunAll(ctx context.Context) error {
 		if len(todo) == 0 && !scan {
 			continue
 		}
-		lr, err := r.library(ctx, l)
-		if err != nil {
-			r.logf("%s: %v", l.ID, err)
-			failed = append(failed, l.ID)
-			continue
+		work = append(work, libWork{idx: len(work), lib: l, todo: todo, scan: scan})
+	}
+	if len(work) == 0 {
+		return nil
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		mu       sync.Mutex
+		abortErr error
+	)
+	recordAbort := func(err error) {
+		mu.Lock()
+		if abortErr == nil || (errors.Is(err, ErrHuntRefused) && !errors.Is(abortErr, ErrHuntRefused)) {
+			abortErr = err
 		}
-		for _, c := range todo {
-			if err := r.cve(ctx, l, lr, c); err != nil {
-				if errors.Is(err, ErrHuntRefused) || ctx.Err() != nil {
-					return fmt.Errorf("%s/%s: %w", l.ID, c.ID, err)
+		mu.Unlock()
+		cancel()
+	}
+
+	libFailed := make([][]string, len(work))
+	runOne := func(item libWork) {
+		if runCtx.Err() != nil {
+			return
+		}
+		l := item.lib
+		lr, err := r.library(runCtx, l)
+		if err != nil {
+			if runCtx.Err() != nil {
+				recordAbort(fmt.Errorf("%s: %w", l.ID, err))
+				return
+			}
+			r.logf("%s: %v", l.ID, err)
+			libFailed[item.idx] = append(libFailed[item.idx], l.ID)
+			return
+		}
+		for _, c := range item.todo {
+			if runCtx.Err() != nil {
+				return
+			}
+			if err := r.cve(runCtx, l, lr, c); err != nil {
+				if errors.Is(err, ErrHuntRefused) || runCtx.Err() != nil {
+					recordAbort(fmt.Errorf("%s/%s: %w", l.ID, c.ID, err))
+					return
 				}
 				r.logf("%s/%s: %v", l.ID, c.ID, err)
-				failed = append(failed, l.ID+"/"+c.ID)
+				libFailed[item.idx] = append(libFailed[item.idx], l.ID+"/"+c.ID)
 			}
 		}
-		if scan {
-			if err := r.scan(ctx, l, lr); err != nil {
-				if errors.Is(err, ErrHuntRefused) || ctx.Err() != nil {
-					return fmt.Errorf("%s scan: %w", l.ID, err)
+		if item.scan && runCtx.Err() == nil {
+			if err := r.scan(runCtx, l, lr); err != nil {
+				if errors.Is(err, ErrHuntRefused) || runCtx.Err() != nil {
+					recordAbort(fmt.Errorf("%s scan: %w", l.ID, err))
+					return
 				}
 				r.logf("%s scan: %v", l.ID, err)
-				failed = append(failed, l.ID+" scan")
+				libFailed[item.idx] = append(libFailed[item.idx], l.ID+" scan")
 			}
 		}
+	}
+
+	pool := min(workers, len(work))
+	jobs := make(chan libWork, len(work))
+	for _, w := range work {
+		jobs <- w
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	for range pool {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for item := range jobs {
+				if runCtx.Err() != nil {
+					return
+				}
+				runOne(item)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if abortErr != nil {
+		return abortErr
+	}
+	var failed []string
+	for _, f := range libFailed {
+		failed = append(failed, f...)
 	}
 	if len(failed) > 0 {
 		return fmt.Errorf("unfinished: %s (rerun to continue)", strings.Join(failed, ", "))
@@ -320,6 +414,8 @@ func (r *Runner) library(ctx context.Context, l *Library) (*LibraryRun, error) {
 	if _, err := loadRecord(recPath, lr); err != nil {
 		return nil, err
 	}
+	lr.HuntModel = r.Series.HuntModelLabelOf(l)
+	lr.ReconCallees = r.Series.ReconCalleesOf(l)
 	save := func() error { return writeJSON(recPath, lr) }
 	if l.PreparedWork != "" {
 		lr.Work = r.Series.Path(l.PreparedWork)
@@ -348,6 +444,9 @@ func (r *Runner) recon(ctx context.Context, l *Library, lr *LibraryRun, property
 	if err := step(lr.Steps, key, state, save, func() error {
 		r.logf("%s: %s", l.ID, key)
 		args := []string{"recon", "-work", lr.Work, "-ariadne", r.Series.Path(r.Series.Ariadne), "-state", state, "-offline", "-property", property}
+		if r.Series.UseReconCallees(l, property) {
+			args = append(args, "-callees")
+		}
 		if r.Series.ReconMaxContextBytes > 0 {
 			args = append(args, "-max-context-bytes", strconv.Itoa(r.Series.ReconMaxContextBytes))
 		}
@@ -449,6 +548,7 @@ func (r *Runner) cve(ctx context.Context, l *Library, lr *LibraryRun, c PackageC
 		return err
 	}
 	rec.Mode, rec.Library, rec.CVE, rec.Property = r.Mode, l.ID, c.ID, o.Property
+	rec.HuntModel = r.Series.HuntModelLabelOf(l)
 	rec.HoldOuts = LibraryHoldOuts(l, o.Property)
 	rec.Work = lr.Work
 	rec.Errors = nil
@@ -574,6 +674,9 @@ func (r *Runner) hunt(ctx context.Context, args []string, log, h, reportPath str
 		args = append(args, "-offline")
 	} else {
 		args = append(args, "-model", r.Series.HuntModelOf(l), "-prices", r.Series.Path(r.Series.Prices))
+	}
+	if r.Series.HuntWorkers > 1 {
+		args = append(args, "-workers", strconv.Itoa(r.Series.HuntWorkers))
 	}
 	if err := r.Exec.Run(ctx, log, args...); err != nil {
 		return "", err

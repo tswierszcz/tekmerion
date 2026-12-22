@@ -32,41 +32,48 @@ const (
 
 // SeriesReport is the benchmark report over a series run.
 type SeriesReport struct {
-	Schema    string          `json:"schema_version"`
-	Mode      string          `json:"mode"`
-	Tool      string          `json:"external_tool"`
-	CVEs      []CVEReport     `json:"cves"`
-	Libraries []LibraryReport `json:"libraries"`
-	Totals    Totals          `json:"totals"`
+	Schema       string          `json:"schema_version"`
+	Mode         string          `json:"mode"`
+	Tool         string          `json:"external_tool"`
+	HuntModel    string          `json:"hunt_model,omitempty"`
+	ReconCallees string          `json:"recon_callees,omitempty"`
+	CVEs         []CVEReport     `json:"cves"`
+	Libraries    []LibraryReport `json:"libraries"`
+	Totals       Totals          `json:"totals"`
 }
 
 // CVEReport is one CVE's row: both tools against the organiser's fix.
 type CVEReport struct {
-	Library     string       `json:"library"`
-	CVE         string       `json:"cve"`
-	Property    string       `json:"property"`
-	HeldOut     bool         `json:"held_out_exemplar,omitempty"`
-	FixMethods  []string     `json:"fix_methods"`
-	FixCallers  []string     `json:"fix_callers"`
-	Stage       string       `json:"tekmerion_stage"`
-	T           ToolSummary  `json:"tekmerion"`
-	External    *ToolSummary `json:"external,omitempty"`
-	CostUSD     string       `json:"tekmerion_cost_usd"`
-	WallSeconds int64        `json:"wall_seconds"`
-	Spec        string       `json:"experiment_spec_source,omitempty"`
-	Notes       []string     `json:"notes"`
-	Score       *Score       `json:"score,omitempty"`
+	Library           string       `json:"library"`
+	CVE               string       `json:"cve"`
+	Property          string       `json:"property"`
+	HuntModel         string       `json:"hunt_model,omitempty"`
+	HuntModelOverride bool         `json:"hunt_model_override,omitempty"`
+	HeldOut           bool         `json:"held_out_exemplar,omitempty"`
+	FixMethods        []string     `json:"fix_methods"`
+	FixCallers        []string     `json:"fix_callers"`
+	Stage             string       `json:"tekmerion_stage"`
+	T                 ToolSummary  `json:"tekmerion"`
+	External          *ToolSummary `json:"external,omitempty"`
+	CostUSD           string       `json:"tekmerion_cost_usd"`
+	WallSeconds       int64        `json:"wall_seconds"`
+	Spec              string       `json:"experiment_spec_source,omitempty"`
+	Notes             []string     `json:"notes"`
+	Score             *Score       `json:"score,omitempty"`
 }
 
 // LibraryReport is one library's whole search by both tools. Extras are the
 // results that locate no CVE of the library: findings of the full scan, to
 // be adjudicated (Tekmerion's carry their oracle and validation labels).
 type LibraryReport struct {
-	Library        string `json:"library"`
-	ExternalSARIF  bool   `json:"external_sarif"`
-	ExternalResult int    `json:"external_results"`
-	ExternalExtra  int    `json:"external_extra"`
-	SkippedResults int    `json:"external_skipped_results"`
+	Library           string `json:"library"`
+	HuntModel         string `json:"hunt_model,omitempty"`
+	HuntModelOverride bool   `json:"hunt_model_override,omitempty"`
+	ReconCallees      string `json:"recon_callees,omitempty"`
+	ExternalSARIF     bool   `json:"external_sarif"`
+	ExternalResult    int    `json:"external_results"`
+	ExternalExtra     int    `json:"external_extra"`
+	SkippedResults    int    `json:"external_skipped_results"`
 
 	TBudgetUSD       string           `json:"tekmerion_budget_usd"`
 	TCostUSD         string           `json:"tekmerion_cost_usd"`
@@ -119,7 +126,12 @@ type Totals struct {
 // Offline: it runs no model and no experiment, so it can be rerun whenever
 // the external results arrive.
 func BuildReport(s *Series, out string) (*SeriesReport, error) {
-	rep := &SeriesReport{Schema: SeriesReportSchema, Tool: s.Tool(), CVEs: []CVEReport{}, Libraries: []LibraryReport{}}
+	defaultModel := s.DefaultHuntModelLabel()
+	defaultCallees := s.ReconCallees
+	if defaultCallees == "" {
+		defaultCallees = ReconCalleesOff
+	}
+	rep := &SeriesReport{Schema: SeriesReportSchema, Tool: s.Tool(), HuntModel: defaultModel, ReconCallees: defaultCallees, CVEs: []CVEReport{}, Libraries: []LibraryReport{}}
 	if b, err := os.ReadFile(filepath.Join(out, "mode")); err == nil {
 		rep.Mode = strings.TrimSpace(string(b))
 	}
@@ -128,7 +140,26 @@ func BuildReport(s *Series, out string) (*SeriesReport, error) {
 	graphs := map[string]Callers{}
 	for i := range s.Libraries {
 		l := &s.Libraries[i]
-		lr := LibraryReport{Library: l.ID, TBudgetUSD: s.Budget(l).String(), Scan: []PropertyReport{}, TExtras: []Scored{}}
+		lr := LibraryReport{
+			Library:      l.ID,
+			HuntModel:    s.HuntModelLabelOf(l),
+			ReconCallees: s.ReconCalleesOf(l),
+			TBudgetUSD:   s.Budget(l).String(),
+			Scan:         []PropertyReport{},
+			TExtras:      []Scored{},
+		}
+		var libRec LibraryRun
+		if ok, err := loadRecord(filepath.Join(out, l.ID, "library.json"), &libRec); err != nil {
+			return nil, fmt.Errorf("library %s: %w", l.ID, err)
+		} else if ok {
+			if libRec.HuntModel != "" {
+				lr.HuntModel = libRec.HuntModel
+			}
+			if libRec.ReconCallees != "" {
+				lr.ReconCallees = libRec.ReconCallees
+			}
+		}
+		lr.HuntModelOverride = s.HuntModelOverridden(l) || (lr.HuntModel != "" && defaultModel != "" && lr.HuntModel != defaultModel)
 		var ext []Result
 		if l.ExternalSARIF != "" {
 			raw, err := os.ReadFile(s.Path(l.ExternalSARIF))
@@ -313,7 +344,9 @@ func libraryResults(s *Series, out string, l *Library) (libResults, error) {
 }
 
 func cveReport(s *Series, out string, l *Library, id string, o OrganiserCVE, lt libResults, ext []Result, graphs map[string]Callers) (CVEReport, error) {
-	row := CVEReport{Library: l.ID, CVE: id, Property: o.Property, Stage: StageNotRun, T: ToolSummary{Tool: "tekmerion"}, CostUSD: "0", Notes: []string{}, FixMethods: []string{}, FixCallers: []string{}}
+	defaultModel := s.DefaultHuntModelLabel()
+	row := CVEReport{Library: l.ID, CVE: id, Property: o.Property, HuntModel: s.HuntModelLabelOf(l), Stage: StageNotRun, T: ToolSummary{Tool: "tekmerion"}, CostUSD: "0", Notes: []string{}, FixMethods: []string{}, FixCallers: []string{}}
+	row.HuntModelOverride = s.HuntModelOverridden(l) || (row.HuntModel != "" && defaultModel != "" && row.HuntModel != defaultModel)
 	row.HeldOut = len(HoldOuts(o.Property, id)) > 0
 	if o.Note != "" {
 		row.Notes = append(row.Notes, o.Note)
@@ -322,6 +355,10 @@ func cveReport(s *Series, out string, l *Library, id string, o OrganiserCVE, lt 
 	ok, err := loadRecord(filepath.Join(out, l.ID, id, "run.json"), &rec)
 	if err != nil {
 		return row, err
+	}
+	if ok && rec.HuntModel != "" {
+		row.HuntModel = rec.HuntModel
+		row.HuntModelOverride = s.HuntModelOverridden(l) || (defaultModel != "" && row.HuntModel != defaultModel)
 	}
 	patch, err := os.ReadFile(s.Path(o.FixPatch))
 	if err != nil {
@@ -469,10 +506,10 @@ func (r *SeriesReport) WriteMarkdown(w io.Writer) error {
 	ext := r.Tool
 	p := func(format string, a ...any) { fmt.Fprintf(w, format, a...) }
 	p("# Benchmark — Tekmerion vs %s\n\n", ext)
-	p("Mode: %s. Both tools search each whole library; the CVE list is a hint and the known ground truth. A result is *located* when it points at a line the organiser's fix changes or into a method that contains one; *proven* when located and labelled `confirmed` (reproduced by an oracle and independently validated). The *±1* columns also count a result in a direct caller of a fix method (one hop up the call graph: the call site whose argument reaches the fixed callee). Stage: where Tekmerion proved the CVE or lost it. *Extra*: results that locate no listed CVE, not even ±1 — the rest of the search, to adjudicate.\n\n", r.Mode)
+	p("Mode: %s; default Hunt model: %s; recon_callees: %s. Both tools search each whole library; the CVE list is a hint and the known ground truth. A result is *located* when it points at a line the organiser's fix changes or into a method that contains one; *proven* when located and labelled `confirmed` (reproduced by an oracle and independently validated). The *±1* columns also count a result in a direct caller of a fix method (one hop up the call graph: the call site whose argument reaches the fixed callee). Stage: where Tekmerion proved the CVE or lost it. *Extra*: results that locate no listed CVE, not even ±1 — the rest of the search, to adjudicate.\n\n", r.Mode, dash(r.HuntModel), dash(r.ReconCallees))
 	p("## Listed CVEs\n\n")
-	p("| Library | CVE | Property | T stage | T located | T proven | T located ±1 | T proven ±1 | T guided cost (USD) | %s located | %s located ±1 | Spec |\n", ext, ext)
-	p("|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	p("| Library | CVE | Property | T stage | T located | T proven | T located ±1 | T proven ±1 | T guided cost (USD) | %s located | %s located ±1 | Spec | Hunt model |\n", ext, ext)
+	p("|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, c := range r.CVEs {
 		e, en := "—", "—"
 		if c.External != nil {
@@ -482,11 +519,11 @@ func (r *SeriesReport) WriteMarkdown(w io.Writer) error {
 		if c.HeldOut {
 			prop += " (held-out exemplar)"
 		}
-		p("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", c.Library, c.CVE, prop, c.Stage,
-			yesNo(c.T.Located > 0), yesNo(c.T.Proven > 0), yesNo(c.T.Near > 0), yesNo(c.T.NearProven > 0), usd(c.CostUSD), e, en, dash(c.Spec))
+		p("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", c.Library, c.CVE, prop, c.Stage,
+			yesNo(c.T.Located > 0), yesNo(c.T.Proven > 0), yesNo(c.T.Near > 0), yesNo(c.T.NearProven > 0), usd(c.CostUSD), e, en, dash(c.Spec), modelCell(c.HuntModel, c.HuntModelOverride))
 	}
 	t := r.Totals
-	p("| **total** | %d | | | %d | %d | %d | %d | | %d / %d | %d / %d | |\n\n", t.CVEs, t.TLocated, t.TProven, t.TNear, t.TNearProven, t.ExternalLocated, t.ExternalCVEs, t.ExternalNear, t.ExternalCVEs)
+	p("| **total** | %d | | | %d | %d | %d | %d | | %d / %d | %d / %d | | |\n\n", t.CVEs, t.TLocated, t.TProven, t.TNear, t.TNearProven, t.ExternalLocated, t.ExternalCVEs, t.ExternalNear, t.ExternalCVEs)
 	stages := make([]string, 0, len(t.Stages))
 	for s := range t.Stages {
 		stages = append(stages, s)
@@ -499,16 +536,16 @@ func (r *SeriesReport) WriteMarkdown(w io.Writer) error {
 	p(" wall %ds (guided runs and scans; prepare and Recon excluded).\n\n", t.WallSeconds)
 
 	p("## Whole library\n\n")
-	p("| Library | T results | T extra | T extra reproduced | T extra confirmed | T cost / budget (USD) | %s SARIF | %s results | %s extra | skipped |\n", ext, ext, ext)
-	p("|---|---|---|---|---|---|---|---|---|---|\n")
+	p("| Library | T results | T extra | T extra reproduced | T extra confirmed | T cost / budget (USD) | %s SARIF | %s results | %s extra | skipped | Hunt model | recon_callees |\n", ext, ext, ext)
+	p("|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, l := range r.Libraries {
 		e := "| not yet | | | "
 		if l.ExternalSARIF {
 			e = fmt.Sprintf("| yes | %d | %d | %d ", l.ExternalResult, l.ExternalExtra, l.SkippedResults)
 		}
-		p("| %s | %d | %d | %d | %d | %s / %s %s|\n", l.Library, l.TResults, l.TExtra, l.TExtraReproduced, l.TExtraConfirmed, usd(l.TCostUSD), usd(l.TBudgetUSD), e)
+		p("| %s | %d | %d | %d | %d | %s / %s %s| %s | %s |\n", l.Library, l.TResults, l.TExtra, l.TExtraReproduced, l.TExtraConfirmed, usd(l.TCostUSD), usd(l.TBudgetUSD), e, modelCell(l.HuntModel, l.HuntModelOverride), dash(l.ReconCallees))
 	}
-	p("| **total** | | %d | | %d | %s | | | %d | |\n\n", t.TExtra, t.TExtraConfirmed, t.CostUSD, t.ExternalExtra)
+	p("| **total** | | %d | | %d | %s | | | %d | | | |\n\n", t.TExtra, t.TExtraConfirmed, t.CostUSD, t.ExternalExtra)
 
 	p("## Tekmerion full-scan coverage\n\n")
 	for _, l := range r.Libraries {
@@ -576,4 +613,14 @@ func dash(s string) string {
 		return "—"
 	}
 	return s
+}
+
+func modelCell(model string, override bool) string {
+	if model == "" {
+		return "—"
+	}
+	if override {
+		return model + " (override)"
+	}
+	return model
 }

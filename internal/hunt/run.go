@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -912,9 +914,28 @@ func completedRaw(ctx context.Context, s *state.Store, snap *state.Snapshot, t s
 	return nil, fmt.Errorf("missing completed Hunt evidence")
 }
 
-// Resume completes each Hunt/triage pair before admitting the next paid task.
-// Completed model output is revalidated without another model request.
+// MaxWorkers is the maximum number of concurrent Hunt unit workers in a wave.
+const MaxWorkers = 8
+
+// Resume completes each Hunt/triage pair sequentially before admitting the next
+// paid task. Completed model output is revalidated without another model request.
 func Resume(ctx context.Context, dir string, provider llm.Provider, q ariadne.Querier) error {
+	return ResumeWorkers(ctx, dir, provider, q, 1)
+}
+
+// ResumeWorkers executes unfinished Hunt/triage unit pairs with up to workers
+// concurrent goroutines (0 or 1: sequential; max MaxWorkers). Budget admission,
+// task leasing and settlement stay serialized in SQLite, while model calls and
+// local triage run concurrently across independent units. If a worker hits
+// state.ErrBudget while other workers have unsettled reservations in flight, it
+// waits for them to settle before retrying or halting the wave.
+func ResumeWorkers(ctx context.Context, dir string, provider llm.Provider, q ariadne.Querier, workers int) error {
+	if workers == 0 {
+		workers = 1
+	}
+	if workers < 1 || workers > MaxWorkers {
+		return fmt.Errorf("hunt workers %d must be in 1..%d", workers, MaxWorkers)
+	}
 	s, err := state.Open(ctx, dir)
 	if err != nil {
 		return err
@@ -951,96 +972,193 @@ func Resume(ctx context.Context, dir string, provider llm.Provider, q ariadne.Qu
 			return err
 		}
 	}
-	for _, job := range m.Jobs {
-		snap, err = s.Snapshot(ctx)
-		if err != nil {
-			return err
-		}
-		ht, err := taskByID(snap, job.TaskID)
-		if err != nil {
-			return err
-		}
-		tt, err := taskByID(snap, job.TriageID)
-		if err != nil {
-			return err
-		}
-		if tt.Status == "completed" {
-			continue
-		}
-		if tt.Status == "failed" {
-			return fmt.Errorf("Hunt triage failed; inspect immutable diagnostics")
-		}
-		var c Context
-		if err := decode(ctx, s, job.ContextSHA, &c); err != nil {
-			return err
-		}
-		if c.Identity != identity(c) {
-			return fmt.Errorf("saved Hunt context mismatch")
-		}
-		if ht.Status == "failed" {
-			if err := blockFailedUnit(ctx, s, job, c); err != nil {
+	if len(m.Jobs) == 0 {
+		return nil
+	}
+	if workers == 1 || len(m.Jobs) == 1 {
+		for _, job := range m.Jobs {
+			if err := runJob(ctx, s, snap.Run.ID, m, property, job, provider, q); err != nil {
 				return err
 			}
-			continue
 		}
-		var raw []byte
-		if ht.Status == "completed" {
-			raw, err = completedRaw(ctx, s, snap, ht)
-		} else if ht.Paid {
-			if provider == nil {
-				return fmt.Errorf("unfinished paid Hunt needs a model provider")
+		return nil
+	}
+
+	var (
+		mu         sync.Mutex
+		cond       = sync.NewCond(&mu)
+		inFlight   int
+		settledSeq uint64
+		stopErr    error
+	)
+	doneWatch := make(chan struct{})
+	defer close(doneWatch)
+	go func() {
+		select {
+		case <-ctx.Done():
+			mu.Lock()
+			cond.Broadcast()
+			mu.Unlock()
+		case <-doneWatch:
+		}
+	}()
+
+	jobs := make(chan Job, len(m.Jobs))
+	for _, job := range m.Jobs {
+		jobs <- job
+	}
+	close(jobs)
+
+	pool := min(workers, len(m.Jobs))
+	var wg sync.WaitGroup
+	for range pool {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for job := range jobs {
+				mu.Lock()
+				if stopErr != nil || ctx.Err() != nil {
+					mu.Unlock()
+					return
+				}
+				inFlight++
+				mu.Unlock()
+
+				for {
+					err := runJob(ctx, s, snap.Run.ID, m, property, job, provider, q)
+					if err == nil {
+						mu.Lock()
+						inFlight--
+						settledSeq++
+						cond.Broadcast()
+						mu.Unlock()
+						break
+					}
+					if errors.Is(err, state.ErrBudget) {
+						mu.Lock()
+						inFlight--
+						if stopErr != nil || ctx.Err() != nil {
+							cond.Broadcast()
+							mu.Unlock()
+							return
+						}
+						if inFlight == 0 {
+							stopErr = err
+							cond.Broadcast()
+							mu.Unlock()
+							return
+						}
+						seq := settledSeq
+						for stopErr == nil && ctx.Err() == nil && settledSeq == seq && inFlight > 0 {
+							cond.Wait()
+						}
+						if stopErr != nil || ctx.Err() != nil {
+							mu.Unlock()
+							return
+						}
+						inFlight++
+						mu.Unlock()
+						continue
+					}
+					mu.Lock()
+					inFlight--
+					if stopErr == nil {
+						stopErr = err
+					}
+					cond.Broadcast()
+					mu.Unlock()
+					return
+				}
 			}
-			r, e := gateway.Execute(ctx, s, ht.ID, provider, func(content string) error { _, err := parseOutput([]byte(content), c, property); return err })
-			err = e
-			if err == nil {
-				raw = []byte(r.Content)
+		}()
+	}
+	wg.Wait()
+	if stopErr != nil {
+		return stopErr
+	}
+	return ctx.Err()
+}
+
+func runJob(ctx context.Context, s *state.Store, runID string, m Manifest, property recon.Property, job Job, provider llm.Provider, q ariadne.Querier) error {
+	snap, err := s.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	ht, err := taskByID(snap, job.TaskID)
+	if err != nil {
+		return err
+	}
+	tt, err := taskByID(snap, job.TriageID)
+	if err != nil {
+		return err
+	}
+	if tt.Status == "completed" {
+		return nil
+	}
+	if tt.Status == "failed" {
+		return fmt.Errorf("Hunt triage failed; inspect immutable diagnostics")
+	}
+	var c Context
+	if err := decode(ctx, s, job.ContextSHA, &c); err != nil {
+		return err
+	}
+	if c.Identity != identity(c) {
+		return fmt.Errorf("saved Hunt context mismatch")
+	}
+	if ht.Status == "failed" {
+		return blockFailedUnit(ctx, s, job, c)
+	}
+	var raw []byte
+	if ht.Status == "completed" {
+		raw, err = completedRaw(ctx, s, snap, ht)
+	} else if ht.Paid {
+		if provider == nil {
+			return fmt.Errorf("unfinished paid Hunt needs a model provider")
+		}
+		r, e := gateway.Execute(ctx, s, ht.ID, provider, func(content string) error { _, err := parseOutput([]byte(content), c, property); return err })
+		err = e
+		if err == nil {
+			raw = []byte(r.Content)
+		}
+	} else {
+		claim, e := s.Claim(ctx, runID, ht.ID, "hunt-local-"+rand.Text(), time.Minute)
+		if e != nil {
+			return e
+		}
+		raw, err = s.Get(ctx, ht.InputSHA)
+		if err != nil {
+			return err
+		}
+		_, err = parseOutput(raw, c, property)
+		if err != nil {
+			if e := s.Finish(ctx, *claim, "failed", ht.InputSHA, err.Error()); e != nil {
+				return e
 			}
 		} else {
-			claim, e := s.Claim(ctx, snap.Run.ID, ht.ID, "hunt-local-"+rand.Text(), time.Minute)
-			if e != nil {
-				return e
-			}
-			raw, err = s.Get(ctx, ht.InputSHA)
-			if err != nil {
-				return err
-			}
-			_, err = parseOutput(raw, c, property)
-			if err != nil {
-				if e := s.Finish(ctx, *claim, "failed", ht.InputSHA, err.Error()); e != nil {
-					return e
-				}
-			} else {
-				err = s.Finish(ctx, *claim, "completed", ht.InputSHA, "")
-			}
-		}
-		if err != nil {
-			// A Hunt task that ended terminally failed (non-retryable model
-			// output, exhausted attempts, invalid recorded output) blocks only its
-			// own unit; budget halts, interruptions and store errors still stop
-			// the wave so that it can be resumed.
-			if failed, e := taskFailed(ctx, s, ht.ID); e != nil {
-				return e
-			} else if !failed {
-				return err
-			}
-			if e := blockFailedUnit(ctx, s, job, c); e != nil {
-				return e
-			}
-			continue
-		}
-		output, err := parseOutput(raw, c, property)
-		if err != nil {
-			return err
-		}
-		claim, err := s.Claim(ctx, snap.Run.ID, tt.ID, "hunt-triage-"+rand.Text(), 5*time.Minute)
-		if err != nil {
-			return err
-		}
-		if err := triage(ctx, s, *claim, m, job, c, output, q); err != nil {
-			return err
+			err = s.Finish(ctx, *claim, "completed", ht.InputSHA, "")
 		}
 	}
-	return nil
+	if err != nil {
+		// A Hunt task that ended terminally failed (non-retryable model
+		// output, exhausted attempts, invalid recorded output) blocks only its
+		// own unit; budget halts, interruptions and store errors still stop
+		// the wave so that it can be resumed.
+		if failed, e := taskFailed(ctx, s, ht.ID); e != nil {
+			return e
+		} else if !failed {
+			return err
+		}
+		return blockFailedUnit(ctx, s, job, c)
+	}
+	output, err := parseOutput(raw, c, property)
+	if err != nil {
+		return err
+	}
+	claim, err := s.Claim(ctx, runID, tt.ID, "hunt-triage-"+rand.Text(), 5*time.Minute)
+	if err != nil {
+		return err
+	}
+	return triage(ctx, s, *claim, m, job, c, output, q)
 }
 
 // FailedUnit is the payload recorded for a planned unit whose Hunt task ended

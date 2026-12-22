@@ -223,6 +223,15 @@ func Start(ctx context.Context, o Options) error {
 	if spec.ExposeRuntimeType && probes != nil {
 		spec.Cases = applyProbes(spec.Cases, probes)
 	}
+	// For bounded-measurement (O7) default specs whose candidate harness
+	// measures thread allocation, switch the unset scaling rule to
+	// amplification mode so allocated_bytes is evaluated instead of wall_ms.
+	if spec.oracleName() == "bounded-measurement" && spec.Scaling == nil && tmpl != nil && tmpl.MeasureAllocation {
+		spec.Scaling = &ScalingRule{Mode: "amplification"}
+		if b, merr := json.Marshal(spec); merr == nil {
+			specRaw = b
+		}
+	}
 	if tmpl != nil {
 		if spec.ExposeRuntimeType || spec.SurfaceDisclosure {
 			// Render-time only: print the resolved object's runtime type for
@@ -313,6 +322,13 @@ func Start(ctx context.Context, o Options) error {
 	_, err = s.Start(ctx, manifestSHA, tasks)
 	return err
 }
+
+// ParseHarnessReport extracts the tekmerion-harness-result-1 line from worker stdout.
+func ParseHarnessReport(stdout []byte) (*HarnessReport, error) { return harnessReport(stdout) }
+
+// ParseAllocatedBytes extracts the allocated_bytes metric printed by a
+// measure_allocation harness.
+func ParseAllocatedBytes(stdout []byte) int64 { return parseAllocatedBytes(stdout) }
 
 // HarnessReport is the harness's own account of the call. It classifies
 // exceptions only; the assertion never depends on it.
@@ -603,7 +619,7 @@ func runCase(ctx context.Context, s *state.Store, dir string, m Manifest, spec S
 	argv := []string{"java", "-XX:-UsePerfData", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xss1m", fmt.Sprintf("-Xmx%dm", spec.HeapMB), "-Djava.io.tmpdir=/tmp",
 		fmt.Sprintf("-Dtekmerion.scale=%d", caseScale),
 		"-cp", strings.Join(cp, ":"), "/harness/" + m.HarnessName, "/case/jail"}
-	argv = append(argv, substituteMarker(c.Args, plan.Marker)...)
+	argv = append(argv, SubstituteEndpoint(substituteMarker(c.Args, plan.Marker), plan.Endpoint)...)
 	argv = append(argv, plan.Args...)
 	mounts := []sandbox.Mount{
 		{Host: target, Path: "/target"},

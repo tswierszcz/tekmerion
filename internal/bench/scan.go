@@ -23,6 +23,7 @@ type ScanRun struct {
 	Schema     string          `json:"schema_version"`
 	Mode       string          `json:"mode"`
 	Library    string          `json:"library"`
+	HuntModel  string          `json:"hunt_model,omitempty"`
 	BudgetUSD  string          `json:"budget_usd"`
 	Properties []PropertyScan  `json:"properties"`
 	Steps      map[string]bool `json:"steps"`
@@ -95,7 +96,7 @@ func (r *Runner) scan(ctx context.Context, l *Library, lr *LibraryRun) error {
 	if _, err := loadRecord(recPath, rec); err != nil {
 		return err
 	}
-	rec.Mode, rec.Library, rec.BudgetUSD = r.Mode, l.ID, r.Series.Budget(l).String()
+	rec.Mode, rec.Library, rec.HuntModel, rec.BudgetUSD = r.Mode, l.ID, r.Series.HuntModelLabelOf(l), r.Series.Budget(l).String()
 	rec.Errors, rec.Exhausted = nil, ""
 	t0 := r.Now()
 	save := func() error { return writeJSON(recPath, rec) }

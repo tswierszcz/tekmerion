@@ -60,12 +60,21 @@ type OraclePlan struct {
 	// oracles. The run substitutes it for MarkerPlaceholder in the case
 	// arguments, so a spec writes a payload around a marker it cannot know.
 	Marker string
+	// Endpoint is the O3 loopback listener URL of this case, empty for other
+	// oracles. The run substitutes it for EndpointPlaceholder in the case
+	// arguments, so a spec can pass a benign URL on normal cases and the live
+	// loopback endpoint on candidate/control cases through case argument 0.
+	Endpoint string
 }
 
 // MarkerPlaceholder stands for the per-case O5 marker in experiment case
 // arguments (W3-2). The spec records the placeholder; only the worker argv of
 // one run carries the concrete marker, so each run and replay mints its own.
 const MarkerPlaceholder = "{{marker}}"
+
+// EndpointPlaceholder stands for the per-case O3 loopback listener URL in
+// experiment case arguments. Only substituted for the loopback-listener oracle.
+const EndpointPlaceholder = "{{endpoint}}"
 
 // substituteMarker returns the case arguments with every MarkerPlaceholder
 // replaced by marker. With no marker the arguments are returned unchanged.
@@ -76,6 +85,19 @@ func substituteMarker(args []string, marker string) []string {
 	out := make([]string, len(args))
 	for i, a := range args {
 		out[i] = strings.ReplaceAll(a, MarkerPlaceholder, marker)
+	}
+	return out
+}
+
+// SubstituteEndpoint returns the case arguments with every EndpointPlaceholder
+// replaced by endpoint. With no endpoint the arguments are returned unchanged.
+func SubstituteEndpoint(args []string, endpoint string) []string {
+	if endpoint == "" {
+		return args
+	}
+	out := make([]string, len(args))
+	for i, a := range args {
+		out[i] = strings.ReplaceAll(a, EndpointPlaceholder, endpoint)
 	}
 	return out
 }
@@ -110,6 +132,9 @@ type Oracle interface {
 	Prepare(c Case, dir string) (OraclePlan, error)
 	Evaluate(obs OracleInput) Verdict
 }
+
+// OracleFor returns the host-evaluated Oracle implementation for name.
+func OracleFor(name string) (Oracle, error) { return selectOracle(name) }
 
 // selectOracle maps an oracle name to its implementation. Ships O1
 // (filesystem-escape), O2 (canary-disclosure), O3 (loopback-listener), O4

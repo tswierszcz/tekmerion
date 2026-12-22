@@ -37,7 +37,9 @@ type Config struct {
 	MaxResponseBytes int64
 }
 
-func FromEnv() (*Client, error) { return New(Config{APIKey: os.Getenv("OPENROUTER_API_KEY")}) }
+func FromEnv() (*Client, error) {
+	return New(Config{Endpoint: os.Getenv("OPENROUTER_ENDPOINT"), APIKey: os.Getenv("OPENROUTER_API_KEY")})
+}
 func New(config Config) (*Client, error) {
 	if config.Endpoint == "" {
 		config.Endpoint = Endpoint
@@ -51,7 +53,7 @@ func New(config Config) (*Client, error) {
 	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
 		return nil, fmt.Errorf("model endpoint requires HTTPS (HTTP allowed only for loopback tests)")
 	}
-	if !regexp.MustCompile(`^[A-Za-z0-9_-]+$`).MatchString(config.APIKey) {
+	if !regexp.MustCompile(`^[A-Za-z0-9._-]+$`).MatchString(config.APIKey) {
 		return nil, fmt.Errorf("OPENROUTER_API_KEY is missing or has unsupported characters")
 	}
 	if config.Timeout == 0 {
