@@ -163,12 +163,21 @@ func contradictions(d *Decision, c Context, o Output) []string {
 	// Static axis vs experiment: Ariadne completed a search from every
 	// occurrence's public entry and proved no path, yet a harness reproduced the
 	// effect. The harness reached the code another way, so the finding is at
-	// most a dormant defect until a public-API path is shown.
+	// most a dormant defect until a public-API path is shown. A harness
+	// rendered from a template that calls a method other than those entries
+	// is such a path: it compiles only against a public method of a public
+	// class, so the searched entries were simply not the way in, and the
+	// static result does not contradict the reproduction. A hand-written
+	// harness (which may use reflection) or a rendered one entering through a
+	// searched entry keeps the rule.
 	if d.Reproduction == "reproduced" && len(c.Static) > 0 {
 		unreached := true
+		enteredBySearched := c.Experiment.GeneratedInvoked == ""
 		for _, st := range c.Static {
 			unreached = unreached && st.Search == "not_found"
+			enteredBySearched = enteredBySearched || st.Entry == c.Experiment.GeneratedInvoked
 		}
+		unreached = unreached && enteredBySearched
 		if unreached {
 			x := "static-unreachable-but-reproduced: the Recon graph proved no path from any public entry while the harness reproduced the effect (dormant until a public-API path is shown)"
 			all, narrow = append(all, x), append(narrow, x)

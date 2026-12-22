@@ -70,8 +70,13 @@ type ExperimentEvidence struct {
 	Scaling      *experiment.ScalingVerdict `json:"scaling,omitempty"`
 	HarnessName  string                     `json:"harness_name"`
 	Harness      string                     `json:"harness_source"`
-	Patch        string                     `json:"correction_patch,omitempty"`
-	Cases        []CaseEvidence             `json:"cases"`
+	// GeneratedInvoked is the method a harness rendered from a template calls
+	// (declaring class#name descriptor); empty for a hand-written harness. A
+	// rendered harness is compiled in the default package, so it compiles only
+	// when that method and its class are public.
+	GeneratedInvoked string         `json:"generated_invoked,omitempty"`
+	Patch            string         `json:"correction_patch,omitempty"`
+	Cases            []CaseEvidence `json:"cases"`
 }
 
 type Static struct {

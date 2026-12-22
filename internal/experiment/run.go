@@ -450,7 +450,7 @@ func Resume(ctx context.Context, dir string) error {
 	if err := decode(ctx, s, capsSHA, &caps); err != nil {
 		return err
 	}
-	oracle, err := selectOracle(spec.oracleName())
+	oracle, err := spec.selectOracle()
 	if err != nil {
 		return err
 	}
@@ -983,7 +983,7 @@ func Replay(ctx context.Context, s *state.Store, dir string, m Manifest, spec Sp
 	if r.CapabilitiesSHA, err = put(ctx, s, caps); err != nil {
 		return nil, err
 	}
-	oracle, err := selectOracle(spec.oracleName())
+	oracle, err := spec.selectOracle()
 	if err != nil {
 		return nil, err
 	}

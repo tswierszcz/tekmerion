@@ -143,7 +143,6 @@ func BuildContext(ctx context.Context, dir string) (Context, *state.Snapshot, er
 			key := fmt.Sprintf("%s|%s|%d|%d", e.Path, e.SHA, e.Start, e.End)
 			if !excerpts[key] {
 				excerpts[key] = true
-				e.ID = fmt.Sprintf("e%d", len(c.Excerpts)+1) // the verifier cites by this id
 				c.Excerpts = append(c.Excerpts, e)
 			}
 		}
@@ -151,6 +150,10 @@ func BuildContext(ctx context.Context, dir string) (Context, *state.Snapshot, er
 	}
 	if len(c.Claims) == 0 {
 		return c, nil, fmt.Errorf("experiment candidate has no recorded occurrence")
+	}
+	c.Excerpts = withoutContainedExcerpts(c.Excerpts)
+	for i := range c.Excerpts {
+		c.Excerpts[i].ID = fmt.Sprintf("e%d", i+1) // the verifier cites by this id
 	}
 	r := snap.Reproductions[0]
 	var a experiment.Assessment
@@ -162,7 +165,7 @@ func BuildContext(ctx context.Context, dir string) (Context, *state.Snapshot, er
 	if err != nil {
 		return c, nil, err
 	}
-	c.Experiment = ExperimentEvidence{Reproduction: r.Outcome, Reason: r.Reason, Property: spec.Property, Oracle: spec.Oracle, Scaling: a.Scaling, HarnessName: m.HarnessName, Harness: string(harness), Cases: []CaseEvidence{}}
+	c.Experiment = ExperimentEvidence{Reproduction: r.Outcome, Reason: r.Reason, Property: spec.Property, Oracle: spec.Oracle, Scaling: a.Scaling, HarnessName: m.HarnessName, Harness: string(harness), GeneratedInvoked: m.GeneratedInvoked, Cases: []CaseEvidence{}}
 	if m.PatchSHA != "" {
 		patch, err := s.Get(ctx, m.PatchSHA)
 		if err != nil {
@@ -187,6 +190,35 @@ func BuildContext(ctx context.Context, dir string) (Context, *state.Snapshot, er
 		return c, nil, fmt.Errorf("verifier context exceeds 96 KiB")
 	}
 	return c, snap, nil
+}
+
+// withoutContainedExcerpts drops each excerpt whose lines lie wholly inside
+// another excerpt of the same file and digest, keeping order. Hunt contexts
+// of a wide class carry the whole class next to excerpts of its methods, and
+// several occurrences repeat them; the covering excerpt already supplies
+// every line a citation of a dropped one could name, so dropping them only
+// keeps the same lines from filling the context budget twice. Of two equal
+// ranges (already de-duplicated upstream unless their kinds differ) the
+// first is kept.
+func withoutContainedExcerpts(in []recon.Excerpt) []recon.Excerpt {
+	out := make([]recon.Excerpt, 0, len(in))
+	for i, e := range in {
+		contained := false
+		for j, f := range in {
+			if i == j || e.Path != f.Path || e.SHA != f.SHA || f.Start > e.Start || f.End < e.End {
+				continue
+			}
+			// f covers e; an equal range drops only the later one.
+			if f.Start < e.Start || f.End > e.End || j < i {
+				contained = true
+				break
+			}
+		}
+		if !contained {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // Start creates a derived validation run: a fresh-worker replay, one
