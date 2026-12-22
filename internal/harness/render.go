@@ -506,17 +506,31 @@ const quoteMethod = `    static String quote(String s) {
 // recordMethod is the invocation handler of {"recorder": ...} stand-ins. Each
 // CharSequence argument is printed after a fixed prefix, so a recorded value
 // never starts a line itself (the line-structure oracle sees a marker at a
-// line start only through a line break inside the value). Object's own
-// methods behave normally; every other call returns a neutral default.
+// line start only through a line break inside the value). A call that passes
+// text with a range, (CharSequence or char[], int, int), records only the
+// range, read as (start, end) the way Appendable#append and an escaper's
+// writeContent(value, begin, end) take it (a recorder stands in for an
+// interface, never for java.io.Writer and its (offset, length)); a range
+// that does not fit the value records the whole value. Without
+// this an escaper that flushes the unescaped run before each escape recorded
+// the whole input once per escape, so the raw text reappeared in a fixed
+// build's output. Object's own methods behave normally; every other call
+// returns a neutral default.
 const recordMethod = `    static Object record(Object proxy, java.lang.reflect.Method m, Object[] args) {
         switch (m.getName()) {
             case "equals": if (m.getParameterCount() == 1) return proxy == args[0]; break;
             case "hashCode": if (m.getParameterCount() == 0) return System.identityHashCode(proxy); break;
             case "toString": if (m.getParameterCount() == 0) return "tekmerion-recorder"; break;
         }
-        if (args != null) {
+        if (args != null && args.length == 3 && (args[0] instanceof CharSequence || args[0] instanceof char[]) && args[1] instanceof Integer && args[2] instanceof Integer) {
+            String v = args[0] instanceof char[] ? new String((char[]) args[0]) : args[0].toString();
+            int a1 = (Integer) args[1], a2 = (Integer) args[2];
+            if (a1 >= 0 && a1 <= a2 && a2 <= v.length()) v = v.substring(a1, a2);
+            System.out.println("tekmerion-recorded " + m.getName() + ": " + v);
+        } else if (args != null) {
             for (Object o : args) {
                 if (o instanceof CharSequence) System.out.println("tekmerion-recorded " + m.getName() + ": " + o);
+                else if (o instanceof char[]) System.out.println("tekmerion-recorded " + m.getName() + ": " + new String((char[]) o));
             }
         }
         Class<?> r = m.getReturnType();
