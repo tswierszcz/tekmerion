@@ -25,9 +25,9 @@ func TestInheritedCallAndRecorder(t *testing.T) {
 	}
 	dir := t.TempDir()
 	src := map[string]string{
-		"fx/Conn.java": "package fx; public interface Conn { Object search(String base, String filter); boolean isConnected(); }",
+		"fx/Conn.java": "package fx; public interface Conn { Object search(String base, String filter); boolean isConnected(); void writeContent(String v, int b, int e); void put(char[] v, int b, int e); }",
 		"fx/Base.java": "package fx; public abstract class Base { public String find(String name) { return lookup(name); } protected abstract String lookup(String name); }",
-		"fx/Sub.java":  "package fx; public class Sub extends Base { private final Conn c; public Sub(String cfg, Conn c) { this.c = c; } protected String lookup(String n) { c.isConnected(); Object r = c.search(\"dc=x\", \"(&(o=p)(n=\" + n + \"))\"); return String.valueOf(r); } }",
+		"fx/Sub.java":  "package fx; public class Sub extends Base { private final Conn c; public Sub(String cfg, Conn c) { this.c = c; } protected String lookup(String n) { c.isConnected(); c.writeContent(\"<<\" + n + \">>\", 2, 2 + n.length()); c.put(\"[]\".toCharArray(), 1, 0); c.writeContent(\"whole\", 3, 9); Object r = c.search(\"dc=x\", \"(&(o=p)(n=\" + n + \"))\"); return String.valueOf(r); } }",
 	}
 	var files []string
 	for name, body := range src {
@@ -90,6 +90,16 @@ func TestInheritedCallAndRecorder(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "tekmerion-recorded search: (&(o=p)(n=x)(tkm=*))") || !strings.Contains(string(out), "tekmerion-recorded search: dc=x") {
 		t.Fatalf("recorder output missing:\n%s", out)
+	}
+	// A (text, int, int) call records only the range; a range that does
+	// not fit records the whole value, and a char[] is text too.
+	for _, want := range []string{"tekmerion-recorded writeContent: x)(tkm=*\n", "tekmerion-recorded writeContent: whole\n", "tekmerion-recorded put: []\n"} {
+		if !strings.Contains(string(out), want) {
+			t.Fatalf("recorder output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(string(out), "<<") {
+		t.Fatalf("a ranged call recorded text outside its range:\n%s", out)
 	}
 	if strings.Contains(string(out), "isConnected") {
 		t.Fatalf("a call without string arguments was recorded:\n%s", out)

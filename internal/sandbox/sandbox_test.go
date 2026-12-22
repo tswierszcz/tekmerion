@@ -124,3 +124,48 @@ func TestRunWriteBoundaryTimeoutAndOutputCap(t *testing.T) {
 		t.Fatalf("output cap not applied: %d %t", len(r.Stdout), r.StdoutTruncated)
 	}
 }
+
+// TestRunKeepsDollarArguments pins argument literalness: systemd-run 254+
+// expands "${VAR}" in the command line unless told not to, which turned a
+// "${marker}" case argument into an empty string.
+func TestRunKeepsDollarArguments(t *testing.T) {
+	needSandbox(t)
+	dir := t.TempDir()
+	r, err := Run(context.Background(), Spec{Argv: []string{"/usr/bin/printf", "%s|", "${HOME}", "$HOME", "$$", "` + x + `"}, Dir: "/w", Limits: limits(),
+		Mounts: []Mount{{Host: dir, Path: "/w", Writable: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(r.Stdout), "${HOME}|$HOME|$$|` + x + `|"; got != want {
+		t.Fatalf("worker saw %q, want %q", got, want)
+	}
+}
+
+func TestCommandDisablesExpansion(t *testing.T) {
+	old := noExpandArgs
+	defer func() { noExpandArgs = old }()
+	for _, supported := range []bool{true, false} {
+		noExpandArgs = func() []string {
+			if supported {
+				return []string{expandEnvironmentFlag}
+			}
+			return nil
+		}
+		w, err := command(Spec{Argv: []string{"true"}, Dir: "/x", Limits: limits()}, "u")
+		if err != nil {
+			t.Fatal(err)
+		}
+		has := false
+		for i, a := range w {
+			if a == "--" {
+				break
+			}
+			if a == expandEnvironmentFlag {
+				has = i > 0
+			}
+		}
+		if has != supported {
+			t.Fatalf("supported=%v: wrapper %v", supported, w)
+		}
+	}
+}

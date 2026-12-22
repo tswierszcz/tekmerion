@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -113,6 +114,33 @@ func Available() error {
 	return nil
 }
 
+// expandEnvironmentFlag is the systemd-run option that keeps the command's
+// arguments literal. Since systemd 254, systemd-run expands "$VAR" and
+// "${VAR}" in the command line it starts, so a case argument such as
+// "${marker}" reached the worker as an empty string. Older systemd-run
+// expands nothing and rejects the option, so it is passed only when
+// systemd-run documents it.
+const expandEnvironmentFlag = "--expand-environment=no"
+
+var (
+	expandOnce sync.Once
+	expandOK   bool
+)
+
+// noExpandArgs returns the systemd-run options that disable argument
+// expansion, empty when this systemd-run has no such option. It is a
+// variable so tests can pin it.
+var noExpandArgs = func() []string {
+	expandOnce.Do(func() {
+		out, _ := exec.Command("systemd-run", "--help").CombinedOutput()
+		expandOK = strings.Contains(string(out), "--expand-environment")
+	})
+	if expandOK {
+		return []string{expandEnvironmentFlag}
+	}
+	return nil
+}
+
 var baseEnv = map[string]string{"PATH": "/usr/bin:/bin", "HOME": "/tmp", "TMPDIR": "/tmp", "LC_ALL": "C", "TZ": "UTC"}
 
 func envName(k string) bool {
@@ -169,10 +197,12 @@ func command(s Spec, unit string) ([]string, error) {
 		return nil, fmt.Errorf("sandbox needs argv and an absolute working directory")
 	}
 	l := s.Limits
-	w := []string{"systemd-run", "--user", "--scope", "--quiet", "--collect", "--unit=" + unit,
-		"-p", "MemoryMax=" + strconv.FormatInt(l.MemoryBytes, 10), "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue", "-p", "TasksMax=" + strconv.FormatInt(l.Tasks, 10), "--",
-		"prlimit", "--cpu=" + strconv.FormatInt(l.CPUSeconds, 10), "--fsize=" + strconv.FormatInt(l.FileSizeBytes, 10), "--nofile=" + strconv.FormatInt(l.OpenFiles, 10), "--core=0", "--",
-		"bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv"}
+	w := []string{"systemd-run", "--user", "--scope", "--quiet", "--collect", "--unit=" + unit}
+	w = append(w, noExpandArgs()...)
+	w = append(w,
+		"-p", "MemoryMax="+strconv.FormatInt(l.MemoryBytes, 10), "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue", "-p", "TasksMax="+strconv.FormatInt(l.Tasks, 10), "--",
+		"prlimit", "--cpu="+strconv.FormatInt(l.CPUSeconds, 10), "--fsize="+strconv.FormatInt(l.FileSizeBytes, 10), "--nofile="+strconv.FormatInt(l.OpenFiles, 10), "--core=0", "--",
+		"bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv")
 	env := map[string]string{}
 	for k, v := range baseEnv {
 		env[k] = v
