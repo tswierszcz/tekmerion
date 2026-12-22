@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/tswierszcz/tekmerion/internal/sourceindex"
 )
 
 // Advisory-guided intake selection: a confirm_cve intake that carries the
@@ -52,6 +54,10 @@ type AdvisoryHit struct {
 	UnitID  string   `json:"unit_id"`
 	Classes []string `json:"classes,omitempty"`
 	Methods []string `json:"methods,omitempty"`
+	Score   int      `json:"score,omitempty"`
+	// Promoted marks a unit Recon deferred (outside its bounded context) that
+	// the advisory selected by naming one of its methods.
+	Promoted bool `json:"outside_recon_context,omitempty"`
 }
 
 // advisoryContext joins the advisory texts for the Hunt context, bounded.
@@ -133,13 +139,43 @@ func simpleName(class string) string {
 	return class
 }
 
-// selectAdvisory selects the planned units whose entry or witness-path code the
-// advisory names: a class of the unit (entry or witness) whose simple name
-// appears in the text, or a method of the unit named as code. Units are scored
-// (class 2, method 1) for the report; all units with a match are selected.
-// When the advisory names no planned unit's code, every planned unit is
-// selected and the fallback is recorded: the advisory then only informs Hunt.
-func selectAdvisory(in *Intake, unitIDs []string, classes, methods map[string][]string) ([]string, IntakeProvenance, error) {
+// Advisory match weights. A method the advisory names as code is far more
+// specific than a class name (an advisory names the product's main class in
+// passing, "Spark", "Validator"), and the unit whose own entry method is named
+// is the most direct target of all.
+const (
+	advisoryEntryMethod   = 8
+	advisoryWitnessMethod = 3
+	advisoryEntryClass    = 2
+	advisoryWitnessClass  = 1
+)
+
+// advisoryUnits is the pool the advisory selector ranks: unit ids, the classes
+// and method names of each unit's entry and witness methods, each entry
+// method, which units Recon deferred (outside its context) and each unit's
+// static call-path length to the property's effect call.
+type advisoryUnits struct {
+	IDs     []string
+	Classes map[string][]string
+	Methods map[string][]string
+	Entries map[string]sourceindex.Method
+	Outside map[string]bool
+	Paths   map[string]int
+}
+
+// selectAdvisory ranks the units for an advisory-guided confirmation. First
+// the units whose entry or witness-path code the advisory names, by how
+// directly it names them: the unit's own entry method (8), another method on
+// its witness paths (3 each), its entry class (2), another class on its
+// witness paths (1 each). A unit Recon deferred (outside its bounded context)
+// is taken only when the advisory names one of its methods as code, never for
+// a class name alone, and is reported as promoted. Then every remaining planned
+// unit, nearest the property's effect call first (Recon's static path length;
+// no path last): an advisory that names little or no code must not leave the
+// bounded wave to unit-id order. Ties keep planned before deferred, then id.
+// When the advisory names no unit's code the fallback is recorded: the
+// advisory then only informs Hunt.
+func selectAdvisory(in *Intake, u advisoryUnits) ([]string, IntakeProvenance, error) {
 	if len(in.Advisory) == 0 {
 		return nil, IntakeProvenance{}, fmt.Errorf("intake %s has no patch_file and no saved advisory text: unit selection needs the corrective patch or the advisory", in.CVE)
 	}
@@ -152,42 +188,99 @@ func selectAdvisory(in *Intake, unitIDs []string, classes, methods map[string][]
 	}
 	tokens, named := advisoryTerms(b.String())
 	prov.Terms = len(tokens)
-	ids := append([]string(nil), unitIDs...)
+	ids := append([]string(nil), u.IDs...)
 	sort.Strings(ids)
-	var selected []string
+	var matched, rest []string
 	for _, id := range ids {
-		hit := AdvisoryHit{UnitID: id}
-		for _, c := range classes[id] {
+		entry := u.Entries[id]
+		hit := AdvisoryHit{UnitID: id, Promoted: u.Outside[id]}
+		score := 0
+		for _, c := range u.Classes[id] {
 			if n := simpleName(c); n != "" && tokens[n] && !anonymous(n) {
 				hit.Classes = appendUnique(hit.Classes, n)
+				if c == entry.Class {
+					score += advisoryEntryClass
+				} else {
+					score += advisoryWitnessClass
+				}
 			}
 		}
-		for _, m := range methods[id] {
+		methodHit := false
+		for _, m := range u.Methods[id] {
 			if named[m] && !strings.HasPrefix(m, "<") {
 				hit.Methods = appendUnique(hit.Methods, m)
+				methodHit = true
+				if m == entry.Name {
+					score += advisoryEntryMethod
+				} else {
+					score += advisoryWitnessMethod
+				}
 			}
 		}
-		if score := 2*len(hit.Classes) + len(hit.Methods); score > 0 {
-			prov.Scores[id] = score
-			prov.Matches = append(prov.Matches, hit)
-			selected = append(selected, id)
+		if score == 0 || (u.Outside[id] && !methodHit) {
+			if !u.Outside[id] {
+				rest = append(rest, id)
+			}
+			continue
 		}
+		hit.Score = score
+		prov.Scores[id] = score
+		prov.Matches = append(prov.Matches, hit)
+		matched = append(matched, id)
 	}
+	sort.SliceStable(matched, func(i, j int) bool {
+		a, b := matched[i], matched[j]
+		if prov.Scores[a] != prov.Scores[b] {
+			return prov.Scores[a] > prov.Scores[b]
+		}
+		return !u.Outside[a] && u.Outside[b]
+	})
+	sort.SliceStable(prov.Matches, func(i, j int) bool {
+		return rankOf(matched, prov.Matches[i].UnitID) < rankOf(matched, prov.Matches[j].UnitID)
+	})
+	sort.SliceStable(rest, func(i, j int) bool { return pathRank(u.Paths[rest[i]]) < pathRank(u.Paths[rest[j]]) })
 	gaps := append([]string{}, in.Gaps...)
 	gaps = append(gaps, "units were selected by code names in the advisory text ("+AdvisoryBasis+"), not by a corrective patch: the advisory is an unverified claim and may name the wrong class, or code no planned unit reaches")
-	if len(selected) == 0 {
+	for _, h := range prov.Matches {
+		if h.Promoted {
+			gaps = append(gaps, "units outside the bounded Recon context were promoted because the advisory names their methods as code; Recon did not assess them")
+			break
+		}
+	}
+	if len(rest) > 0 {
+		gaps = append(gaps, "after the advisory-named units, the remaining planned units follow by static call-path length to the property's effect call (a ranking signal, not evidence of a flow); a bounded wave may stop before them")
+	}
+	if len(matched) == 0 {
 		prov.Fallback = true
-		selected = ids
 		gaps = append(gaps, "the advisory names no class or method of any planned unit; every planned unit is selected and the advisory only informs Hunt")
 	}
-	if selected == nil {
-		selected = []string{}
+	selected := append(append([]string{}, matched...), rest...)
+	direct := append([]string{}, matched...)
+	if prov.Fallback {
+		direct = selected
 	}
 	return selected, IntakeProvenance{
 		CVE: in.CVE, Goal: in.Goal, Stage: StageConfirmation,
 		PackageSHA: in.PackageSHA, Correspondence: in.Correspondence, CorrespondenceScope: in.CorrespondenceScope,
-		ChangedLines: []PatchLines{}, Selected: selected, Direct: selected, Advisory: &prov, Gaps: gaps,
+		ChangedLines: []PatchLines{}, Selected: selected, Direct: direct, Advisory: &prov, Gaps: gaps,
 	}, nil
+}
+
+// pathRank orders static call-path lengths: shorter first, no path (0) last.
+func pathRank(n int) int {
+	if n <= 0 {
+		return 1 << 30
+	}
+	return n
+}
+
+func rankOf(xs []string, x string) int {
+	for i, y := range xs {
+		if y == x {
+			return i
+		}
+	}
+	return len(xs)
 }
 
 func anonymous(n string) bool { return strings.Trim(n, "0123456789") == "" }

@@ -211,7 +211,9 @@ Steps 2–6 run from one organiser file, `tekmerion-bench-series-1`
   (`recon -hold-out-exemplar`, §3); optional `recon_callees` (`off` | `guided` |
   `all`, default `off`, overridable per library) enables `recon -callees`;
   optional `-workers N` (`1..8`) runs independent libraries in parallel and
-  `hunt_workers` (`1..8`) forwards `-workers N` to `tekmerion hunt`; per CVE
+  `hunt_workers` (`1..8`) forwards `-workers N` to `tekmerion hunt`; optional
+  `guided_max_units` (default 8, `1..64`) sets each CVE-guided Hunt wave
+  (`hunt -max-units`): the advisory-ranked units it takes; per CVE
   intake (advisory only) → Hunt → experiment every candidate → validate the
   reproduced ones → export; then the full scan in waves (`DIR/<lib>/scan/`,
   record `scan.json`). `-only LIB/CVE` runs that guided run alone, no scan. Each

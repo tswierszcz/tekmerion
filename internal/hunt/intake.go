@@ -168,6 +168,11 @@ type intakeGraph struct {
 	Callers callerGraph
 	Classes map[string][]string // unit id → classes of its entry and witness methods
 	Methods map[string][]string // unit id → names of its entry and witness methods
+	// Entries and Outside serve the advisory selector: each unit's entry
+	// method, and the deferred units it may promote by a named method.
+	Entries map[string]sourceindex.Method
+	Outside map[string]bool
+	Paths   map[string]int
 }
 
 // PatchLines is a set of pre-fix source lines of one file, as ranges.
@@ -347,14 +352,14 @@ func selectIntake(in *Intake, property recon.Property, spans []sast.UnitSpan, g 
 	}
 	if in.Patch == nil {
 		var ids []string
-		var classes, methods map[string][]string
 		for _, sp := range spans {
 			ids = append(ids, sp.UnitID)
 		}
+		u := advisoryUnits{IDs: ids}
 		if g != nil {
-			classes, methods = g.Classes, g.Methods
+			u.Classes, u.Methods, u.Entries, u.Outside, u.Paths = g.Classes, g.Methods, g.Entries, g.Outside, g.Paths
 		}
-		return selectAdvisory(in, ids, classes, methods)
+		return selectAdvisory(in, u)
 	}
 	changed, err := PatchChangedLines(in.Patch)
 	if err != nil {

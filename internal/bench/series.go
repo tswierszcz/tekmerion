@@ -20,6 +20,10 @@ const (
 	ReconCalleesOff    = "off"
 	ReconCalleesGuided = "guided"
 	ReconCalleesAll    = "all"
+
+	// DefaultGuidedMaxUnits is the guided Hunt wave size when the series sets
+	// none (the hunt command's own -max-units default).
+	DefaultGuidedMaxUnits = 8
 )
 
 // Package is the frozen per-library package both tools receive: library,
@@ -69,6 +73,9 @@ type Series struct {
 	// HuntWorkers is the optional per-Hunt wave worker concurrency passed as
 	// `hunt -workers N` (0 or 1: sequential; max 8).
 	HuntWorkers int `json:"hunt_workers,omitempty"`
+	// GuidedMaxUnits bounds each CVE-guided Hunt wave (`hunt -max-units`;
+	// default 8, at most 64): the advisory-ranked units it takes.
+	GuidedMaxUnits int `json:"guided_max_units,omitempty"`
 	// ReconMaxContextBytes, when set, raises every bench Recon's source/API
 	// context cap (recon -max-context-bytes), for libraries whose API is too
 	// large for the default under some property.
@@ -211,6 +218,12 @@ func (s *Series) load() error {
 	}
 	if s.ScanWaveUnits < 1 || s.ScanWaveUnits > 64 {
 		return fmt.Errorf("scan_wave_units must be 1..64")
+	}
+	if s.GuidedMaxUnits == 0 {
+		s.GuidedMaxUnits = DefaultGuidedMaxUnits
+	}
+	if s.GuidedMaxUnits < 1 || s.GuidedMaxUnits > 64 {
+		return fmt.Errorf("guided_max_units must be 1..64")
 	}
 	if s.HuntWorkers < 0 || s.HuntWorkers > MaxWorkers {
 		return fmt.Errorf("hunt_workers must be 1..%d", MaxWorkers)
@@ -361,6 +374,15 @@ func huntModelLabel(path string) string {
 		}
 	}
 	return filepath.Base(path)
+}
+
+// guidedMaxUnits is the guided Hunt wave size (DefaultGuidedMaxUnits when a
+// series built in code leaves it unset).
+func (s *Series) guidedMaxUnits() int {
+	if s.GuidedMaxUnits < 1 {
+		return DefaultGuidedMaxUnits
+	}
+	return s.GuidedMaxUnits
 }
 
 func validReconCallees(v string) bool {

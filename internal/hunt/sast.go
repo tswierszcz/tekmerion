@@ -181,26 +181,60 @@ func reopened(prior []UnreachedFinding, hits []sast.Finding, spans []sast.UnitSp
 // selectors) and the classes of those methods (for the intake caller tier).
 // It also returns the prepared source index the spans were resolved through.
 func plannedUnits(ctx context.Context, s *state.Store, work string, coverage []state.CoverageUnit) ([]sast.UnitSpan, map[string][]string, map[string][]string, *sourceindex.Index, error) {
-	ix, err := sourceindex.Load(filepath.Join(work, "source-index.json"))
+	p, err := loadUnitPool(ctx, s, work, coverage, false)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	spans := []sast.UnitSpan{}
-	classes := map[string][]string{}
-	methods := map[string][]string{}
+	return p.Spans, p.Classes, p.Methods, p.Index, nil
+}
+
+// unitPool is the set of Recon units a selector may choose from: their source
+// spans, the classes and method names of each unit's entry and witness methods,
+// its entry method, and which units lie outside the Recon context (deferred
+// units, offered only to the advisory selector).
+type unitPool struct {
+	Spans   []sast.UnitSpan
+	Classes map[string][]string // unit id → classes of its entry and witness methods
+	Methods map[string][]string // unit id → names of its entry and witness methods
+	Entries map[string]sourceindex.Method
+	Outside map[string]bool // unit id → deferred by Recon (outside its context)
+	// Paths is each unit's static call-path length to the property's effect
+	// call as Recon measured it (1: the entry makes the call; 0: none found).
+	Paths map[string]int
+	Index *sourceindex.Index
+}
+
+// loadUnitPool reads the planned units and, with withDeferred, also the
+// deferred units whose entry has build-verified source (a blocked unit has
+// none and stays out).
+func loadUnitPool(ctx context.Context, s *state.Store, work string, coverage []state.CoverageUnit, withDeferred bool) (*unitPool, error) {
+	ix, err := sourceindex.Load(filepath.Join(work, "source-index.json"))
+	if err != nil {
+		return nil, err
+	}
+	p := &unitPool{Spans: []sast.UnitSpan{}, Classes: map[string][]string{}, Methods: map[string][]string{}, Entries: map[string]sourceindex.Method{}, Outside: map[string]bool{}, Paths: map[string]int{}, Index: ix}
 	for _, u := range coverage {
-		if u.Status != "planned" {
+		outside := u.Status == "deferred"
+		if u.Status != "planned" && !(withDeferred && outside) {
 			continue
 		}
 		var unit recon.UnitPayload
 		if err := decode(ctx, s, u.PayloadSHA, &unit); err != nil {
-			return nil, nil, nil, nil, err
+			return nil, err
 		}
-		spans = append(spans, unitSpan(u.ID, unit.Entry, ix))
-		classes[u.ID] = unitClasses(unit.Entry)
-		methods[u.ID] = unitMethods(unit.Entry)
+		if outside && unit.Entry.Source == nil {
+			continue
+		}
+		p.Spans = append(p.Spans, unitSpan(u.ID, unit.Entry, ix))
+		p.Classes[u.ID] = unitClasses(unit.Entry)
+		p.Methods[u.ID] = unitMethods(unit.Entry)
+		p.Entries[u.ID] = unit.Entry.Method
+		p.Paths[u.ID] = unit.Entry.EffectPathNodes
+		if outside {
+			p.Outside[u.ID] = true
+		}
 	}
-	return spans, classes, methods, ix, nil
+	return p, nil
 }
 
 // unitMethods lists, sorted and de-duplicated, the names of a unit's entry
