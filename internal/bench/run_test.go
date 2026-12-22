@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -437,6 +438,10 @@ func TestRunnerOfflineAndModeGuard(t *testing.T) {
 	if count(f.calls, "experiment") != 0 || count(f.calls, "recon") != 1 || count(f.calls, "hunt") != 1 {
 		t.Fatalf("offline calls %v", f.calls)
 	}
+	// The guided Hunt wave takes the series default size.
+	if g := f.args["hunt"]; !contains(g, "-intake") || flagVal(g, "-max-units") != strconv.Itoa(DefaultGuidedMaxUnits) {
+		t.Fatalf("guided hunt args %v", g)
+	}
 	rep, err := BuildReport(s, out)
 	if err != nil {
 		t.Fatal(err)
@@ -491,6 +496,7 @@ func TestSeriesValidation(t *testing.T) {
 		"missing organiser": {`"CVE-2022-45046": {"property": "ldap-filter-injection", "fix_patch": "lib/CVE-2022-45046.patch"}`, `"CVE-2000-0001": {"property": "ldap-filter-injection", "fix_patch": "x"}`, "no organiser entry"},
 		"no prepared input": {`"prepared_work": "prepared",`, ``, "give prepared_work"},
 		"no fix":            {`"fix_patch": "lib/CVE-2099-0001.patch"`, `"fix_patch": ""`, "fix_patch is required"},
+		"guided wave":       {`"scan_wave_units": 2,`, `"scan_wave_units": 2, "guided_max_units": 65,`, "guided_max_units must be 1..64"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -876,6 +882,19 @@ func TestRunnerConcurrentErrHuntRefusedCancelsSiblings(t *testing.T) {
 	}
 	if cancelled.Load() == 0 {
 		t.Fatal("expected sibling library contexts to be cancelled on ErrHuntRefused")
+	}
+}
+
+func TestGuidedMaxUnitsForwarded(t *testing.T) {
+	s, out := fixture(t)
+	s.GuidedMaxUnits = 16
+	f := newFake(t)
+	r := &Runner{Series: s, Out: out, Mode: ModeOffline, Exec: f, Only: []string{"ldap/CVE-2099-0001"}}
+	if err := r.RunAll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if g := f.args["hunt"]; flagVal(g, "-max-units") != "16" {
+		t.Fatalf("guided hunt args %v", g)
 	}
 }
 

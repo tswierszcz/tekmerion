@@ -618,7 +618,7 @@ func (r *Runner) cve(ctx context.Context, l *Library, lr *LibraryRun, c PackageC
 	rec.Hunt, rec.HuntReport = h, filepath.Join(dir, "hunt.report.json")
 	if err := step(rec.Steps, "hunt", h, save, func() error {
 		r.logf("%s/%s: hunt (%s)", l.ID, c.ID, r.Mode)
-		args := []string{"hunt", "-recon", rec.Recon, "-work", lr.Work, "-ariadne", r.Series.Path(r.Series.Ariadne), "-state", h, "-intake", in}
+		args := []string{"hunt", "-recon", rec.Recon, "-work", lr.Work, "-ariadne", r.Series.Path(r.Series.Ariadne), "-state", h, "-intake", in, "-max-units", strconv.Itoa(r.Series.guidedMaxUnits())}
 		cost, err := r.hunt(ctx, args, filepath.Join(dir, "hunt.log"), h, rec.HuntReport, l)
 		rec.HuntCost = cost
 		return err
