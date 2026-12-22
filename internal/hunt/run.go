@@ -246,14 +246,6 @@ func Start(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	seeds := []state.CoverageSeed{}
-	for _, u := range snap.Coverage {
-		seeds = append(seeds, u.CoverageSeed)
-	}
-	seedsSHA, err := put(ctx, s, seeds)
-	if err != nil {
-		return err
-	}
 	var sastProv *SASTProvenance
 	if o.Prior != nil && o.SAST == nil {
 		return fmt.Errorf("-reopen requires -sast")
@@ -263,10 +255,15 @@ func Start(ctx context.Context, o Options) error {
 		if len(o.Units) > 0 {
 			return fmt.Errorf("-sast and -unit are mutually exclusive")
 		}
-		spans, classes, methods, ix, err := plannedUnits(ctx, s, o.Work, snap.Coverage)
+		// Advisory-guided confirmation (no patch) may promote units Recon
+		// deferred when the advisory names their methods; every other selector
+		// chooses among planned units only.
+		advisoryOnly := o.Intake != nil && o.Intake.Patch == nil && (o.Intake.Stage == "" || o.Intake.Stage == StageConfirmation)
+		pool, err := loadUnitPool(ctx, s, o.Work, snap.Coverage, advisoryOnly)
 		if err != nil {
 			return err
 		}
+		spans, classes, methods, ix := pool.Spans, pool.Classes, pool.Methods, pool.Index
 		if o.Intake != nil {
 			if o.Intake.Patch != nil {
 				if _, err := s.Put(ctx, o.Intake.Patch, "text/x-diff"); err != nil {
@@ -284,7 +281,7 @@ func Start(ctx context.Context, o Options) error {
 					return err
 				}
 			}
-			g := &intakeGraph{Index: ix, Classes: classes, Methods: methods, Callers: func() (map[ariadne.GraphMethod][]ariadne.GraphMethod, error) {
+			g := &intakeGraph{Index: ix, Classes: classes, Methods: methods, Entries: pool.Entries, Outside: pool.Outside, Paths: pool.Paths, Callers: func() (map[ariadne.GraphMethod][]ariadne.GraphMethod, error) {
 				return ariadne.MethodCallers(bundle, analysisID)
 			}}
 			units, prov, err := selectIntake(o.Intake, property, spans, g)
@@ -293,6 +290,7 @@ func Start(ctx context.Context, o Options) error {
 			}
 			o.Units = units
 			intakeProv = &prov
+			promote(snap.Coverage, units, pool.Outside)
 		} else {
 			sarifSHA := hash(o.SAST)
 			if _, err := s.Put(ctx, o.SAST, "application/sarif+json"); err != nil {
@@ -305,6 +303,14 @@ func Start(ctx context.Context, o Options) error {
 			o.Units = units
 			sastProv = &prov
 		}
+	}
+	seeds := []state.CoverageSeed{}
+	for _, u := range snap.Coverage {
+		seeds = append(seeds, u.CoverageSeed)
+	}
+	seedsSHA, err := put(ctx, s, seeds)
+	if err != nil {
+		return err
 	}
 	// restrict is true when a filter (-unit or -sast) is active, so an active
 	// but empty selection defers every unit instead of taking the first wave.
@@ -348,7 +354,12 @@ func Start(ctx context.Context, o Options) error {
 		}
 	}
 	m.SelectedUnits = append([]string(nil), o.Units...)
-	for _, u := range snap.Coverage {
+	order := snap.Coverage
+	if o.Intake != nil {
+		// An intake ranks its selection: the wave takes it in that order.
+		order = rankedCoverage(snap.Coverage, o.Units)
+	}
+	for _, u := range order {
 		if u.Status != "planned" {
 			continue
 		}
@@ -916,6 +927,49 @@ func completedRaw(ctx context.Context, s *state.Store, snap *state.Snapshot, t s
 
 // MaxWorkers is the maximum number of concurrent Hunt unit workers in a wave.
 const MaxWorkers = 8
+
+// PromotedReason is the coverage reason of a unit Recon deferred that an
+// advisory promoted into a Hunt wave by naming its method.
+const PromotedReason = "promoted from outside the Recon context: the advisory names this unit's method as code"
+
+// promote marks the selected units Recon deferred as planned in this Hunt run's
+// coverage, with PromotedReason; the parent Recon ledger is unchanged.
+func promote(coverage []state.CoverageUnit, selected []string, outside map[string]bool) {
+	want := map[string]bool{}
+	for _, id := range selected {
+		if outside[id] {
+			want[id] = true
+		}
+	}
+	for i := range coverage {
+		if want[coverage[i].ID] && coverage[i].Status == "deferred" {
+			coverage[i].Status, coverage[i].Reason = "planned", PromotedReason
+		}
+	}
+}
+
+// rankedCoverage returns the coverage with the selected units first, in
+// selection order, then every other unit in its original order.
+func rankedCoverage(coverage []state.CoverageUnit, selected []string) []state.CoverageUnit {
+	at := map[string]int{}
+	for i, u := range coverage {
+		at[u.ID] = i
+	}
+	out := make([]state.CoverageUnit, 0, len(coverage))
+	used := map[string]bool{}
+	for _, id := range selected {
+		if i, ok := at[id]; ok && !used[id] {
+			out = append(out, coverage[i])
+			used[id] = true
+		}
+	}
+	for _, u := range coverage {
+		if !used[u.ID] {
+			out = append(out, u)
+		}
+	}
+	return out
+}
 
 // Resume completes each Hunt/triage pair sequentially before admitting the next
 // paid task. Completed model output is revalidated without another model request.

@@ -1027,3 +1027,20 @@ func TestReportHuntModelAndReconCalleesProvenance(t *testing.T) {
 		t.Errorf("default model falsely flagged as override:\n%s", got)
 	}
 }
+
+// TestPlannedMethodsCountsOnlyWaveUnits: a unit Recon planned but the bounded
+// Hunt wave left out is not "selected"; without history the old rule holds.
+func TestPlannedMethodsCountsOnlyWaveUnits(t *testing.T) {
+	cov := `"coverage":[` +
+		`{"id":"u1","canonical":"[\"repo\",\"p.A#run()V\"]","status":"planned"},` +
+		`{"id":"u2","canonical":"[\"repo\",\"p.B#fix()V\"]","status":"planned"},` +
+		`{"id":"u3","canonical":"[\"repo\",\"p.C#skip()V\"]","status":"deferred"}]`
+	got := plannedMethods([]byte(`{` + cov + `,"coverage_history":[{"unit_id":"u1","task_id":"triage-001"}]}`))
+	if !got["p.A#run"] || got["p.B#fix"] || got["p.C#skip"] {
+		t.Fatalf("wave methods %v", got)
+	}
+	got = plannedMethods([]byte(`{` + cov + `}`))
+	if !got["p.A#run"] || !got["p.B#fix"] || got["p.C#skip"] {
+		t.Fatalf("fallback methods %v", got)
+	}
+}

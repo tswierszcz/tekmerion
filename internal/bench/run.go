@@ -867,9 +867,14 @@ type huntReport struct {
 		Status string `json:"status"`
 	} `json:"tasks"`
 	Coverage []struct {
+		ID        string `json:"id"`
 		Canonical string `json:"canonical"`
 		Status    string `json:"status"`
 	} `json:"coverage"`
+	CoverageHistory []struct {
+		UnitID string `json:"unit_id"`
+		TaskID string `json:"task_id"`
+	} `json:"coverage_history"`
 	Budget struct {
 		Settled string `json:"settled_usd"`
 	} `json:"budget"`
@@ -932,16 +937,27 @@ func reproduction(raw []byte, id string) (string, string) {
 	return "unknown", "no reproduction recorded"
 }
 
-// plannedMethods lists Class#name of the Hunt's selected units (neither
-// blocked nor deferred): the units intake chose for this CVE.
+// plannedMethods lists Class#name of the units the Hunt wave investigated:
+// those a Hunt triage recorded (coverage history), so a unit Recon planned but
+// the bounded wave left out does not count as selected. A report without
+// history (older states) falls back to every unit neither blocked nor deferred.
 func plannedMethods(raw []byte) map[string]bool {
 	var r huntReport
 	out := map[string]bool{}
 	if json.Unmarshal(raw, &r) != nil {
 		return out
 	}
+	waved := map[string]bool{}
+	for _, h := range r.CoverageHistory {
+		if strings.HasPrefix(h.TaskID, "triage-") {
+			waved[h.UnitID] = true
+		}
+	}
 	for _, u := range r.Coverage {
 		if u.Status == "blocked" || u.Status == "deferred" {
+			continue
+		}
+		if len(waved) > 0 && !waved[u.ID] {
 			continue
 		}
 		var parts []string
