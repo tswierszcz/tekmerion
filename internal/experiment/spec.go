@@ -58,7 +58,9 @@ type Spec struct {
 	// MarkupContext says where a markup-structure (O5a) target's output is
 	// meant to go. Empty reads it as an HTML document; "script-element" reads
 	// it embedded in an HTML <script> element, for targets whose contract is
-	// script-safe output (a JSON sanitizer, a JS encoder): see o5_script.go.
+	// script-safe output (a JSON sanitizer, a JS encoder): see o5_script.go;
+	// "js-template-literal" reads it as the body of a JavaScript template
+	// literal, for JavaScript string escapers: see o5_jstemplate.go.
 	// Only valid for the markup-structure oracle.
 	MarkupContext string         `json:"markup_context,omitempty"`
 	HeapMB        int64          `json:"heap_mb"`
@@ -141,8 +143,13 @@ func (s Spec) selectOracle() (Oracle, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.MarkupContext == MarkupContextScriptElement && s.oracleName() == markupStructureOracle.name {
-		return scriptElementOracle, nil
+	if s.oracleName() == markupStructureOracle.name {
+		switch s.MarkupContext {
+		case MarkupContextScriptElement:
+			return scriptElementOracle, nil
+		case MarkupContextJSTemplateLiteral:
+			return jsTemplateLiteralOracle, nil
+		}
 	}
 	return o, nil
 }
@@ -179,8 +186,8 @@ func (s Spec) Validate() error {
 	}
 	switch {
 	case s.MarkupContext == "":
-	case s.MarkupContext != MarkupContextScriptElement:
-		return fmt.Errorf("markup_context must be empty or %q", MarkupContextScriptElement)
+	case s.MarkupContext != MarkupContextScriptElement && s.MarkupContext != MarkupContextJSTemplateLiteral:
+		return fmt.Errorf("markup_context must be empty, %q or %q", MarkupContextScriptElement, MarkupContextJSTemplateLiteral)
 	case s.oracleName() != markupStructureOracle.name:
 		return fmt.Errorf("markup_context is only for the markup-structure oracle, not %s", s.oracleName())
 	}
